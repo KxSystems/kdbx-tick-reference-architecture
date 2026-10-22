@@ -100,9 +100,11 @@ CONNECTIONS:([handle:`int$()];proc:`$();alive:`boolean$());
          if[null rh; :`error`msg!("No available RDB";"")];
          if[null ih; :`error`msg!("No available IDB";"")];
          if[null hh; :`error`msg!("No available HDB";"")];
-         rq:$[0h=type query; query 0; query];
-         iq:$[0h=type query; query 1; query];
-         hq:$[0h=type query; query 2; query];
+         // A functional query is also a mixed list; only a triple of queries is split.
+         split:(0h=type query) and (3=count query) and all (type each query) in 0 10h;
+         rq:$[split; query 0; query];
+         iq:$[split; query 1; query];
+         hq:$[split; query 2; query];
          rr:@[rh; rq; {`error`msg!("RDB query failed";x)}];
          ir:@[ih; iq; {`error`msg!("IDB query failed";x)}];
          hr:@[hh; hq; {`error`msg!("HDB query failed";x)}];

@@ -39,10 +39,12 @@ kdbx-tick-reference-architecture/
 │   ├── enrichments/
 │   ├── schemas/
 │   └── sample_env
+├── tests/                 cross-level disposable runner (run-e2e.sh) + integration checks
 ├── tick/
 │   ├── README.md
 │   ├── scripts/
 │   │   ├── fh-timer.sh
+│   │   ├── processes.sh
 │   │   ├── restart.sh
 │   │   ├── shutdown.sh
 │   │   └── startup.sh
@@ -67,6 +69,7 @@ kdbx-tick-reference-architecture/
     ├── README.md
     ├── scripts/
     │   ├── fh-timer.sh
+    │   ├── processes.sh
     │   ├── restart.sh
     │   ├── shutdown.sh
     │   └── startup.sh

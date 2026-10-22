@@ -8,7 +8,7 @@
 //   2. Register it:  `.rte.addEnrichment[`myEnrich; `sourceTable]`
 //   3. Subscribe RTE to the source table on the TP:  `.rte.addSubscription[`sourceTable; `]`
 // Bundle steps 1–3 into a `.q` file and pass it via the optional `-enrichFile` argument
-// to load at startup (see the "Example Enrichment File" block in tick/README.md), or call
+// to load at startup (see the "Example Enrichment File" block in tick-x/README.md), or call
 // the registration helpers directly over IPC.
 //
 //   Flow: FH → TP → (.rte.subscriptions) → RTE → (.rte.enrichmentDict) → (.rte.pub) → TP → RDB
@@ -36,22 +36,16 @@ TP_H:0N;
 // @param tab     {symbol}    Table name to subscribe to
 // @param syms    {symbol[]}  Sym filter (`` for all)
 .rte.addSubscription:{[tab;syms]
-    .log.trace[(".rte.addSubscription: table [%s] and syms [%s]"; string[tab]; string[syms])];
+    .log.trace[(".rte.addSubscription: table [%s] and syms [%s]"; string[tab]; (", " sv string (),syms))];
     if[not 11h = abs type syms;
         .log.error[("Subscription rejected for table [%s]: syms type does not match, expected symbol but got type [%s]"; string[tab]; string type syms)];
         :()
         ];
-    $[tab in key[.rte.subscriptions];
-        [
-            .rte.subscriptions[tab]: distinct .rte.subscriptions[tab],syms;
-            .log.info[("Subscription for table [%s] already present, updated target syms to [%s]"; string[tab]; string[.rte.subscriptions[tab]])]
-            ];
-        [
-            .rte.subscriptions[tab]: syms;
-            .log.info[("Added subscription for table [%s] and syms [%s]"; string[tab]; string[syms])]
-            ]
-        ];
-    if[not null TP_H; TP_H (`.u.sub; tab; syms)];
+    merged:$[tab in key .rte.subscriptions; .rte.subscriptions[tab],syms; (),syms];
+    .rte.subscriptions[tab]:$[` in merged; `; distinct merged];
+    .log.info[("Subscription for [%s] now [%s]";
+        string tab; ", " sv string (),.rte.subscriptions tab)];
+    if[not null TP_H; TP_H (`.u.sub; tab; .rte.subscriptions tab)];
     };
 
 // @desc Register an enrichment function for `tab`

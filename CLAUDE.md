@@ -108,3 +108,34 @@ Match the existing sketch attributes exactly when editing — drift in `jiggle` 
 ### CLI flags
 
 `-x` export · `-f png|xml` format · `-e` embed source (PNG only) · `-o` output path. The transient `SharedImageManager` GPU errors on stderr are harmless Electron noise; success is the final `input -> output` line.
+
+## Architecture direction: core + pluggable components
+
+As of 2026-10-14 the repository is pivoting from stacked variants (`tick/`, `tick-x/`,
+and the separately maintained dual-mode level) to **one hardened core plus
+self-contained pluggable components**. Read these before changing anything:
+
+- [ARCHITECTURE.md](ARCHITECTURE.md) — the vision, the full inventory of what `tick-x/`
+  adds to `tick/` and of every component in the dual-mode reference, the component
+  contract (manifest, hooks, env fragments, self-containment rules), the composition
+  matrix and the open decisions.
+- [IMPLEMENTATION.md](IMPLEMENTATION.md) — the concrete, phased change list with the
+  source file for every piece of code to extract, the core hooks to add, the hardening
+  backports, the known defects (D1–D9) to fix during extraction, and the verification
+  plan.
+
+Working rules for this effort:
+
+- `~/Git/reference-architectures/dual-mode-reference-architecture` is read-only. It is the
+  extraction source and the behavioural oracle for the fully composed stack. Never edit
+  it, and never apply the cached D1–D9 patches there.
+- `~/Git/delivery/bmo-ai` is never touched.
+- Until Phase 3 of IMPLEMENTATION.md proves `core + intraday-writedown` reproduces
+  `tick-x/`, keep `tick/` and `tick-x/` in place and runnable.
+- Every component lives in `components/<name>/` with the same shape as the core
+  (`README.md`, `src/`, `scripts/`, `tests/`, optional `utils/`, plus `component.q` and
+  `component.env`). A component attaches only through the core hooks listed in
+  ARCHITECTURE.md §5.2; it never edits a core file.
+- Every phase ends with its e2e suite green on both macOS and Linux (Linux via
+  `ssh nsansone@10.216.208.153`, VPN required).
+- Each component ships its own `arch/<name>.drawio.png` in the sketch style above.

@@ -9,7 +9,7 @@ args:.Q.opt .z.x;
 gwHost:$[`gwHost in key args; first args`gwHost; "localhost"];
 gwPort:"J"$first args`gwPort;
 
-curlFlags:"";
+curlFlags:"--max-time 10 ";
 base:"http://",gwHost,":",string gwPort;
 
 pass:0;
@@ -87,7 +87,7 @@ run["energy rdb filter by sym narrows results";
 // we still treat as a structural success (endpoint reachable).
 -1 "\n=== /energy/hdb ===\n";
 run["energy hdb endpoint reachable";
-    {[r] r[`status] in 200 500};
+    {[r] (is200 r) and isJsonArray r};
     .t.httpGet["/energy/hdb?d=",string .z.d]];
 
 // ── /weather/rdb ────────────────────────────────────────────────────────
@@ -106,7 +106,7 @@ run["weather rdb filter by sym narrows results";
 // ── /weather/hdb ────────────────────────────────────────────────────────
 -1 "\n=== /weather/hdb ===\n";
 run["weather hdb endpoint reachable";
-    {[r] r[`status] in 200 500};
+    {[r] (is200 r) and isJsonArray r};
     .t.httpGet["/weather/hdb?d=",string .z.d]];
 
 // ── Unknown path ────────────────────────────────────────────────────────

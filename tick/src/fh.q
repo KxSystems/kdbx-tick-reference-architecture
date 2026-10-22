@@ -36,9 +36,14 @@ system"l tick/utils/main.q";
 // @desc Tickerplant handle — established with up to 10 retry attempts at startup
 TP_H:.fh.connectTPWithRetry[10];
 
+// @desc Clear a disconnected TP handle; the next feed tick retries the connection.
+.z.pc:{[h] if[h~TP_H; TP_H::0N; .log.warn["Lost connection to TP"]]};
+
 // @desc Timer dispatch — publish one synthetic row to `energy` and one to `weather` each tick
 // Replace the row construction here with your own data source / transformation.
 .timer.funcs[`fhUpsert]:{[]
+    if[null TP_H; TP_H::@[hopen; `$"::",first CLI_ARGS`tpPort; {0N}]];
+    if[null TP_H; :()];
     neg[TP_H] (`.u.upd; `energy;
         (enlist .z.n; enlist `BLOWER78_1; enlist .z.d; enlist .z.t; enlist 50f + rand 100f));
     neg[TP_H] (`.u.upd; `weather;

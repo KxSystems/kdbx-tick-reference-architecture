@@ -81,8 +81,10 @@ CONNECTIONS:([handle:`int$()];proc:`$();alive:`boolean$());
         [rh:.kxgw.getRDB[]; hh:.kxgw.getHDB[];
          if[null rh; :`error`msg!("No available RDB";"")];
          if[null hh; :`error`msg!("No available HDB";"")];
-         rq:$[0h=type query; first query; query];
-         hq:$[0h=type query; last  query; query];
+         // A functional query is also a mixed list; only a pair of queries is split.
+         paired:(0h=type query) and (2=count query) and all (type each query) in 0 10h;
+         rq:$[paired; first query; query];
+         hq:$[paired; last query; query];
          rr:@[rh; rq; {`error`msg!("RDB query failed";x)}];
          hr:@[hh; hq; {`error`msg!("HDB query failed";x)}];
          `rdb`hdb!(rr;hr)

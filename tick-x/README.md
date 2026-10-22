@@ -94,6 +94,20 @@ The following KDB-X modules are required for full deployment of the system as th
 - [printf](https://github.com/KxSystems/printf)
 - [kx.rest](https://code.kx.com/kdb-x/modules/rest-server/overview.html)
 
+Install them into your module path (`$QPATH`, default `~/.kx/mod`) before first start — the
+`logging` module is loaded by **every** process via `utils/logging.q`, so without it nothing starts:
+
+```bash
+git clone https://github.com/KxSystems/logging.git /tmp/logging
+git clone https://github.com/KxSystems/printf.git  /tmp/printf
+mkdir -p ~/.kx/mod/kx
+cp /tmp/logging/log.q    ~/.kx/mod/kx/log.q
+cp /tmp/printf/printf.q  ~/.kx/mod/kx/printf.q
+export QPATH="$QPATH:$HOME/.kx/mod"     # add to .bashrc / .zshrc
+```
+
+Verify with `q -q` and ``.l:use`kx.log`` — a missing module reports `notfound:` plus every path it tried.
+
 ### Configuration
 
 Tick-X is designed to run out-of-the-box with no per-deployment setup. All configuration lives in a single shared env file, [`samples/sample_env`](../samples/sample_env), which the `tick/scripts/` and `tick-x/scripts/` scripts source — so a value changed there applies to both stacks. `tick-x/scripts/startup.sh` auto-creates the runtime directories on first run. To customize without editing the committed defaults, copy the file and pass it with `-e` (e.g. `./tick-x/scripts/startup.sh -e .env`).
@@ -233,6 +247,10 @@ $ pgrep -af -- -procName
 ```
 
 The gateway connects to the RDB, IDB, and HDB on startup. If a process is restarted while the gateway is running, the gateway will reconnect automatically on its next timer tick (every 60 seconds).
+
+Restart and shutdown match the level, configured port and process name, so they never touch
+another stack running on the same host. Pass the same `-e` configuration file used at startup to
+either script. The FH retries a lost TP connection on its next feed tick.
 
 ### Querying
 
@@ -462,7 +480,27 @@ An end-to-end test suite is provided at `tests/e2e-test.q`. It covers data inges
 q tick-x/tests/e2e-test.q -gwPort 5013 -tpPort 5010 -fhPort 5014 -procName e2e
 ```
 
+For a complete run on a **disposable** stack — temporary data and log directories, automatic
+shutdown — use the cross-level runner from the project root:
+
+```bash
+./tests/run-e2e.sh tick-x
+```
+
+It needs Python 3, curl, q and the prerequisite modules, and refuses to start if a default port is
+occupied. On top of the base checks it runs the IDB tier for real: the run flushes every minute on a 1s
+feed and waits for an intraday flush before the E2E, so the exact end-of-day check spans RDB and
+IDB. It also restarts the RDB mid-day (RDB + IDB must be unchanged) and the IDB (it must reload
+every flushed int-partition). Expect a few minutes, most of it waiting for flushes. Logs and outputs stay in the directory it prints at completion.
+
 Logging defaults to `app/proclogs`, so results are written to `app/proclogs/e2e_<datetime>.log` in the same structured format as all other process logs.
+
+**E2E advances the tickerplant date and rotates its log — use a disposable stack, never one holding
+data you need.** It pauses ingestion, then requires the HDB to match the closing day exactly: row
+counts and the consumption total must equal the RDB plus the IDB's already-flushed int-partitions,
+and both tiers must be empty afterwards. It then restores the original feed timer. Child test
+failures propagate to the parent. For a custom startup config, pass
+`-envFile /absolute/path/to/config` so the restart phase uses it.
 
 ## Appendix
 
@@ -476,6 +514,7 @@ tick-x/
 ├── README.md
 ├── scripts/
 │   ├── fh-timer.sh
+│   ├── processes.sh
 │   ├── restart.sh
 │   ├── shutdown.sh
 │   └── startup.sh

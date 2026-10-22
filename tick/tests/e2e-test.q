@@ -20,7 +20,7 @@ FH_PORT: "I"$first CLI_ARGS[`fhPort];
 .t.pass:0; .t.fail:0;
 
 .t.check:{[name;pred;val]
-    ok:@[pred; val; {0b}];
+    ok:1b~@[pred; val; {0b}];
     $[ok;
         [.log.info["[PASS] ",name];  .t.pass+:1];
         [.log.error["[FAIL] ",name," — got: ",-3!val]; .t.fail+:1]
@@ -29,34 +29,9 @@ FH_PORT: "I"$first CLI_ARGS[`fhPort];
 
 .t.section:{.log.info["=== ",x," ==="]};
 
-// Run a sub-test script; returns 1b on exit 0, 0b on any non-zero exit.
-.t.runScript:{[cmd] @[{system x; 1b}; cmd; {0b}]};
-
-// ── Helpers ───────────────────────────────────────────────────────────────
-
-// Find pid of a q process by exact procName.
-.t.findPid:{[name]
-    // `pgrep -f` is portable (BSD + GNU); `pgrep -af` is not — on macOS BSD
-    // `-a` means "include ancestors", not "show command line", so the awk pipe
-    // was a no-op and the `(\s|$)` regex anchor wasn't supported either. The
-    // `| cat` suffix swallows pgrep / ps non-zero exits (no match, or pid
-    // raced and disappeared) which q's `system` would otherwise raise as `'os`
-    // — we deliberately avoid `|| true` here because it breaks q's stdout
-    // capture on some builds. We match loosely first, then filter via
-    // `ps -p <pid> -o args=` for an exact -procName match so e.g. "RDB" does
-    // not also match "RDB_CHAIN_0".
-    pids:system "pgrep -f 'q.*-procName ",name,"' | cat";
-    if[not count pids;:""];
-    pats:("*-procName ",name;"*-procName ",name," *");
-    m:{[pats;pid]
-        out:system "ps -p ",pid," -o args= | cat";
-        $[count out; any (first out) like/:pats; 0b]
-      }[pats] each pids;
-    $[count r:pids where m; first r; ""]
- };
-
-// Safe pid cast — returns 0Ni on empty string or cast failure.
-.t.toPid:{@["I"$;x;{0Ni}]};
+// Prefix with env: q treats a shell command starting with q as asynchronous.
+// Wait for child completion and propagate its nonzero exit status.
+.t.runScript:{[cmd] @[{out:system "env ",x; {-1 x} each out; 1b}; cmd; {0b}]};
 
 // ── Connections ───────────────────────────────────────────────────────────
 gwh:@[hopen; `$"::",string GW_PORT; {.log.error["Cannot connect to GW on port ",string GW_PORT]; exit 1}];
@@ -67,6 +42,7 @@ fhh:@[hopen; `$"::",string FH_PORT; {.log.error["Cannot connect to FH on port ",
 // ── Phase 2: FH ingest + RDB row counts ──────────────────────────────────
 .t.section "Phase 2: FH ingest + RDB row counts";
 
+originalTimer:fhh "system\"t\"";
 fhh "\\t 1000";
 .log.info["FH timer set to 1000ms — polling for RDB data (max 15s)..."];
 
@@ -95,8 +71,15 @@ apiCmd:"q tick/tests/api-test.q -gwPort ",string[GW_PORT]," -procName api-test";
 // ── Phase 5: EOD trigger + HDB verify ────────────────────────────────────
 .t.section "Phase 5: EOD trigger + HDB verification";
 
-.log.info["Triggering .u.end[.z.d] on TP..."];
-tph(".u.end"; .z.d);
+// Freeze input and drain the FH->TP stream before capturing the closing day.
+fhh "system\"t 0\";neg[TP_H][];TP_H \"::\"";
+system "sleep 0.3";
+closingCounts:gwh(`.kxgw.query; `rdb; "tables[]!count each value each tables[]");
+closingTotal:gwh(`.kxgw.query; `rdb; "first exec consumption from select sum consumption from energy");
+oldLog:tph ".u.L";
+.log.info["Triggering .u.endofday[] on TP..."];
+tph ".u.endofday[]";
+.t.check["TP rotated its daily log"; {not x~oldLog}; tph ".u.L"];
 .log.info["Waiting 3s for HDB write..."];
 system "sleep 3";
 
@@ -104,6 +87,10 @@ hdbCounts:gwh(`.kxgw.query; `hdb; "tables[]!count each value each tables[]");
 .log.info["HDB counts post-EOD: ",-3!hdbCounts];
 .t.check["HDB energy has rows after EOD";  {0<x`energy};  hdbCounts];
 .t.check["HDB weather has rows after EOD"; {0<x`weather}; hdbCounts];
+.t.check["HDB row counts exactly match closing RDB"; {x~closingCounts}; hdbCounts];
+.t.check["HDB consumption sum matches closing RDB"; {1e-8>abs[x-closingTotal]%1f|abs closingTotal};
+    gwh(`.kxgw.query; `hdb; "first exec consumption from select sum consumption from energy")];
+.t.check["RDB is empty after EOD"; {0=x}; gwh(`.kxgw.query; `rdb; "count energy")];
 
 both5:gwh(`.kxgw.query; `both; "select from energy");
 .t.check["both post-EOD returns dict";       {(99h=type x) and `rdb`hdb~key x}; both5];
@@ -122,8 +109,8 @@ restCmd:"q tick/tests/rest-test.q -gwPort ",string[GW_PORT]," 2>&1";
 // ── Phase 7: restart.sh GW ───────────────────────────────────────────────
 .t.section "Phase 7: restart.sh GW";
 
-gwPid:.t.findPid["GW"];
-gwPidI:.t.toPid[gwPid];
+gwPidI:gwh ".z.i";
+gwPid:string gwPidI;
 .t.check["GW process found before kill"; {not null x}; gwPidI];
 
 if[not null gwPidI;
@@ -131,7 +118,8 @@ if[not null gwPidI;
     .log.info["Killing GW (pid ",gwPid,")..."];
     system "kill -9 ",gwPid;
     system "sleep 0.5";
-    system "./tick/scripts/restart.sh GW";
+    envArg:$[`envFile in key CLI_ARGS; " -e ",first CLI_ARGS`envFile; ""];
+    system "./tick/scripts/restart.sh GW",envArg;
     system "sleep 3";
     newGwh:@[hopen; `$"::",string GW_PORT; {0Ni}];
     .t.check["restart.sh restarted GW"; {not null x}; newGwh];
@@ -145,7 +133,7 @@ if[not null gwPidI;
 // Reset FH timer — reconnect if Phase 8a restarted it
 @[hclose; fhh; {[x] .log.info["FH handle was stale, reconnecting"]}];
 fhh:@[hopen; `$"::",string FH_PORT; {0Ni}];
-if[not null fhh; fhh "\\t 60000"; .log.info["FH timer reset to 60000ms"]; hclose fhh];
+if[not null fhh; fhh (system;"t ",string originalTimer); .log.info["FH timer restored"]; hclose fhh];
 hclose tph;
 
 // ── Summary ───────────────────────────────────────────────────────────────
