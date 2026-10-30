@@ -1,0 +1,64 @@
+core e2e: 62/62 passed
+
+PASS missing catalog is fatal
+PASS missing schema directory is fatal
+PASS catalog missing a schema table is fatal
+PASS catalog with an unregistered tier is fatal
+PASS missing extension file is fatal
+PASS catalog-gen.q emits a catalog
+PASS generated catalog validates
+PASS startup.sh exits 0
+PASS startup.sh verified every process
+PASS TICK_PORT 46931 is listening
+PASS RDB_PORT 47921 is listening
+PASS HDB_PORT 39753 is listening
+PASS GW_PORT 36489 is listening
+PASS FH_PORT 55637 is listening
+PASS RTE_PORT 45077 is listening
+PASS topology recorded
+PASS RDB has data within 15s
+PASS catalog places content and vectors on hdb only
+PASS content and vectors are partitioned
+PASS roles resolve
+PASS .api.tables includes the text contract
+PASS vectors heavy columns registered
+PASS search targets registered on the GW
+PASS HDB loaded ai_utilities and advertises the writer capability (core HDB) or not (scaled)
+PASS chunk-pdf.py produced a content CSV
+PASS at least 10 chunks from the first pages
+PASS content loaded as a partition
+PASS content rows visible on the hdb tier
+PASS enrich.sh exits 0
+PASS vectors partition written with one row per chunk
+PASS content.vectorID backfilled for every row
+PASS dense vectors have EMBED_DIMS entries
+PASS token bags present
+PASS a vector-capable HDB came online within 60s
+PASS .api.listIndexes shows hnsw0 and bm25 on the vectors table
+PASS hnsw0 reports the configured dims and metric
+PASS searchVec returns a success envelope
+PASS searchVec result has vectorID/date/distance columns and 5 rows
+PASS similarities descend (CS)
+PASS the chunk's own vector retrieves the chunk first
+PASS post-search where on date keeps rows
+PASS post-search where on an unloaded date returns no rows
+PASS content retrieval by vectorID join returns the hit chunks
+PASS all-columns query drops the heavy columns
+PASS includeHeavy keeps them
+PASS searchVec without a vector is rejected
+PASS searchVec with a wrong-typed vector is rejected
+PASS searchVec with an unknown where column is rejected
+PASS searchTokens with empty tokens is rejected
+PASS searchVec against a non-indexed table reports failure in the envelope
+PASS second content partition loaded
+PASS second enrichment exits 0 (incremental refresh)
+PASS vectors for both dates present
+PASS a search filtered to the second date finds rows
+PASS index row count grew to cover both dates
+PASS e2e-test.q completed
+PASS shutdown.sh exits 0
+PASS shutdown.sh stopped every stack port
+PASS shutdown.sh left an unrelated q process named TP alone
+PASS shutdown.sh left the watchdog pause flag
+PASS monitor.sh honours the pause flag after shutdown
+PASS monitor.sh status reports the stopped stack as down

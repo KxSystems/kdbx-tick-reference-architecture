@@ -8,7 +8,16 @@ Each reference architecture contains a detailed README on how to deploy the arch
 
 ## Repository
 
-You can find 2 different architecture configurations within this repository:
+### [core](./core/README.md) + [components](./components/README.md)
+
+- the hardened core tick stack (TP / FH / RDB / HDB / RTE / GW) plus self-contained pluggable
+  components attached with `./core/scripts/startup.sh -c <name>[,<name>]`: intraday writedown,
+  query scaling, the structured query API, batch ingest, dual mode (text + vectors), document
+  ingest, GPU search, the MCP server, and deployment templates. [OPERATIONS.md](./OPERATIONS.md)
+  is the operator's guide (prerequisites, attach recipe, ports, verified compositions);
+  [ARCHITECTURE.md](./ARCHITECTURE.md) the design
+
+The two original stacked variants remain runnable until the component set replaces them:
 
 ### [tick](./tick/README.md)
 

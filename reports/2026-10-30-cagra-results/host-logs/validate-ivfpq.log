@@ -1,0 +1,7 @@
+collapsed 3 exact-duplicate row(s) to their first occurrence (positions follow the collapsed order, as in the HDB build)
+rebuilding index in-process (build_algo=IVF_PQ, gpuid=0)
+  build: 2651 ms   inserted: 99997
+  self top-1 rate: 1   PASS
+── 2. recall@10 vs brute force ───────────────────────────
+  recall@10: 0.529   FAIL (tune graph_degree / itopk_size / build_algo)
+  SKIP — .aiu / hnsw0 not loaded in this process (start HDB with -buildIndex 1)

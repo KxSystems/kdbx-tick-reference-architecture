@@ -1,0 +1,9 @@
+2026.10.29D17:17:23.098103694 info PID[24841] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:17:23.098501784 info PID[24841] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/catalog-ext.q]
+2026.10.29D17:17:23.098732359 info PID[24841] HOST[ip-10-216-208-153] Deployment catalog valid: 6 table(s), tiers rdb hdb, 3 streaming, 5 partitioned, 1 staging
+2026.10.29D17:17:23.098980535 info PID[24841] HOST[ip-10-216-208-153] Initialising document ingest (.rag.*) listener
+2026.10.29D17:17:23.099167569 info PID[24841] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
+2026.10.29D17:17:23.099343634 info PID[24841] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/components/dual-mode/schemas]: ,`dual-mode-schemas.q
+2026.10.29D17:17:23.100869839 info PID[24841] HOST[ip-10-216-208-153] Loading pykx from [pykx.q]
+2026.10.29D17:17:23.100924331 warn PID[24841] HOST[ip-10-216-208-153] tokenizer init failed — ingesting dense-only (token bags empty): pykx.q. OS reports: No such file or directory  (needs pykx.q loadable by q and a Python with pykx + transformers: INGEST_PYTHON / PYKX_Q)
+2026.10.29D17:17:23.101020913 info PID[24841] HOST[ip-10-216-208-153] Document ingest listener ready on port 36853 (hdbDir=/home/nsansone/tick-ref-test/tmp/core-e2e-90t7wsb0/hdb, tokenize=0b, hdb targets=46915)

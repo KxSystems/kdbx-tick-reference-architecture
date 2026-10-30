@@ -1,0 +1,48 @@
+2026.10.29D17:04:09.297600580 info PID[13426] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:04:09.298108332 info PID[13426] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.29D17:04:09.302237451 info PID[13426] HOST[ip-10-216-208-153] [PASS] RDB has data within 15s
+2026.10.29D17:04:09.302287842 info PID[13426] HOST[ip-10-216-208-153] === Phase 1: contract ===
+2026.10.29D17:04:09.302379874 info PID[13426] HOST[ip-10-216-208-153] [PASS] catalog places content and vectors on hdb only
+2026.10.29D17:04:09.302467957 info PID[13426] HOST[ip-10-216-208-153] [PASS] content and vectors are partitioned
+2026.10.29D17:04:09.302553659 info PID[13426] HOST[ip-10-216-208-153] [PASS] roles resolve
+2026.10.29D17:04:09.302674602 info PID[13426] HOST[ip-10-216-208-153] [PASS] .api.tables includes the text contract
+2026.10.29D17:04:09.302767794 info PID[13426] HOST[ip-10-216-208-153] [PASS] vectors heavy columns registered
+2026.10.29D17:04:09.302853336 info PID[13426] HOST[ip-10-216-208-153] [PASS] search targets registered on the GW
+2026.10.29D17:04:09.302952638 info PID[13426] HOST[ip-10-216-208-153] [PASS] HDB loaded ai_utilities and advertises the writer capability (core HDB) or not (scaled)
+2026.10.29D17:04:09.302981399 info PID[13426] HOST[ip-10-216-208-153] === Phase 2: chunk, load, embed, load ===
+2026.10.29D17:04:09.597501119 info PID[13426] HOST[ip-10-216-208-153] [PASS] chunk-pdf.py produced a content CSV
+2026.10.29D17:04:09.597608572 info PID[13426] HOST[ip-10-216-208-153] [PASS] at least 10 chunks from the first pages
+2026.10.29D17:04:09.927432177 info PID[13426] HOST[ip-10-216-208-153] [PASS] content loaded as a partition
+2026.10.29D17:04:09.928142234 info PID[13426] HOST[ip-10-216-208-153] [PASS] content rows visible on the hdb tier
+2026.10.29D17:04:10.329222525 info PID[13426] HOST[ip-10-216-208-153] [PASS] enrich.sh exits 0
+2026.10.29D17:04:10.329787089 info PID[13426] HOST[ip-10-216-208-153] [PASS] vectors partition written with one row per chunk
+2026.10.29D17:04:10.330398753 info PID[13426] HOST[ip-10-216-208-153] [PASS] content.vectorID backfilled for every row
+2026.10.29D17:04:10.330701241 info PID[13426] HOST[ip-10-216-208-153] [PASS] dense vectors have EMBED_DIMS entries
+2026.10.29D17:04:10.330963167 info PID[13426] HOST[ip-10-216-208-153] [PASS] token bags present
+2026.10.29D17:04:10.331111060 info PID[13426] HOST[ip-10-216-208-153] [PASS] a vector-capable HDB came online within 60s
+2026.10.29D17:04:10.331326996 info PID[13426] HOST[ip-10-216-208-153] [PASS] .api.listIndexes shows hnsw0 and bm25 on the vectors table
+2026.10.29D17:04:10.331384907 info PID[13426] HOST[ip-10-216-208-153] [PASS] hnsw0 reports the configured dims and metric
+2026.10.29D17:04:10.331426358 info PID[13426] HOST[ip-10-216-208-153] === Phase 3: search ===
+2026.10.29D17:04:10.332594666 info PID[13426] HOST[ip-10-216-208-153] [PASS] searchVec returns a success envelope
+2026.10.29D17:04:10.332706198 info PID[13426] HOST[ip-10-216-208-153] [PASS] searchVec result has vectorID/date/distance columns and 5 rows
+2026.10.29D17:04:10.332775300 info PID[13426] HOST[ip-10-216-208-153] [PASS] similarities descend (CS)
+2026.10.29D17:04:10.332822731 info PID[13426] HOST[ip-10-216-208-153] [PASS] the chunk's own vector retrieves the chunk first
+2026.10.29D17:04:10.333165889 info PID[13426] HOST[ip-10-216-208-153] [PASS] post-search where on date keeps rows
+2026.10.29D17:04:10.333469127 info PID[13426] HOST[ip-10-216-208-153] [PASS] post-search where on an unloaded date returns no rows
+2026.10.29D17:04:10.334268406 info PID[13426] HOST[ip-10-216-208-153] [PASS] content retrieval by vectorID join returns the hit chunks
+2026.10.29D17:04:10.334375829 info PID[13426] HOST[ip-10-216-208-153] === Phase 4: API rules ===
+2026.10.29D17:04:10.334881690 info PID[13426] HOST[ip-10-216-208-153] [PASS] all-columns query drops the heavy columns
+2026.10.29D17:04:10.335461155 info PID[13426] HOST[ip-10-216-208-153] [PASS] includeHeavy keeps them
+2026.10.29D17:04:10.335583217 info PID[13426] HOST[ip-10-216-208-153] [PASS] searchVec without a vector is rejected
+2026.10.29D17:04:10.335709010 info PID[13426] HOST[ip-10-216-208-153] [PASS] searchVec with a wrong-typed vector is rejected
+2026.10.29D17:04:10.335831553 info PID[13426] HOST[ip-10-216-208-153] [PASS] searchVec with an unknown where column is rejected
+2026.10.29D17:04:10.335933056 info PID[13426] HOST[ip-10-216-208-153] [PASS] searchTokens with empty tokens is rejected
+2026.10.29D17:04:10.336133491 info PID[13426] HOST[ip-10-216-208-153] [PASS] searchVec against a non-indexed table reports failure in the envelope
+2026.10.29D17:04:10.336180392 info PID[13426] HOST[ip-10-216-208-153] === Phase 5: second date, incremental refresh ===
+2026.10.29D17:04:10.861077537 info PID[13426] HOST[ip-10-216-208-153] [PASS] second content partition loaded
+2026.10.29D17:04:11.254808312 info PID[13426] HOST[ip-10-216-208-153] [PASS] second enrichment exits 0 (incremental refresh)
+2026.10.29D17:04:11.255572620 info PID[13426] HOST[ip-10-216-208-153] [PASS] vectors for both dates present
+2026.10.29D17:04:11.256007600 info PID[13426] HOST[ip-10-216-208-153] [PASS] a search filtered to the second date finds rows
+2026.10.29D17:04:11.256156714 info PID[13426] HOST[ip-10-216-208-153] [PASS] index row count grew to cover both dates
+2026.10.29D17:04:11.257899286 info PID[13426] HOST[ip-10-216-208-153] === Summary ===
+2026.10.29D17:04:11.258012178 info PID[13426] HOST[ip-10-216-208-153] e2e process ended with exit code: 0i

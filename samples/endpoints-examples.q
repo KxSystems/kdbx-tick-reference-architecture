@@ -18,16 +18,20 @@
 // Usage from q client:
 //   h (`.kxgw.query; `rdb; "select from energy")
 
-// Query both RDB and HDB in parallel (scatter-gather fan-out)
-// Pass a two-element list: (rdbQuery; hdbQuery) — each can be different
-// Returns `rdb`hdb!(rdbResult; hdbResult) — client handles aggregation
-// Fails if either source is down or errors.
+// Query every registered tier (fan-out). With the core alone that is `rdb`hdb; with the
+// intraday-writedown component attached it is `rdb`idb`hdb — the caller never needs to know.
+// Returns tier!result in registration order. A tier with no live connection contributes its
+// own `error`msg entry in its slot; the other tiers still answer.
 // Usage from q client:
-//   h (`.kxgw.query; `both; ("select from energy"; "select from energy where date=2026.04.16"))
-//   h (`.kxgw.query; `both; ("select from weather"; "select from weather where date within 2026.04.01 2026.04.16"))
+//   h (`.kxgw.query; `all; "select from energy")
+//   h ".kxgw.tiers[]"                                   // discover the tiers first
+//
+// Per-tier queries: pass a tier!query dictionary (keys must be registered tiers; tiers not
+// named are omitted from the result).
+//   h (`.kxgw.query; `all; `rdb`hdb!("select from energy"; "select from energy where date=2026.04.16"))
 //
 // Access results:
-//   res:h (`.kxgw.query; `both; ("select from energy"; "select from energy where date=2026.04.16"))
+//   res:h (`.kxgw.query; `all; "select from energy")
 //   res`rdb   // real-time data
 //   res`hdb   // historical data
-//   raze value res  // combine if schemas match
+//   raze value res  // combine if schemas match (drop any `error entries first)

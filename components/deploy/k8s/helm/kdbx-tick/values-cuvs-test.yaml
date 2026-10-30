@@ -1,0 +1,32 @@
+# cuVS/CAGRA query-path test overlay — mirrors the compose test (docker-compose.yaml +
+# docker-compose.gpu.yaml with the `query` profile): dual-mode + query-scaling + gpu, no
+# ingest, no MCP.
+#
+# tripletCount is 1 here, deliberately, so this overlay runs clean on a SINGLE-GPU cluster
+# with no Pending pods: a StatefulSet has one pod template, so every hdb-replica inherits the
+# same nvidia.com/gpu:1 request (see query.yaml) — but only ordinals below cuvs.hdbCount get
+# -cuvsServe 1 and serve cagra0. With tripletCount:2 and cuvs.hdbCount:1 on one GPU,
+# hdb-replica-1 requests a second card, finds none, and sits Pending forever while
+# contributing nothing to the test. Keep tripletCount == cuvs.hdbCount, or raise cuvs.hdbCount
+# only if every replica has its own GPU node.
+#
+#   helm install kdbx-tick components/deploy/k8s/helm/kdbx-tick \
+#     -f components/deploy/k8s/helm/kdbx-tick/values-cuvs-test.yaml
+
+components:
+  queryApi:
+    enabled: true
+  batchIngest:
+    enabled: true
+  queryScaling:
+    enabled: true
+  dualMode:
+    enabled: true
+  gpu:
+    enabled: true
+
+tripletCount: 1
+vectorHdbCount: 1
+
+cuvs:
+  hdbCount: 1

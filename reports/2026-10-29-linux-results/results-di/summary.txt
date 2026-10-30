@@ -1,0 +1,66 @@
+core e2e: 64/64 passed
+
+PASS missing catalog is fatal
+PASS missing schema directory is fatal
+PASS catalog missing a schema table is fatal
+PASS catalog with an unregistered tier is fatal
+PASS missing extension file is fatal
+PASS catalog-gen.q emits a catalog
+PASS generated catalog validates
+PASS startup.sh exits 0
+PASS startup.sh verified every process
+PASS TICK_PORT 33787 is listening
+PASS RDB_PORT 46057 is listening
+PASS HDB_PORT 46915 is listening
+PASS GW_PORT 43381 is listening
+PASS FH_PORT 51987 is listening
+PASS RTE_PORT 40829 is listening
+PASS topology recorded
+PASS RDB has data within 15s
+PASS a vector-capable HDB came online within 60s
+PASS INGEST answers .rag.ping
+PASS INGEST resolved the content/vectors roles
+PASS INGEST refresh targets: core HDB plus every worker HDB
+PASS INGEST reports its core HDB target
+PASS tokenizer state is a boolean
+PASS createCollection returns the index type
+PASS createCollection rejects a wrong dimension
+PASS listCollections shows the collection
+PASS insert returns the row count 2
+PASS .rag.search returns the 4-key hit dict
+PASS .rag.search finds the id1 chunk
+PASS .rag.search preserved the document text
+PASS .rag.search meta source_id = content.sourceID
+PASS .rag.search meta source_name = content.sourceURI
+PASS .rag.search meta source_type = content.chunkType
+PASS getDocumentsWithMeta returns rows
+PASS listed source = sourceURI
+PASS listed metadata carries page_number
+PASS getDocuments lists the distinct source
+PASS reject a second collection
+PASS reject an unsupported metadata filter
+PASS reject an unknown collection
+PASS reject the unsupported delete
+PASS reject unequal payload lengths
+PASS reject duplicate ids in a batch
+PASS reject a wrong-dimension vector
+PASS rehydrate is a no-op returning 0
+PASS an opaque UUID id survives the round trip
+PASS content partition for today holds the 3 doc rows
+PASS vectors partition for today holds the 3 chunks
+PASS content.vectorID backfilled on every doc row
+PASS dense vectors carry EMBED_DIMS entries
+PASS the writer HDB appended the chunks to hnsw0 (incremental)
+PASS .api.searchVec succeeds on the ingested vectors
+PASS the one-hot query retrieves its own chunk first (id1 or the UUID twin)
+PASS .api.listIndexes shows hnsw0
+PASS INGEST back after restart.sh within 60s
+PASS collection catalogue persisted across the restart
+PASS search still answers after the restart
+PASS e2e-test.q completed
+PASS shutdown.sh exits 0
+PASS shutdown.sh stopped every stack port
+PASS shutdown.sh left an unrelated q process named TP alone
+PASS shutdown.sh left the watchdog pause flag
+PASS monitor.sh honours the pause flag after shutdown
+PASS monitor.sh status reports the stopped stack as down

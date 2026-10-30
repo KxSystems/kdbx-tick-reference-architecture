@@ -1,0 +1,6 @@
+rebuilding index in-process (build_algo=nn_descent, gpuid=0)
+  build: 3455 ms   inserted: 99997
+  self top-1 rate: 1   PASS
+── 2. recall@10 vs brute force ───────────────────────────
+  recall@10: 0.854   FAIL (tune graph_degree / itopk_size / build_algo)
+  SKIP — .aiu / hnsw0 not loaded in this process (start HDB with -buildIndex 1)

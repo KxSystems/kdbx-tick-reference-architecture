@@ -1,0 +1,74 @@
+# MCP query-time-embedding-on-GPU overlay — the SMALLEST possible GPU test on k8s. Nothing
+# else moves onto the GPU: the q processes stay CPU-only and the gpu component stays OFF, so
+# the only new failure surface is "can a pod get a device at all". Prove this before
+# values-cuvs-test.yaml, which additionally needs a cuVS-capable image and an entitled licence.
+#
+# NO IMAGE CHANGE NEEDED. kdbx-tick-mcp:dev already carries CUDA torch — that is most of why it
+# is ~10GB (see components/deploy/docker/mcp.Dockerfile). Same as the compose overlay in
+# docker/docker-compose.gpu.yaml, which flips exactly these two things for the mcp service.
+#
+# ── PREREQUISITES on the cluster ─────────────────────────────────────────────
+#
+# 1. NVIDIA driver + Container Toolkit on the node (`nvidia-smi` works, and `nvidia-ctk
+#    --version` resolves). k3s >= v1.28 auto-detects nvidia-ctk at startup and writes an
+#    `nvidia` runtime into its containerd config:
+#      grep -A3 nvidia /var/lib/rancher/k3s/agent/etc/containerd/config.toml
+#      kubectl get runtimeclass
+#    Nothing there ⇒ `systemctl restart k3s` to re-run detection.
+#
+# 2. The NVIDIA device plugin DaemonSet, so `nvidia.com/gpu` is a schedulable resource.
+#    Without it this overlay's request is unsatisfiable and the pod sits Pending with
+#    "Insufficient nvidia.com/gpu" — the request is NOT silently ignored.
+#      kubectl create -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.1/deployments/static/nvidia-device-plugin.yml
+#    The upstream static manifest does NOT set runtimeClassName, so on k3s (where nvidia is a
+#    registered runtime but not the DEFAULT) the plugin pod starts under runc, cannot see the
+#    driver, and dies with "could not load NVML library":
+#      kubectl -n kube-system patch daemonset nvidia-device-plugin-daemonset \
+#        --type merge -p '{"spec":{"template":{"spec":{"runtimeClassName":"nvidia"}}}}'
+#    Verify the node advertises the device (empty output ⇒ plugin is not healthy):
+#      kubectl get node -o jsonpath='{.items[0].status.capacity}' | tr ',' '\n' | grep gpu
+#    mcp.gpu.runtimeClassName defaults to `nvidia` for the same reason.
+#
+# 3. The HF model cache must be populated. mcp.hfCache defaults to emptyDir and the container
+#    runs HF_HUB_OFFLINE=1, so a cold pod cannot download the model — mount the node's cache
+#    (below) or kubectl cp it in (k8s/populate-data.sh hf).
+#
+# ── SINGLE-GPU CONTENTION ────────────────────────────────────────────────────
+#
+# nvidia.com/gpu is an extended resource: it can only be a `limits` entry and cannot be
+# overcommitted, so on a one-GPU node this pod OWNS the device. Do NOT combine this overlay
+# with values-cuvs-test.yaml on a single-GPU host — whichever pod schedules second stays
+# Pending forever. (Compose could share the device because a docker device reservation is not
+# exclusive; k8s differs here.)
+#
+# ── Usage ────────────────────────────────────────────────────────────────────
+#   helm upgrade --install kdbx-tick components/deploy/k8s/helm/kdbx-tick \
+#     -f components/deploy/k8s/helm/kdbx-tick/values-gpu-mcp.yaml
+#
+# Verify it landed on the GPU:
+#   kubectl exec deploy/mcp -- python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+
+components:
+  queryApi:
+    enabled: true                     # mcp requires it
+  mcp:
+    enabled: true
+  gpu:
+    enabled: false                    # explicit: cuVS stays OFF, this overlay is the MCP embedding test only
+
+mcp:
+  # hostPath, NOT the emptyDir default. Enabling the GPU rolls a new pod, and an emptyDir cache
+  # dies with the old one — so the CPU-path cache is gone exactly when you want to test.
+  # Refilling it means a multi-GB `kubectl cp` that is SIGKILLed often enough (exit 137) to be
+  # the wrong tool. The model is already on the node — mount it instead of copying it. Set
+  # mcp.hfCache.hostPath to HF_HOME on YOUR node if it isn't the default.
+  hfCache:
+    mode: hostPath
+  gpu:
+    enabled: true
+    count: 1
+    # Assumes ONE allocatable nvidia.com/gpu, so the old and new pods cannot both hold the
+    # device across a rolling update — Recreate is required or the rollout deadlocks with a
+    # Pending pod. Set false once the device plugin advertises several replicas per card
+    # (values-gpu-shared.yaml does exactly that).
+    exclusive: true

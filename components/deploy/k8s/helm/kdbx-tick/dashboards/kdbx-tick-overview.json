@@ -1,0 +1,249 @@
+{
+  "id": null,
+  "uid": "dual-mode-overview",
+  "title": "KDBX-AI Overview",
+  "description": "Query-path health, index state, MCP tool activity and realtime ingest for the dual-mode kdb-x stack. Metrics from dual-mode/utils/metrics.q (per-process /metrics, prefix kdbx_ai_) and kdb-x-mcp-server health.py (kdbx_ai_mcp_).",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "timezone": "utc",
+  "time": { "from": "now-6h", "to": "now" },
+  "refresh": "30s",
+  "tags": ["dual-mode", "kdb-x"],
+  "templating": {
+    "list": [
+      {
+        "name": "DS_PROMETHEUS",
+        "type": "datasource",
+        "query": "prometheus",
+        "label": "Prometheus",
+        "hide": 0,
+        "current": {}
+      },
+      {
+        "name": "proc",
+        "type": "query",
+        "label": "proc",
+        "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+        "query": "label_values(kdbx_ai_up, proc)",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "current": { "text": "All", "value": "$__all" },
+        "sort": 1
+      }
+    ]
+  },
+  "annotations": { "list": [] },
+  "panels": [
+    { "id": 100, "type": "row", "title": "Status", "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 }, "collapsed": false, "panels": [] },
+
+    {
+      "id": 1, "type": "stat", "title": "Processes Up",
+      "description": "kdbx_ai_up per process (dual-mode/utils/metrics.q generic collector). 1 = serving.",
+      "gridPos": { "h": 6, "w": 5, "x": 0, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_up", "legendFormat": "{{proc}}", "instant": true, "refId": "A" } ],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "" }, "orientation": "horizontal", "textMode": "value_and_name", "colorMode": "background" },
+      "fieldConfig": { "defaults": { "mappings": [ { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } } ], "thresholds": { "mode": "absolute", "steps": [ { "value": null, "color": "red" }, { "value": 1, "color": "green" } ] } }, "overrides": [] }
+    },
+    {
+      "id": 2, "type": "stat", "title": "Search Routable",
+      "description": "kdbx_ai_qr_search_routable — exactly the condition .qr.selectWorker uses to route searchVec/searchTokens (dual-mode/src/qr.q).",
+      "gridPos": { "h": 6, "w": 4, "x": 5, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_qr_search_routable", "legendFormat": "hnsw0 / bm25", "instant": true, "refId": "A" } ],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "" }, "textMode": "value_and_name", "colorMode": "background" },
+      "fieldConfig": { "defaults": { "mappings": [ { "type": "value", "options": { "0": { "text": "NO WORKER", "color": "red" }, "1": { "text": "ROUTABLE", "color": "green" } } } ] }, "overrides": [] }
+    },
+    {
+      "id": 3, "type": "stat", "title": "GPU Search Routable",
+      "description": "kdbx_ai_qr_gpu_search_routable — cagra0 eligibility (vectorCapable AND cuvsCapable). Only meaningful when components.gpu.enabled.",
+      "gridPos": { "h": 6, "w": 4, "x": 9, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_qr_gpu_search_routable", "legendFormat": "cagra0", "instant": true, "refId": "A" } ],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "" }, "textMode": "value_and_name", "colorMode": "background" },
+      "fieldConfig": { "defaults": { "mappings": [ { "type": "value", "options": { "0": { "text": "NO GPU WORKER", "color": "orange" }, "1": { "text": "ROUTABLE", "color": "green" } } } ] }, "overrides": [] }
+    },
+    {
+      "id": 4, "type": "gauge", "title": "Queue Depth vs Max",
+      "description": "kdbx_ai_qr_queue_depth against kdbx_ai_qr_queue_max_depth (MAX_QUEUE_DEPTH). Above 80% clients start seeing BUSY (KdbxAiQueueSaturated).",
+      "gridPos": { "h": 6, "w": 6, "x": 13, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_qr_queue_depth", "legendFormat": "depth", "instant": true, "refId": "A" } ],
+      "fieldConfig": { "defaults": { "min": 0, "max": 500, "thresholds": { "mode": "absolute", "steps": [ { "value": null, "color": "green" }, { "value": 0.8, "color": "orange" }, { "value": 1.0, "color": "red" } ] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "id": 5, "type": "stat", "title": "Oldest Request Age",
+      "description": "kdbx_ai_gw_oldest_request_age_seconds. Age beyond 2x kdbx_ai_gw_request_timeout_seconds means the GW's timeout sweep is wedged, not just a slow query (KdbxAiRequestsStalled).",
+      "gridPos": { "h": 6, "w": 5, "x": 19, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_gw_oldest_request_age_seconds", "legendFormat": "oldest age (s)", "instant": true, "refId": "A" } ],
+      "fieldConfig": { "defaults": { "unit": "s", "thresholds": { "mode": "absolute", "steps": [ { "value": null, "color": "green" }, { "value": 30, "color": "orange" }, { "value": 60, "color": "red" } ] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+
+    { "id": 101, "type": "row", "title": "Query Path", "gridPos": { "h": 1, "w": 24, "x": 0, "y": 7 }, "collapsed": false, "panels": [] },
+
+    {
+      "id": 10, "type": "timeseries", "title": "QP Workers — alive / vector-capable / cuVS-capable",
+      "description": "kdbx_ai_qr_workers_alive, kdbx_ai_qr_workers_vector_capable, kdbx_ai_qr_workers_cuvs_capable (dual-mode/src/qr.q).",
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_qr_workers_alive", "legendFormat": "alive", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_qr_workers_vector_capable", "legendFormat": "vector-capable", "refId": "B" },
+        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_qr_workers_cuvs_capable", "legendFormat": "cuvs-capable", "refId": "C" }
+      ],
+      "fieldConfig": { "defaults": { "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } }
+    },
+    {
+      "id": 11, "type": "timeseries", "title": "Per-Worker Inflight",
+      "description": "kdbx_ai_qr_worker_inflight{worker} — inflight request count per registered QP (WORKERS table).",
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_qr_worker_inflight", "legendFormat": "{{worker}}", "refId": "A" } ],
+      "fieldConfig": { "defaults": { "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } }
+    },
+    {
+      "id": 12, "type": "timeseries", "title": "Queue Depth Over Time",
+      "description": "kdbx_ai_qr_queue_depth trend — QR's FIFO QUEUE size (all workers busy).",
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_qr_queue_depth", "legendFormat": "depth", "refId": "A" } ],
+      "fieldConfig": { "defaults": { "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } }
+    },
+
+    { "id": 102, "type": "row", "title": "Memory", "gridPos": { "h": 1, "w": 24, "x": 0, "y": 15 }, "collapsed": false, "panels": [] },
+
+    {
+      "id": 20, "type": "timeseries", "title": "Heap vs Used per Process",
+      "description": "kdbx_ai_q_heap_bytes (.Q.w`heap, RSS-ish) vs kdbx_ai_q_used_bytes (.Q.w`used). The GAP is the signal — it is what .Q.gc[] returns, and a widening gap unreturned to the OS is the 45GB-RES incident signature (missing .timer.funcs[`gc] in hdb.q). Filtered by $proc.",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_q_heap_bytes{proc=~\"$proc\"}", "legendFormat": "{{proc}} heap", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_q_used_bytes{proc=~\"$proc\"}", "legendFormat": "{{proc}} used", "refId": "B" },
+        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_q_heap_bytes{proc=~\"$proc\"} - kdbx_ai_q_used_bytes{proc=~\"$proc\"}", "legendFormat": "{{proc}} gap (heap - used)", "refId": "C" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes", "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" } }
+    },
+
+    { "id": 103, "type": "row", "title": "Index", "gridPos": { "h": 1, "w": 24, "x": 0, "y": 24 }, "collapsed": false, "panels": [] },
+
+    {
+      "id": 30, "type": "timeseries", "title": "Vector / cuVS Capable per Pod",
+      "description": "kdbx_ai_hdb_vector_capable and kdbx_ai_hdb_cuvs_capable — dynamic capability (index actually resident), not launch intent. Filtered by $proc.",
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 25 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_hdb_vector_capable{proc=~\"$proc\"}", "legendFormat": "{{proc}} vector_capable", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_hdb_cuvs_capable{proc=~\"$proc\"}", "legendFormat": "{{proc}} cuvs_capable", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "min": 0, "max": 1 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } }
+    },
+    {
+      "id": 31, "type": "timeseries", "title": "Index Vectors Resident",
+      "description": "kdbx_ai_hdb_index_vectors — .hdb.aiu.indexedIDs count, the maintained high-water-mark vector count (null when BUILD_INDEX is off). Filtered by $proc.",
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 25 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_hdb_index_vectors{proc=~\"$proc\"}", "legendFormat": "{{proc}}", "refId": "A" } ],
+      "fieldConfig": { "defaults": { "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } }
+    },
+    {
+      "id": 32, "type": "timeseries", "title": "Last Refresh Age / Build Seconds",
+      "description": "time() - kdbx_ai_hdb_last_refresh_time_seconds (a daily pipeline gone quiet, KdbxAiHdbRefreshStale) alongside kdbx_ai_hdb_index_build_seconds (wall-clock of the last build/refresh). Filtered by $proc.",
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 25 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "time() - kdbx_ai_hdb_last_refresh_time_seconds{proc=~\"$proc\"}", "legendFormat": "{{proc}} refresh age (s)", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_hdb_index_build_seconds{proc=~\"$proc\"}", "legendFormat": "{{proc}} last build (s)", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } }
+    },
+
+    { "id": 104, "type": "row", "title": "MCP", "gridPos": { "h": 1, "w": 24, "x": 0, "y": 32 }, "collapsed": false, "panels": [] },
+
+    {
+      "id": 40, "type": "timeseries", "title": "MCP Tool Call Rate by Tool / Outcome",
+      "description": "sum by (tool, outcome) (rate(kdbx_ai_mcp_tool_calls_total[5m])) — kdb-x-mcp-server kdb-x-mcp-server/src/mcp_server/utils/health.py.",
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 33 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "sum by (tool, outcome) (rate(kdbx_ai_mcp_tool_calls_total[5m]))", "legendFormat": "{{tool}} - {{outcome}}", "refId": "A" } ],
+      "fieldConfig": { "defaults": { "unit": "reqps", "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" } }
+    },
+    {
+      "id": 41, "type": "timeseries", "title": "MCP Tool Duration p50 / p99",
+      "description": "histogram_quantile over kdbx_ai_mcp_tool_duration_seconds_bucket{tool,le}. Warm kdbx_search ~0.8s on GPU; cold CPU-torch first call ~20s — see QUERY_SMOKE_TEST.md step 8a.",
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 33 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "histogram_quantile(0.50, sum by (le, tool) (rate(kdbx_ai_mcp_tool_duration_seconds_bucket[5m])))", "legendFormat": "{{tool}} p50", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "histogram_quantile(0.99, sum by (le, tool) (rate(kdbx_ai_mcp_tool_duration_seconds_bucket[5m])))", "legendFormat": "{{tool}} p99", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" } }
+    },
+    {
+      "id": 42, "type": "stat", "title": "MCP Dependencies",
+      "description": "kdbx_ai_mcp_kdb_connected (GW round-trip, TTL-cached) and kdbx_ai_mcp_embedder_loaded (nemotron model resident) — the two flags /ready ANDs together.",
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 33 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_mcp_kdb_connected", "legendFormat": "kdb connected", "instant": true, "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_mcp_embedder_loaded", "legendFormat": "embedder loaded", "instant": true, "refId": "B" }
+      ],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "" }, "textMode": "value_and_name", "colorMode": "background" },
+      "fieldConfig": { "defaults": { "mappings": [ { "type": "value", "options": { "0": { "text": "NO", "color": "red" }, "1": { "text": "YES", "color": "green" } } } ] }, "overrides": [] }
+    },
+
+    { "id": 105, "type": "row", "title": "Realtime", "gridPos": { "h": 1, "w": 24, "x": 0, "y": 40 }, "collapsed": false, "panels": [] },
+
+    {
+      "id": 50, "type": "timeseries", "title": "TP Message Rate",
+      "description": "rate(kdbx_ai_tp_msgs_total[5m]) — .u.j, null in ephemeral -noPersist mode. Always present (the core TP is always rendered).",
+      "gridPos": { "h": 7, "w": 6, "x": 0, "y": 41 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "rate(kdbx_ai_tp_msgs_total[5m])", "legendFormat": "msgs/s", "refId": "A" } ],
+      "fieldConfig": { "defaults": { "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } }
+    },
+    {
+      "id": 51, "type": "timeseries", "title": "TPLog Bytes",
+      "description": "kdbx_ai_tp_log_bytes — tplog file size (null when there is no tplog / ephemeral mode).",
+      "gridPos": { "h": 7, "w": 6, "x": 6, "y": 41 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_tp_log_bytes", "legendFormat": "bytes", "refId": "A" } ],
+      "fieldConfig": { "defaults": { "unit": "bytes", "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } }
+    },
+    {
+      "id": 52, "type": "stat", "title": "RDB TP-Connected",
+      "description": "kdbx_ai_rdb_tp_connected per RDB — an RDB with no TP handle serves stale data indefinitely and stays Running (KdbxAiRdbDetachedFromTp). Filtered by $proc.",
+      "gridPos": { "h": 7, "w": 6, "x": 12, "y": 41 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_rdb_tp_connected{proc=~\"$proc\"}", "legendFormat": "{{proc}}", "instant": true, "refId": "A" } ],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "" }, "textMode": "value_and_name", "colorMode": "background" },
+      "fieldConfig": { "defaults": { "mappings": [ { "type": "value", "options": { "0": { "text": "DETACHED", "color": "red" }, "1": { "text": "CONNECTED", "color": "green" } } } ] }, "overrides": [] }
+    },
+    {
+      "id": 53, "type": "timeseries", "title": "RDB Rows by Table",
+      "description": "kdbx_ai_rdb_rows{table} — in-memory row count per table on each RDB (cheap, no HDB access). Filtered by $proc.",
+      "gridPos": { "h": 7, "w": 6, "x": 18, "y": 41 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "kdbx_ai_rdb_rows{proc=~\"$proc\"}", "legendFormat": "{{proc}} - {{table}}", "refId": "A" } ],
+      "fieldConfig": { "defaults": { "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" } }
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+2026.10.29D17:29:06.094678204 info PID[35475] HOST[ip-10-216-208-153] e2e started using command:	 q /home/nsansone/tick-ref-test/components/doc-ingest/tests/e2e-test.q -gwPort 40739 -tpPort 34289 -fhPort 59647 -rtePort 52003 -procName e2e -envFile /home/nsansone/tick-ref-test/tmp/core-e2e-x_gczek4/env
+PASS RDB has data within 15s
+PASS a vector-capable HDB came online within 60s
+=== Phase 1: listener ===
+PASS INGEST answers .rag.ping
+PASS INGEST resolved the content/vectors roles
+PASS INGEST refresh targets: core HDB plus every worker HDB
+PASS INGEST reports its core HDB target
+PASS tokenizer state is a boolean
+tokenize-on-write: ENABLED (pykx + transformers)
+=== Phase 2: .rag.* contract ===
+PASS createCollection returns the index type
+PASS createCollection rejects a wrong dimension
+PASS listCollections shows the collection
+PASS insert returns the row count 2
+PASS .rag.search returns the 4-key hit dict
+PASS .rag.search finds the id1 chunk
+PASS .rag.search preserved the document text
+PASS .rag.search meta source_id = content.sourceID
+PASS .rag.search meta source_name = content.sourceURI
+PASS .rag.search meta source_type = content.chunkType
+PASS getDocumentsWithMeta returns rows
+PASS listed source = sourceURI
+PASS listed metadata carries page_number
+PASS getDocuments lists the distinct source
+PASS reject a second collection
+PASS reject an unsupported metadata filter
+PASS reject an unknown collection
+PASS reject the unsupported delete
+PASS reject unequal payload lengths
+PASS reject duplicate ids in a batch
+PASS reject a wrong-dimension vector
+PASS rehydrate is a no-op returning 0
+PASS an opaque UUID id survives the round trip
+=== Phase 3: partitions and index refresh ===
+PASS content partition for today holds the 3 doc rows
+PASS vectors partition for today holds the 3 chunks
+PASS content.vectorID backfilled on every doc row
+PASS dense vectors carry EMBED_DIMS entries
+PASS the writer HDB appended the chunks to hnsw0 (incremental)
+PASS .api.searchVec succeeds on the ingested vectors
+PASS the one-hot query retrieves its own chunk first (id1 or the UUID twin)
+PASS .api.listIndexes shows hnsw0
+PASS token bags present on every ingested chunk
+PASS searchTokens returns vectorID/date/score rows
+PASS BM25 ranks the id2 chunk first
+PASS .api.listIndexes shows bm25
+=== Phase 4: PyKX wire parity ===
+PASS ingest-parity.py passes
+=== Phase 5: restart keeps the collection catalogue ===
+PASS INGEST back after restart.sh within 60s
+PASS collection catalogue persisted across the restart
+PASS search still answers after the restart
+=== Summary ===
+RESULT pass=46 fail=0 skip=0

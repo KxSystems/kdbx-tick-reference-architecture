@@ -1,0 +1,77 @@
+{{/*
+── In-mesh q-IPC TLS (opt-in) ────────────────────────────────────────────────
+SCOPE, because it is easy to mistake this for the whole TLS story: the house
+posture is that HTTPS, bearer tokens and mTLS terminate at the EDGE — the ALB
+(via an ACM cert on the ingress annotations) or an nginx/envoy proxy in front of
+REST_GW and MCP — and are NOT wired into the FastMCP or kdb-x rest-gw process
+code. Nothing in this file is needed for that; edge TLS is `ingress.annotations`
+plus a certificate ARN.
+
+This file covers only the separate question of encrypting q-IPC BETWEEN pods,
+which dual-mode/utils/main.q supports through TLS_MODE and .tls.dial.
+
+ONE CERTIFICATE, MANY SANs, MOUNTED EVERYWHERE. Every q pod presents the same
+keypair and validates peers against the same CA. The SAN list has to cover both
+service shapes this stack dials: `<svc>.<ns>.svc.<domain>` for the ClusterIP
+services (qr, gw, tp, rdb) and `*.<svc>.<ns>.svc.<domain>` for the per-pod names
+behind the headless ones (hdb-replica-0.hdb-replica…, and the same for
+rdb-replica and qp). Miss the wildcards and the triplet dials fail SAN
+validation while the singletons work — a confusing half-broken state.
+
+Requires cert-manager and a working Issuer/ClusterIssuer in the cluster
+(aws/tls.tf can install cert-manager and, optionally, an AWS Private CA issuer).
+Rendering a Certificate with the CRDs absent fails the install rather than
+skipping it, which is why this has its own toggle.
+*/}}
+{{- if and .Values.tls.mesh.enabled .Values.tls.mesh.certificate.create }}
+{{- $ns := .Release.Namespace -}}
+{{- $dom := .Values.clusterDomain -}}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dual-mode-mesh
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  secretName: {{ .Values.tls.mesh.secretName }}
+  duration: {{ .Values.tls.mesh.certificate.duration }}
+  renewBefore: {{ .Values.tls.mesh.certificate.renewBefore }}
+  privateKey:
+    algorithm: {{ .Values.tls.mesh.certificate.keyAlgorithm }}
+    size: {{ .Values.tls.mesh.certificate.keySize }}
+    # Rotate the key on renewal rather than re-signing the same one. The pods
+    # need a restart to pick up a new keypair either way (q reads SSL_*_FILE
+    # once at startup), so there is no cost to doing it properly.
+    rotationPolicy: Always
+  issuerRef:
+    name: {{ .Values.tls.mesh.certificate.issuerRef.name }}
+    kind: {{ .Values.tls.mesh.certificate.issuerRef.kind }}
+    group: {{ .Values.tls.mesh.certificate.issuerRef.group }}
+  commonName: {{ printf "kdbx-tick.%s.svc.%s" $ns $dom | quote }}
+  dnsNames:
+    # ClusterIP services — dialled by name.
+    - {{ printf "qr.%s.svc.%s" $ns $dom | quote }}
+    - {{ printf "gw.%s.svc.%s" $ns $dom | quote }}
+    - {{ printf "rest-gw.%s.svc.%s" $ns $dom | quote }}
+    # Headless services — dialled per pod as <pod>.<svc>.<ns>.svc.<domain>.
+    {{- if .Values.components.queryScaling.enabled }}
+    - {{ printf "*.hdb-replica.%s.svc.%s" $ns $dom | quote }}
+    - {{ printf "*.rdb-replica.%s.svc.%s" $ns $dom | quote }}
+    {{- end }}
+    - {{ printf "*.qp.%s.svc.%s" $ns $dom | quote }}
+    - {{ printf "tp.%s.svc.%s" $ns $dom | quote }}
+    - {{ printf "rdb.%s.svc.%s" $ns $dom | quote }}
+    - {{ printf "*.hdb.%s.svc.%s" $ns $dom | quote }}
+    - {{ printf "*.tp.%s.svc.%s" $ns $dom | quote }}
+    - {{ printf "*.rdb.%s.svc.%s" $ns $dom | quote }}
+    {{- if .Values.components.intradayWritedown.enabled }}
+    - {{ printf "idb.%s.svc.%s" $ns $dom | quote }}
+    - {{ printf "chained-rdb.%s.svc.%s" $ns $dom | quote }}
+    {{- end }}
+    {{- if (and .Values.components.docIngest.enabled .Values.ingest.enabled) }}
+    - {{ printf "ingest.%s.svc.%s" $ns $dom | quote }}
+    {{- end }}
+    {{- with .Values.tls.mesh.certificate.extraDnsNames }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

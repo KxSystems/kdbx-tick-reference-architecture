@@ -1,0 +1,358 @@
+2026.10.29D17:30:39.838375000 info PID[49910] HOST[ip-10-140-1-118.us-east-2.compute.internal] e2e started using command:	 q /Users/nsansone/Git/reference-architectures/kdbx-tick-reference-architecture/tests/oracle/oracle-suite.q -gwPort 55308 -tpPort 55305 -fhPort 55309 -rtePort 55310 -procName e2e -envFile /var/folders/px/w_6m4bw54r7gmvs8c0rz3bvm0000gn/T/core-e2e-3prtpbtg/env
+=== oracle: tests/oracle/e2e_oracle.py against the running stack (log: /private/tmp/claude-501/-Users-nsansone-Git-reference-architectures-dual-mode-reference-architecture/031d083b-1a6f-401b-b601-f7c28412bf29/scratchpad/oracle-B/e2e_oracle.out) ===
+  | [    0.0s] work dir /var/folders/px/w_6m4bw54r7gmvs8c0rz3bvm0000gn/T/oracle-e2e-suq9vwlg; stack GW:55308 QR:55311 REST:55312 INGEST:55313 workers from 55315; model sentence-transformers/all-MiniLM-L6-v2 (384d)
+  | [    0.0s] Phase 1: generate fixtures and batch load
+  | PASS generator exits 0
+  | PASS generator wrote energy/2026.01.01.csv
+  | PASS batch load energy/2026.01.01
+  | PASS generator wrote energy/2026.01.02.csv
+  | PASS batch load energy/2026.01.02
+  | PASS generator wrote content/2026.01.01.csv
+  | PASS batch load content/2026.01.01
+  | PASS generator wrote content/2026.01.02.csv
+  | PASS batch load content/2026.01.02
+  | SKIP generator wrote annotations/2026.01.01.csv -- [deliberate] annotations table dropped from the normalised samples (ARCHITECTURE §9.2)
+  | SKIP batch load annotations/2026.01.01 -- [deliberate] annotations table dropped (ARCHITECTURE §9.2)
+  | SKIP generator wrote annotations/2026.01.02.csv -- [deliberate] annotations table dropped from the normalised samples (ARCHITECTURE §9.2)
+  | SKIP batch load annotations/2026.01.02 -- [deliberate] annotations table dropped (ARCHITECTURE §9.2)
+  | PASS batch load with column mapping and quoted multi-line cell exits 0
+  | PASS second append load exits 0
+  | PASS append mode doubled the rows (4)
+  | PASS leading-zero string recordID preserved
+  | PASS embedded newline restored in content
+  | PASS embedded quotes restored
+  | PASS ISO text timestamp parsed
+  | PASS numeric epoch timestamp parsed to 2026.01.03
+  | PASS mapped sourceType symbol column
+  | PASS omitted vectorID column backfilled as empty lists
+  | PASS omitted long column page backfilled with nulls
+  | PASS overwrite mode exits 0
+  | PASS overwrite mode replaced the partition (2 rows)
+  | SKIP trade load deriving sym from a mapped column exits 0 -- [deliberate] trade dropped; energy has no secondary symbol column for -y/-symCol (§9.2)
+  | SKIP sym derived from source column -- [deliberate] trade.source dropped with the trade schema (§9.2)
+  | SKIP missing symbol columns backfilled with null symbols -- [deliberate] trade.currency dropped with the trade schema (§9.2)
+  | PASS batch loader rejects unknown table (nonzero exit)
+  | PASS batch loader rejects malformed date (nonzero exit)
+  | PASS batch loader rejects missing file (nonzero exit)
+  | PASS batch-load.sh argument validation reaches the env-file check on this OS (grep -P is Linux-only)
+  | [    1.3s] Phase 2: embed 2026.01.01 content with sentence-transformers/all-MiniLM-L6-v2 (384 dims)
+  | PASS embed_text.py (real model) exits 0
+  | PASS embedder wrote vectors and map files
+  | PASS embedder emitted 384-dim vectors for every record
+  | PASS embedder emitted sparse token bags
+  | PASS enrich-load 2026.01.01 exits 0
+  | PASS vectors partition has one row per chunk
+  | PASS dense vectors stored as real lists of the configured dimension
+  | PASS tokens stored as long->long dictionaries
+  | PASS content.vectorID backfilled for every record
+  | PASS every content vectorID resolves to a vectors row
+  | PASS embed_text.py --fake exits 0
+  | [    5.6s] Phase 3: refresh the running stack (reload-hdb.sh, writer first) and wait for a capable worker
+  |           DETAIL reload-hdb.sh -> Done.
+  | PASS wait-ready.q reports a routable vector-capable worker
+  | [    8.1s] Phase 4: structured queries, search, routing
+  | PASS trade hdb 2026.01.01 returns all generated rows
+  | PASS content hdb 2026.01.01 returns all generated rows
+  | PASS content hdb 2026.01.03 (custom mapped load) visible through gateway
+  |           DETAIL all -> keys `rdb`hdb tiers `rdb`hdb
+  | PASS both target returns rdb/hdb dictionary
+  | PASS grouped aggregation over a date range
+  | PASS content rejected on rdb by catalog placement
+  | PASS hdb query without date is rejected
+  | PASS q-SQL select on hdb
+  | PASS q-SQL rejects delete
+  | PASS meta lists catalog tables
+  | PASS listIndexes advertises hnsw0 on the vector role
+  | PASS listIndexes advertises bm25 on the vector role
+  | PASS heavy columns dropped from implicit projection
+  | PASS includeHeavy keeps dense vectors and tokens
+  |           DETAIL compareWindows -> +`sym`consumption_cur`consumption_prior`d_consumption!(`BLOWER78_1`BLOWER78_2..+`sym`consumption_cur`consumption_prior`d_consumption!(`BLOWER78_1`BLOWER78_2..+`sym`consumption_cur`consumption_prior`d_
+  | PASS compareWindows two-window comparison
+  | PASS raw dispatch rejects invalid target
+  | PASS HNSW search with a real query vector succeeds
+  | PASS top HNSW hit joins back to a content record
+  | PASS top HNSW hit for 'cooling system temperature' is the cooling record
+  | PASS top HNSW hit for 'scheduled maintenance service' is the maintenance record
+  | PASS BM25 search with real tokenizer ids returns scored rows
+  | PASS top BM25 hit for cooling tokens is the cooling record
+  |           DETAIL cagra0 without gpu -> `success`result`error!(0b;();"index not found: cagra0")`success`result`error!(0b;();"index not found: cagra0")`success`result`error!(0b;();"index not found: cagra0")`success`result`error!(0b;();"index
+  | PASS cagra0 request without a GPU server fails cleanly
+  | PASS BM25 on a non-vector table is rejected
+  | PASS QR has two alive workers
+  |           DETAIL WORKERS vectorCapable at startup -> `QP_0`QP_1!11b
+  | PASS reader HDB_1 vector-capable right after startup (startup race: reader loads before writer persists)
+  | PASS no worker advertises cuVS capability
+  | PASS QR inflight counters idle at zero
+  | PASS streaming FH -> TP -> RTE -> RDB_N -> GW delivers rows
+  | PASS streamed rows carry non-null time and sym
+  | PASS QR queue empty when idle
+  | SKIP cagra0 error names the missing GPU capability -- [deliberate] the GPU index/target belongs to the gpu component, not attached; the HDB reports the unknown index in the search envelope
+  | [   12.3s] Phase 5: REST routes and retained q suites
+  | PASS REST /trade/hdb returns 200 with all rows
+  | SKIP REST /content/hdb returns 200 with all rows -- [gap] no /content/* analytics in Tick-X samples/analytics (IMPLEMENTATION Phase 7 planned content-analytics.q)
+  | SKIP REST /annotations/hdb returns 200 with all rows -- [deliberate] annotations dropped (§9.2)
+  | SKIP REST /content/meta returns schema -- [gap] no /content/* analytics in Tick-X samples/analytics
+  | PASS REST /trade/meta returns schema
+  | PASS REST /trade/rdb returns streamed rows
+  | PASS REST /trade/rdb sym filter honoured
+  | PASS REST unknown route returns 404
+  | FAIL REST malformed date parameter is not a 200
+  |           -> 200 []
+  | PASS REST /trade/hdb without required d is not a 200
+  | PASS retained api-test.q passes (Fail: 0)
+  | PASS retained rest-test.q passes against the sample analytics
+  | PASS retained ingest-test.q passes (Failed: 0)
+  | [   13.0s] Phase 6: document ingest and incremental refresh
+  | PASS INGEST tokenizer loaded (tokenize-on-write available)
+  |           DETAIL collection used -> ingest_test
+  | PASS rag.insert accepts one real-vector document chunk
+  | PASS rag.search returns the ingested chunk id as a string
+  | PASS rag.search carries document text and provenance
+  | PASS ingested chunk reachable via gateway HNSW after incremental refresh
+  | PASS ingested chunk stored as sourceType=doc content with provenance
+  | PASS ingested chunk tokenized on write (BM25 bag present)
+  | PASS BM25 finds the ingested chunk by its tokens
+  | PASS re-inserting the same id is accepted (append semantics, not upsert)
+  | PASS duplicate ids within one batch are rejected
+  | PASS wrong-dimension vector is rejected
+  | PASS enrich-load 2026.01.02 (fake vectors) exits 0
+  | PASS reload-hdb-helper refresh on writer HDB_0 returns OK
+  | PASS reload-hdb-helper refresh on reader HDB_1 returns OK
+  | PASS incrementally refreshed 2026.01.02 vector found by exact self-query on every worker
+  | PASS search date filter excludes the 2026.01.02 vector
+  | PASS 2026.01.02 vectors partition visible after refresh
+  | PASS writer HDB_0 index row count covers both partitions plus ingest
+  | PASS reader HDB_1 index row count matches writer
+  | PASS reader HDB_1 becomes vector-capable after a refresh (both workers capable)
+  | PASS HDB_0 query timeout re-armed after helper disarm
+  | [   15.5s] Phase 7: end-of-day and replay
+  | PASS leader RDB holds streamed rows before EOD
+  |           DETAIL today's partition before EOD -> `s#`content`energy`vectors
+  | PASS EOD wrote today's trade partition and query workers reloaded it
+  | PASS base HDB reloaded today's partition
+  | PASS leader RDB cleared after EOD
+  |           DETAIL today's partition after EOD -> `s#`content`energy`vectors`weather`weatherHeatIndex
+  | PASS EOD did not truncate ingest-written content/vectors rows in today's partition
+  | PASS tickerplant rolled to a new log after EOD
+  | PASS read replica RDB_0 replays the tickerplant log after a restart
+  | PASS query path healthy after RDB_0 restart (QP_0 reconnected or QP_1 served)
+  | [   23.1s] Phase 8: timeouts, backpressure, chaos
+  | PASS database -T query timeout aborts a slow query with an error
+  | PASS slow query aborted near the 3s -T budget, not the 6s GW budget
+  | PASS QR shows exactly one busy worker during a slow query
+  | PASS GW request timeout fails the client when its worker dies mid-query
+  | PASS client released within the 6s GW request timeout window (not hung)
+  | PASS QR marked the killed worker dead
+  | PASS relaunched worker re-registers with QR (2 alive)
+  |           DETAIL WORKERS after relaunch -> +`handle`procName`alive`inflight!(9 10i;`QP_0`QP_1;11b;0 0i)
+  | PASS relaunched worker starts with inflight=0 (no phantom in-flight inherited via handle reuse)
+  | PASS queue backpressure rejects excess requests with "Server busy, queue full"
+  | PASS backpressure still completes dispatched and queued requests (>=4 ok)
+  | PASS no client hung under backpressure
+  |           DETAIL QR queue events: Queued reqID [813c03ad-bb39-46af-0e3d-4ea53bf8dd0f], queue depth: 1 | Queued reqID [7a7234cc-8c2b-362e-3103-57c74671c0cc], queue depth: 2 | Queue full (2), rejecting reqID [953d7eca-c7fc-3440-1979-8e073df3761d] | Queue full (2), rejecting reqID [dad016e3-2aea-20fb-7ce2-398010ef0a35] | Queue full (2), rejecting reqID [0caf0c51-0907-8908-e4d8-e9bd2e2161f9] | Queue full (2), rejecting reqID [0cae6f5c-82c6-748a-6dc4-b83d9566921e]
+  | PASS GW fails fast with "QR not connected" while QR is down
+  | PASS GW and QPs reconnect to a restarted QR and serve queries again
+  | PASS both QPs re-register with the restarted QR within 2 minutes
+  |           DETAIL both workers re-registered 1s after QR came back (QP reconnect timer)
+  | PASS queries continue on the surviving worker after an idle QP dies
+  | PASS vector search still routable with one capable worker left
+  | [   40.6s] Phase 9: MCP server (started by the mcp component hooks)
+  | PASS MCP server binds its HTTP port
+  | PASS MCP lists all ten kdbx tools
+  | PASS MCP lists kdbx://schemas resource
+  | PASS MCP canned suite passes (39 cases, 0 failures)
+  | PASS MCP kdbx_search_content returns content joined to hits
+  | PASS MCP kdbx_search_content top record is the cooling record
+  | PASS MCP kdbx_search_content resolves catalog roles (table/searchTable)
+  | PASS MCP kdbx_hybrid_search fuses dense and lexical results (rrf_score)
+  | PASS MCP kdbx://schemas reports live placement and roles
+  | FAIL TOON default output is compact text (not a JSON object) and non-empty
+  |           -> {
+  |   "status": "success",
+  |   "data": [
+  |     {
+  |       "sym": "BLOWER78_1",
+  |       "consumption": "50"
+  |     },
+  |     {
+  |       "sym": "BLOWER78_1",
+  |       "consumption": "51.5"
+  |     },
+  |     {
+  |       "sym": "BLOWER78_
+  | FAIL canned suite validators are NOT TOON-aware (fails under the default MCP_TOON_OUTPUT=1)
+  |           ->   PASS  kdbx_query: energy on rdb
+  |   PASS  kdbx_query: content unavailable on rdb (hdb-only role, or no text contract)
+  | 
+  | 2/2 passed, 0 failed, 0 skipped
+  | 
+  | [   54.5s] summary
+  | 
+  | === ORACLE E2E SUMMARY: 132 passed, 3 failed, 11 skipped of 146 in 54s ===
+  |   FAIL  REST malformed date parameter is not a 200: 200 []
+  |   FAIL  TOON default output is compact text (not a JSON object) and non-empty: {
+  |   "status": "success",
+  |   "data": [
+  |     {
+  |       "sym": "BLOWER78_1",
+  |       "consumption": "50"
+  |     },
+  |     {
+  |       "sym": "BLOWER78_1",
+  |       "consumption": "51.5"
+  |     },
+  |     {
+  |       "sym": "BLOWER78_
+  |   FAIL  canned suite validators are NOT TOON-aware (fails under the default MCP_TOON_OUTPUT=1):   PASS  kdbx_query: energy on rdb
+  |   PASS  kdbx_query: content unavailable on rdb (hdb-only role, or no text contract)
+  | 
+  | 2/2 passed, 0 failed, 0 skipped
+  | 
+  | ORACLE_RESULT pass=132 fail=3 skip=11
+PASS generator exits 0
+PASS generator wrote energy/2026.01.01.csv
+PASS batch load energy/2026.01.01
+PASS generator wrote energy/2026.01.02.csv
+PASS batch load energy/2026.01.02
+PASS generator wrote content/2026.01.01.csv
+PASS batch load content/2026.01.01
+PASS generator wrote content/2026.01.02.csv
+PASS batch load content/2026.01.02
+PASS batch load with column mapping and quoted multi-line cell exits 0
+PASS second append load exits 0
+PASS append mode doubled the rows (4)
+PASS leading-zero string recordID preserved
+PASS embedded newline restored in content
+PASS embedded quotes restored
+PASS ISO text timestamp parsed
+PASS numeric epoch timestamp parsed to 2026.01.03
+PASS mapped sourceType symbol column
+PASS omitted vectorID column backfilled as empty lists
+PASS omitted long column page backfilled with nulls
+PASS overwrite mode exits 0
+PASS overwrite mode replaced the partition (2 rows)
+PASS batch loader rejects unknown table (nonzero exit)
+PASS batch loader rejects malformed date (nonzero exit)
+PASS batch loader rejects missing file (nonzero exit)
+PASS batch-load.sh argument validation reaches the env-file check on this OS (grep -P is Linux-only)
+PASS embed_text.py (real model) exits 0
+PASS embedder wrote vectors and map files
+PASS embedder emitted 384-dim vectors for every record
+PASS embedder emitted sparse token bags
+PASS enrich-load 2026.01.01 exits 0
+PASS vectors partition has one row per chunk
+PASS dense vectors stored as real lists of the configured dimension
+PASS tokens stored as long->long dictionaries
+PASS content.vectorID backfilled for every record
+PASS every content vectorID resolves to a vectors row
+PASS embed_text.py --fake exits 0
+PASS wait-ready.q reports a routable vector-capable worker
+PASS trade hdb 2026.01.01 returns all generated rows
+PASS content hdb 2026.01.01 returns all generated rows
+PASS content hdb 2026.01.03 (custom mapped load) visible through gateway
+PASS both target returns rdb/hdb dictionary
+PASS grouped aggregation over a date range
+PASS content rejected on rdb by catalog placement
+PASS hdb query without date is rejected
+PASS q-SQL select on hdb
+PASS q-SQL rejects delete
+PASS meta lists catalog tables
+PASS listIndexes advertises hnsw0 on the vector role
+PASS listIndexes advertises bm25 on the vector role
+PASS heavy columns dropped from implicit projection
+PASS includeHeavy keeps dense vectors and tokens
+PASS compareWindows two-window comparison
+PASS raw dispatch rejects invalid target
+PASS HNSW search with a real query vector succeeds
+PASS top HNSW hit joins back to a content record
+PASS top HNSW hit for 'cooling system temperature' is the cooling record
+PASS top HNSW hit for 'scheduled maintenance service' is the maintenance record
+PASS BM25 search with real tokenizer ids returns scored rows
+PASS top BM25 hit for cooling tokens is the cooling record
+PASS cagra0 request without a GPU server fails cleanly
+PASS BM25 on a non-vector table is rejected
+PASS QR has two alive workers
+PASS reader HDB_1 vector-capable right after startup (startup race: reader loads before writer persists)
+PASS no worker advertises cuVS capability
+PASS QR inflight counters idle at zero
+PASS streaming FH -> TP -> RTE -> RDB_N -> GW delivers rows
+PASS streamed rows carry non-null time and sym
+PASS QR queue empty when idle
+PASS REST /trade/hdb returns 200 with all rows
+PASS REST /trade/meta returns schema
+PASS REST /trade/rdb returns streamed rows
+PASS REST /trade/rdb sym filter honoured
+PASS REST unknown route returns 404
+PASS REST /trade/hdb without required d is not a 200
+PASS retained api-test.q passes (Fail: 0)
+PASS retained rest-test.q passes against the sample analytics
+PASS retained ingest-test.q passes (Failed: 0)
+PASS INGEST tokenizer loaded (tokenize-on-write available)
+PASS rag.insert accepts one real-vector document chunk
+PASS rag.search returns the ingested chunk id as a string
+PASS rag.search carries document text and provenance
+PASS ingested chunk reachable via gateway HNSW after incremental refresh
+PASS ingested chunk stored as sourceType=doc content with provenance
+PASS ingested chunk tokenized on write (BM25 bag present)
+PASS BM25 finds the ingested chunk by its tokens
+PASS re-inserting the same id is accepted (append semantics, not upsert)
+PASS duplicate ids within one batch are rejected
+PASS wrong-dimension vector is rejected
+PASS enrich-load 2026.01.02 (fake vectors) exits 0
+PASS reload-hdb-helper refresh on writer HDB_0 returns OK
+PASS reload-hdb-helper refresh on reader HDB_1 returns OK
+PASS incrementally refreshed 2026.01.02 vector found by exact self-query on every worker
+PASS search date filter excludes the 2026.01.02 vector
+PASS 2026.01.02 vectors partition visible after refresh
+PASS writer HDB_0 index row count covers both partitions plus ingest
+PASS reader HDB_1 index row count matches writer
+PASS reader HDB_1 becomes vector-capable after a refresh (both workers capable)
+PASS HDB_0 query timeout re-armed after helper disarm
+PASS leader RDB holds streamed rows before EOD
+PASS EOD wrote today's trade partition and query workers reloaded it
+PASS base HDB reloaded today's partition
+PASS leader RDB cleared after EOD
+PASS EOD did not truncate ingest-written content/vectors rows in today's partition
+PASS tickerplant rolled to a new log after EOD
+PASS read replica RDB_0 replays the tickerplant log after a restart
+PASS query path healthy after RDB_0 restart (QP_0 reconnected or QP_1 served)
+PASS database -T query timeout aborts a slow query with an error
+PASS slow query aborted near the 3s -T budget, not the 6s GW budget
+PASS QR shows exactly one busy worker during a slow query
+PASS GW request timeout fails the client when its worker dies mid-query
+PASS client released within the 6s GW request timeout window (not hung)
+PASS QR marked the killed worker dead
+PASS relaunched worker re-registers with QR (2 alive)
+PASS relaunched worker starts with inflight=0 (no phantom in-flight inherited via handle reuse)
+PASS queue backpressure rejects excess requests with "Server busy, queue full"
+PASS backpressure still completes dispatched and queued requests (>=4 ok)
+PASS no client hung under backpressure
+PASS GW fails fast with "QR not connected" while QR is down
+PASS GW and QPs reconnect to a restarted QR and serve queries again
+PASS both QPs re-register with the restarted QR within 2 minutes
+PASS queries continue on the surviving worker after an idle QP dies
+PASS vector search still routable with one capable worker left
+PASS MCP server binds its HTTP port
+PASS MCP lists all ten kdbx tools
+PASS MCP lists kdbx://schemas resource
+PASS MCP canned suite passes (39 cases, 0 failures)
+PASS MCP kdbx_search_content returns content joined to hits
+PASS MCP kdbx_search_content top record is the cooling record
+PASS MCP kdbx_search_content resolves catalog roles (table/searchTable)
+PASS MCP kdbx_hybrid_search fuses dense and lexical results (rrf_score)
+PASS MCP kdbx://schemas reports live placement and roles
+FAIL REST malformed date parameter is not a 200
+FAIL TOON default output is compact text (not a JSON object) and non-empty
+FAIL canned suite validators are NOT TOON-aware (fails under the default MCP_TOON_OUTPUT=1)
+SKIP generator wrote annotations/2026.01.01.csv -- [deliberate] annotations table dropped from the normalised samples (ARCHITECTURE §9.2)
+SKIP batch load annotations/2026.01.01 -- [deliberate] annotations table dropped (ARCHITECTURE §9.2)
+SKIP generator wrote annotations/2026.01.02.csv -- [deliberate] annotations table dropped from the normalised samples (ARCHITECTURE §9.2)
+SKIP batch load annotations/2026.01.02 -- [deliberate] annotations table dropped (ARCHITECTURE §9.2)
+SKIP trade load deriving sym from a mapped column exits 0 -- [deliberate] trade dropped; energy has no secondary symbol column for -y/-symCol (§9.2)
+SKIP sym derived from source column -- [deliberate] trade.source dropped with the trade schema (§9.2)
+SKIP missing symbol columns backfilled with null symbols -- [deliberate] trade.currency dropped with the trade schema (§9.2)
+SKIP cagra0 error names the missing GPU capability -- [deliberate] the GPU index/target belongs to the gpu component, not attached; the HDB reports the unknown index in the search envelope
+SKIP REST /content/hdb returns 200 with all rows -- [gap] no /content/* analytics in Tick-X samples/analytics (IMPLEMENTATION Phase 7 planned content-analytics.q)
+SKIP REST /annotations/hdb returns 200 with all rows -- [deliberate] annotations dropped (§9.2)
+SKIP REST /content/meta returns schema -- [gap] no /content/* analytics in Tick-X samples/analytics
+RESULT pass=132 fail=3 skip=11

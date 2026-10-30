@@ -1,0 +1,58 @@
+== mcp start 2026-10-29T17:30:19Z
+/dev/root       193G   49G  144G  26% /
+[    0.0s] work dir /home/nsansone/tick-ref-test/tmp/core-e2e-uii1qsvy
+[    0.0s] Phase 0: fail-loud configuration
+  PASS  missing catalog is fatal
+  PASS  missing schema directory is fatal
+  PASS  catalog missing a schema table is fatal
+  PASS  catalog with an unregistered tier is fatal
+  PASS  missing extension file is fatal
+  PASS  catalog-gen.q emits a catalog
+  PASS  generated catalog validates
+[    0.1s] Phase 1: startup.sh
+  PASS  startup.sh exits 0
+  PASS  startup.sh verified every process
+  PASS  TICK_PORT 53589 is listening
+  PASS  RDB_PORT 43769 is listening
+  PASS  HDB_PORT 34485 is listening
+  PASS  GW_PORT 48097 is listening
+  PASS  FH_PORT 40817 is listening
+  PASS  RTE_PORT 38417 is listening
+  PASS  topology recorded
+[   29.9s] Phase 2: components/mcp/tests/e2e-test.q (runs api-test.q and rest-test.q)
+  PASS  RDB has data within 15s
+  PASS  server venv present (uv sync ran)
+  PASS  /health answers on MCP_PORT within 180s
+  PASS  /ready is 200 with kdb_connected true (embedder required only with the search API)
+  PASS  mcp.sh status reports running
+  PASS  test_client.py list succeeds
+  PASS  structured tools registered (kdbx_query, kdbx_meta, kdbx_run_q_sql_query)
+  PASS  kdbx://schemas resource registered
+  PASS  search tools NOT registered (no .api.searchVec on the gateway)
+  PASS  gateway has .api.searchVec exactly when dual-mode is attached
+  PASS  test_client.py suite exits 0 (no FAIL)
+  PASS  client suite ran the structured cases (>= 20 passed)
+  PASS  no client case failed
+  PASS  search cases skipped (tool not registered or table absent)
+  PASS  kdbx_query aggregate call returns success
+  PASS  kdbx_run_q_sql_query exec of a bare column is allowed (D2)
+  PASS  kdbx_query on hdb without a date is rejected client-side
+  PASS  kdbx://schemas lists the sample tables
+  PASS  kdbx://schemas says there is no text contract
+  PASS  mcp.sh restart exits 0
+  PASS  /health answers again within 180s
+  PASS  tools still listed after the restart
+  PASS  e2e-test.q completed
+[   38.5s] Phase 3: lifecycle scoping and shutdown
+  PASS  shutdown.sh exits 0
+  PASS  shutdown.sh stopped every stack port
+  PASS  shutdown.sh left an unrelated q process named TP alone
+  PASS  shutdown.sh left the watchdog pause flag
+  PASS  monitor.sh honours the pause flag after shutdown
+  PASS  monitor.sh status reports the stopped stack as down
+[   41.3s] 45/45 checks passed; results in /home/nsansone/tick-ref-test/tmp/results-mcp
+== mcp exit=0 2026-10-29T17:31:05Z
+/dev/root       193G   54G  140G  28% /
+== leftover work dirs:
+== leftover procs:
+DONE

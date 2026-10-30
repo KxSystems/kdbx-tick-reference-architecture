@@ -1,0 +1,71 @@
+{{/*
+  Post-install/post-upgrade gate: did this release actually achieve ROUTABLE
+  vector search?
+
+  Runs automatically after `helm install`/`helm upgrade` — no separate `helm
+  test` invocation needed. This matters under ArgoCD: ArgoCD maps Helm's
+  install/upgrade hooks (pre-install, post-install, pre-upgrade, post-upgrade,
+  pre-delete, post-delete) onto its own PreSync/Sync/PostSync phases, but it
+  has NO mapping for `helm.sh/hook: test` — that hook only exists for the
+  separate `helm test` command, which ArgoCD never runs. A chart that gates on
+  `test` alone reports Synced/Healthy under GitOps with zero proof search is
+  routable. `post-install,post-upgrade` runs identically under a plain Helm
+  install (bare metal, k3s) and under ArgoCD's PostSync phase.
+
+  components/query-scaling/utils/wait-ready.q polls QR for the exact condition .qr.selectWorker uses to
+  route searchVec/searchTokens — at least one alive, vectorCapable worker in
+  WORKERS. It exits 0 once satisfied, 1 on timeout, which is precisely the
+  contract a post-install/post-upgrade hook wants.
+
+  WHY THIS IS A TEST HOOK AND NOT A readinessProbe ON qr OR gw
+  ------------------------------------------------------------
+  A readinessProbe removes a not-ready pod from its Service's endpoints. QP and
+  GW reach QR through the `qr` Service (-qrHost qr.<ns>.svc.cluster.local), and
+  QPs are what MAKE a worker vectorCapable in the first place. So gating QR's
+  readiness on vector capability deadlocks the release: QR not ready -> no
+  endpoints -> QP cannot register -> no capable worker -> QR never ready. The
+  same argument rules out gw (REST_GW dials it, and rdb/hdb queries do not need
+  search at all). MCP is the semantically right consumer, but its image is
+  Python-only with no q, so it cannot run this script.
+
+  A test hook has none of those problems: it runs once, out of band, and its
+  failure is a report rather than an outage.
+
+  SCOPE: routability, not "fully indexed". The .aiu background fold moves tail
+  rows into the graph on a timer, so a worker can be vectorCapable while a fold
+  is still draining.
+*/}}
+{{- if and .Values.components.dualMode.enabled .Values.components.queryScaling.enabled }}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: search-ready
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    # Keep the pod on failure so `kubectl logs` still has the diagnostics
+    # wait-ready.q prints (which HDB to check, EMBED_DIMS/EMBED_METRIC hints).
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "kdbx-tick.podExtras" . | nindent 2 }}
+  containers:
+    - name: search-ready
+      image: {{ include "kdbx-tick.image" . }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      command: ["q", "/opt/ra/components/query-scaling/utils/wait-ready.q"]
+      args:
+        - "-host"
+        - "qr"
+        - "-port"
+        - "5018"
+        # Generous: a cold vector HDB must BUILD its HNSW + BM25 index before its
+        # QP advertises capability, which is minutes on a large corpus.
+        - "-timeout"
+        - {{ .Values.searchReadyTimeoutSeconds | default 600 | quote }}
+      volumeMounts:
+        - { name: license, mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+  volumes:
+    - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+{{- end }}

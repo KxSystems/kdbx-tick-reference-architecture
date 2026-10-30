@@ -1,0 +1,45 @@
+2026.10.28D20:17:15.731276951 info PID[83572] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.28D20:17:15.731779031 info PID[83572] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.28D20:17:15.732926791 info PID[83572] HOST[ip-10-216-208-153] [PASS] RDB has data within 15s
+2026.10.28D20:17:15.732993422 info PID[83572] HOST[ip-10-216-208-153] === Phase 1: API registry ===
+2026.10.28D20:17:15.733133505 info PID[83572] HOST[ip-10-216-208-153] [PASS] .api.tables equals the catalog placement keys
+2026.10.28D20:17:15.733269298 info PID[83572] HOST[ip-10-216-208-153] [PASS] energy schema carries the virtual date column
+2026.10.28D20:17:15.733401540 info PID[83572] HOST[ip-10-216-208-153] [PASS] energyRaw (staging, not partitioned) has no virtual date column
+2026.10.28D20:17:15.733520842 info PID[83572] HOST[ip-10-216-208-153] [PASS] .api.partitionedTables is the catalog's list
+2026.10.28D20:17:15.733619644 info PID[83572] HOST[ip-10-216-208-153] [PASS] .api.heavyCols is empty on the core
+2026.10.28D20:17:15.733662574 info PID[83572] HOST[ip-10-216-208-153] === Phase 2: .api.query ===
+2026.10.28D20:17:15.733906439 info PID[83572] HOST[ip-10-216-208-153] [PASS] rdb query returns a table
+2026.10.28D20:17:15.733962360 info PID[83572] HOST[ip-10-216-208-153] [PASS] rdb all-columns projection has no date column
+2026.10.28D20:17:15.734080012 info PID[83572] HOST[ip-10-216-208-153] [PASS] hdb query without a date filter is rejected
+2026.10.28D20:17:15.734304646 info PID[83572] HOST[ip-10-216-208-153] [PASS] hdb query with a date filter is accepted (empty before EOD is fine)
+2026.10.28D20:17:15.734609002 info PID[83572] HOST[ip-10-216-208-153] [PASS] all returns tier!result keyed by the placed tiers
+2026.10.28D20:17:15.734658083 info PID[83572] HOST[ip-10-216-208-153] [PASS] all: rdb leg ignores the date predicate and returns rows
+2026.10.28D20:17:15.734863916 info PID[83572] HOST[ip-10-216-208-153] [PASS] cols projection
+2026.10.28D20:17:15.735114351 info PID[83572] HOST[ip-10-216-208-153] [PASS] by + aggs returns a keyed table with the agg columns
+2026.10.28D20:17:15.735326875 info PID[83572] HOST[ip-10-216-208-153] [PASS] tag-dict where: sym in
+2026.10.28D20:17:15.735528838 info PID[83572] HOST[ip-10-216-208-153] [PASS] tag-dict where: consumption gte 0
+2026.10.28D20:17:15.735738152 info PID[83572] HOST[ip-10-216-208-153] [PASS] string literal is cast by the column type
+2026.10.28D20:17:15.735847274 info PID[83572] HOST[ip-10-216-208-153] [PASS] unknown table rejected
+2026.10.28D20:17:15.735951916 info PID[83572] HOST[ip-10-216-208-153] [PASS] unknown column rejected
+2026.10.28D20:17:15.736047408 info PID[83572] HOST[ip-10-216-208-153] [PASS] unknown target rejected
+2026.10.28D20:17:15.736140589 info PID[83572] HOST[ip-10-216-208-153] [PASS] staging table is on no tier
+2026.10.28D20:17:15.736244401 info PID[83572] HOST[ip-10-216-208-153] [PASS] forbidden aggregation function rejected
+2026.10.28D20:17:15.736351953 info PID[83572] HOST[ip-10-216-208-153] [PASS] bad date literal rejected
+2026.10.28D20:17:15.736394624 info PID[83572] HOST[ip-10-216-208-153] === Phase 3: .api.qsql ===
+2026.10.28D20:17:15.736586947 info PID[83572] HOST[ip-10-216-208-153] [PASS] select passes
+2026.10.28D20:17:15.736798091 info PID[83572] HOST[ip-10-216-208-153] [PASS] exec of a bare column passes
+2026.10.28D20:17:15.736929644 info PID[83572] HOST[ip-10-216-208-153] [PASS] side effect rejected
+2026.10.28D20:17:15.737026415 info PID[83572] HOST[ip-10-216-208-153] [PASS] non-select rejected
+2026.10.28D20:17:15.737142617 info PID[83572] HOST[ip-10-216-208-153] [PASS] named dispatch rejected
+2026.10.28D20:17:15.737397932 info PID[83572] HOST[ip-10-216-208-153] [PASS] all with one string fans out
+2026.10.28D20:17:15.737672177 info PID[83572] HOST[ip-10-216-208-153] [PASS] all with a tier!query dictionary
+2026.10.28D20:17:15.737800049 info PID[83572] HOST[ip-10-216-208-153] [PASS] dictionary with a non-all target rejected
+2026.10.28D20:17:15.737846270 info PID[83572] HOST[ip-10-216-208-153] === Phase 4: .api.meta ===
+2026.10.28D20:17:15.738036403 info PID[83572] HOST[ip-10-216-208-153] [PASS] meta without a table lists the hdb tables
+2026.10.28D20:17:15.738227127 info PID[83572] HOST[ip-10-216-208-153] [PASS] meta of energy includes the date and consumption columns
+2026.10.28D20:17:15.738271818 info PID[83572] HOST[ip-10-216-208-153] === Phase 5: .api.compareWindows ===
+2026.10.28D20:17:19.246420212 info PID[83572] HOST[ip-10-216-208-153] [PASS] compareWindows returns a table with cur/prior/delta columns
+2026.10.28D20:17:19.246488544 info PID[83572] HOST[ip-10-216-208-153] [PASS] compareWindows: current window has today's total, prior is zero
+2026.10.28D20:17:19.246608786 info PID[83572] HOST[ip-10-216-208-153] [PASS] compareWindows rejects a missing required param
+2026.10.28D20:17:19.246756559 info PID[83572] HOST[ip-10-216-208-153] === Summary ===
+2026.10.28D20:17:19.246859831 info PID[83572] HOST[ip-10-216-208-153] e2e process ended with exit code: 0i

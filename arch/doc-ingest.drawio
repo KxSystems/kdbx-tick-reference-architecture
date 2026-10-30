@@ -1,0 +1,110 @@
+<mxfile host="app.diagrams.net" agent="compose.py">
+  <diagram name="doc-ingest" id="doc-ingest-arch">
+    <mxGraphModel dx="1414" dy="866" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="1169" pageHeight="900" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        
+        <mxCell id="fh" parent="1" style="sketch=1;curveFitting=1;jiggle=2;hachureGap=4;shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontFamily=Verdana;fontSize=13;" value="FH&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(sample publishers)&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="60" width="130" x="445" y="80" as="geometry" />
+        </mxCell>
+        <mxCell id="tp" parent="1" style="sketch=1;curveFitting=1;jiggle=2;hachureGap=4;shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E2EFDA;strokeColor=#70AD47;fontFamily=Verdana;fontSize=13;" value="TP" vertex="1">
+          <mxGeometry height="80" width="80" x="470" y="240" as="geometry" />
+        </mxCell>
+        <mxCell id="rte" parent="1" style="sketch=1;curveFitting=1;jiggle=2;hachureGap=4;shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontFamily=Verdana;fontSize=13;" value="RTE&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(enrichment)&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="80" width="120" x="640" y="240" as="geometry" />
+        </mxCell>
+        <mxCell id="tplog" parent="1" style="shape=tape;whiteSpace=wrap;html=1;sketch=1;curveFitting=1;jiggle=2;hachureGap=4;fillColor=#F5F5F5;strokeColor=#BDBDBD;fontFamily=Verdana;fontSize=13;" value="TP Log&lt;div&gt;File&lt;/div&gt;" vertex="1">
+          <mxGeometry height="62" width="70" x="350" y="251" as="geometry" />
+        </mxCell>
+        <mxCell id="rdb" parent="1" style="sketch=1;curveFitting=1;jiggle=2;hachureGap=4;shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E2EFDA;strokeColor=#70AD47;fontFamily=Verdana;fontSize=13;" value="RDB" vertex="1">
+          <mxGeometry height="80" width="100" x="460" y="440" as="geometry" />
+        </mxCell>
+        <mxCell id="hdb" parent="1" style="sketch=1;curveFitting=1;jiggle=2;hachureGap=4;shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E2EFDA;strokeColor=#70AD47;fontFamily=Verdana;fontSize=13;" value="HDB" vertex="1">
+          <mxGeometry height="80" width="100" x="700" y="441" as="geometry" />
+        </mxCell>
+        <mxCell id="hdb-disk" parent="1" style="sketch=1;curveFitting=1;jiggle=2;hachureGap=4;shape=cylinder3;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#BDBDBD;fontFamily=Verdana;fontSize=13;" value="" vertex="1">
+          <mxGeometry height="52" width="56" x="771" y="476" as="geometry" />
+        </mxCell>
+        <mxCell id="gw" parent="1" style="sketch=1;curveFitting=1;jiggle=2;hachureGap=4;shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E2EFDA;strokeColor=#70AD47;fontFamily=Verdana;fontSize=13;" value="GW&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(q-IPC / REST)&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="80" width="140" x="550" y="660" as="geometry" />
+        </mxCell>
+        <mxCell id="e-fh-tp" edge="1" parent="1" source="fh" target="tp" style="edgeStyle=orthogonalEdgeStyle;rounded=1;sketch=1;curveFitting=1;jiggle=2;hachureGap=4;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-fh-tp-lbl" connectable="0" parent="e-fh-tp" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;labelBackgroundColor=#FFFFFF;" value="pub&lt;div&gt;(.u.upd)&lt;/div&gt;" vertex="1">
+          <mxGeometry relative="1" x="-0.2" y="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="e-rte-tp" edge="1" parent="1" source="rte" target="tp" style="edgeStyle=orthogonalEdgeStyle;rounded=1;sketch=1;curveFitting=1;jiggle=2;hachureGap=4;strokeColor=#5B9BD5;strokeWidth=2;startArrow=block;startFill=1;endArrow=block;endFill=1;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-rte-tp-lbl" connectable="0" parent="e-rte-tp" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;labelBackgroundColor=#FFFFFF;" value="sub / pub" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="e-tp-log" edge="1" parent="1" source="tp" target="tplog" style="edgeStyle=orthogonalEdgeStyle;rounded=1;sketch=1;curveFitting=1;jiggle=2;hachureGap=4;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0;exitY=0.3;entryX=1;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-tp-rdb" edge="1" parent="1" source="tp" target="rdb" style="edgeStyle=orthogonalEdgeStyle;rounded=1;sketch=1;curveFitting=1;jiggle=2;hachureGap=4;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-tp-rdb-lbl" connectable="0" parent="e-tp-rdb" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;labelBackgroundColor=#FFFFFF;" value="pub" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="e-log-rdb" edge="1" parent="1" source="tplog" target="rdb" style="edgeStyle=orthogonalEdgeStyle;rounded=1;sketch=1;curveFitting=1;jiggle=2;hachureGap=4;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;dashed=1;exitX=0.5;exitY=1;entryX=0;entryY=0.3;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-log-rdb-lbl" connectable="0" parent="e-log-rdb" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;fontStyle=2;labelBackgroundColor=#FFFFFF;" value="recovery" vertex="1">
+          <mxGeometry relative="1" x="-0.3" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="e-rdb-hdb" edge="1" parent="1" source="rdb" target="hdb" style="edgeStyle=orthogonalEdgeStyle;rounded=1;sketch=1;curveFitting=1;jiggle=2;hachureGap=4;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-rdb-hdb-lbl" connectable="0" parent="e-rdb-hdb" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;labelBackgroundColor=#FFFFFF;" value="EOD&lt;div&gt;(save + reload)&lt;/div&gt;" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="e-gw-rdb" edge="1" parent="1" source="gw" target="rdb" style="edgeStyle=orthogonalEdgeStyle;rounded=1;sketch=1;curveFitting=1;jiggle=2;hachureGap=4;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.2;exitY=0;entryX=0.5;entryY=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-gw-rdb-lbl" connectable="0" parent="e-gw-rdb" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;labelBackgroundColor=#FFFFFF;" value="rdb" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="e-gw-hdb" edge="1" parent="1" source="gw" target="hdb" style="edgeStyle=orthogonalEdgeStyle;rounded=1;sketch=1;curveFitting=1;jiggle=2;hachureGap=4;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.8;exitY=0;entryX=0.5;entryY=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-gw-hdb-lbl" connectable="0" parent="e-gw-hdb" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;labelBackgroundColor=#FFFFFF;" value="hdb" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="query-lbl" parent="1" style="sketch=1;text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Verdana;fontSize=12;curveFitting=1;jiggle=2;hachureGap=4;" value="Query&lt;div&gt;(.kxgw.query: rdb | hdb | all)&lt;/div&gt;" vertex="1">
+          <mxGeometry height="40" width="200" x="520" y="590" as="geometry" />
+        </mxCell>
+      <mxCell id="di-rag" parent="1" style="shape=cloud;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontFamily=Verdana;fontSize=12;sketch=1;curveFitting=1;jiggle=2;hachureGap=4;" value="RAG pipeline&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(chunks + embeddings)&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="80" width="160" x="1095" y="1000" as="geometry" />
+        </mxCell>
+        
+        <mxCell id="di-ingest" parent="1" style="shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E2EFDA;strokeColor=#70AD47;fontFamily=Verdana;fontSize=13;sketch=1;curveFitting=1;jiggle=2;hachureGap=4;" value="INGEST&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;.rag.* listener&lt;br&gt;tokenize on write (pykx)&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="70" width="170" x="1090" y="880" as="geometry" />
+        </mxCell>
+        <mxCell id="di-e-rag-ingest" edge="1" parent="1" source="di-rag" target="di-ingest" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=0;entryX=0.5;entryY=1;sketch=1;curveFitting=1;jiggle=2;hachureGap=4;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="di-e-rag-ingest-lbl" connectable="0" parent="di-e-rag-ingest" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=11;labelBackgroundColor=#FFFFFF;" value="insert / search" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" x="60" /></mxGeometry>
+        </mxCell>
+        
+        <mxCell id="di-e-ingest-hdb" edge="1" parent="1" source="di-ingest" target="hdb" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#9673A6;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0;exitY=0.3;entryX=1;entryY=0.8;sketch=1;curveFitting=1;jiggle=2;hachureGap=4;">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="990" y="901" /><mxPoint x="990" y="550" /><mxPoint x="870" y="550" /><mxPoint x="870" y="505" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="di-e-ingest-hdb-lbl" connectable="0" parent="di-e-ingest-hdb" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=11;labelBackgroundColor=#FFFFFF;" value="content + vectors (today)&lt;br&gt;.hdb.refresh (writer first)" vertex="1">
+          <mxGeometry relative="1" x="-0.21" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        
+        <mxCell id="di-e-ingest-gw" edge="1" parent="1" source="di-ingest" target="gw" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=1;endArrow=block;endFill=1;html=1;dashed=1;exitX=0;exitY=0.75;entryX=1;entryY=0.75;sketch=1;curveFitting=1;jiggle=2;hachureGap=4;">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1010" y="932" /><mxPoint x="1010" y="720" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="di-e-ingest-gw-lbl" connectable="0" parent="di-e-ingest-gw" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=11;fontStyle=2;labelBackgroundColor=#FFFFFF;" value=".api.searchVec + content join" vertex="1">
+          <mxGeometry relative="1" x="-0.225" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

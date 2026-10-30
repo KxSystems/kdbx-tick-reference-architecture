@@ -1,0 +1,19 @@
+2026.10.29D17:17:06.470387414 info PID[22663] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:17:06.471079440 info PID[22663] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/catalog-ext.q]
+2026.10.29D17:17:06.471417468 info PID[22663] HOST[ip-10-216-208-153] Deployment catalog valid: 6 table(s), tiers rdb hdb, 3 streaming, 5 partitioned, 1 staging
+2026.10.29D17:17:06.471480810 info PID[22663] HOST[ip-10-216-208-153] Initializing HDB
+2026.10.29D17:17:06.471679334 info PID[22663] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
+2026.10.29D17:17:06.471955841 info PID[22663] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/components/dual-mode/schemas]: ,`dual-mode-schemas.q
+2026.10.29D17:17:06.472724949 info PID[22663] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/hdb-ext.q]
+2026.10.29D17:17:06.475868842 info PID[22663] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/gpu/src/hdb-gpu-ext.q]
+2026.10.29D17:17:06.476487567 info PID[22663] HOST[ip-10-216-208-153] cuVS enabled but this HDB is not a designated GPU server (-cuvsServe 1 absent) — cagra0 searches route elsewhere
+2026.10.29D17:17:06.478232578 info PID[22663] HOST[ip-10-216-208-153] gpu: CAGRA extension — not designated (-cuvsServe 1 absent)
+2026.10.29D17:17:06.480017350 info PID[22663] HOST[ip-10-216-208-153] HDB successfully initialized. Loaded tables [`content`energy`vectors`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-kiu0u0al/hdb]
+2026.10.29D17:17:10.991054347 info PID[22663] HOST[ip-10-216-208-153] Query timeout disarmed (was 60 s) at the request of handle 8
+2026.10.29D17:17:10.991197990 info PID[22663] HOST[ip-10-216-208-153] Reloading HDB from disk (mode=incr)
+2026.10.29D17:17:10.992335087 info PID[22663] HOST[ip-10-216-208-153] HDB reloaded (mode=incr). Tables [`content`energy`vectors`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-kiu0u0al/hdb]
+2026.10.29D17:17:10.992461520 info PID[22663] HOST[ip-10-216-208-153] Query timeout restored to 60 s
+2026.10.29D17:17:11.734529832 info PID[22663] HOST[ip-10-216-208-153] Query timeout disarmed (was 60 s) at the request of handle 8
+2026.10.29D17:17:11.734741117 info PID[22663] HOST[ip-10-216-208-153] Reloading HDB from disk (mode=incr)
+2026.10.29D17:17:11.736085818 info PID[22663] HOST[ip-10-216-208-153] HDB reloaded (mode=incr). Tables [`content`energy`vectors`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-kiu0u0al/hdb]
+2026.10.29D17:17:11.736234682 info PID[22663] HOST[ip-10-216-208-153] Query timeout restored to 60 s

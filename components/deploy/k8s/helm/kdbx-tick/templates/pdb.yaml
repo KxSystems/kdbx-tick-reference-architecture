@@ -1,0 +1,67 @@
+{{/*
+── PodDisruptionBudgets ──────────────────────────────────────────────────────
+These bound VOLUNTARY disruption only — node drains, cluster-autoscaler
+consolidation, spot reclamation handled through the eviction API. They do
+nothing for a node that simply dies, which is what topologySpread and multi-AZ
+node groups are for.
+
+WHY THE SINGLETONS ARE EXCLUDED BY DEFAULT, and it is the trap worth knowing:
+TP, the RDB leader, QR and GW run one replica. A PDB of `minAvailable: 1` over a
+single pod permits ZERO evictions, so `kubectl drain` on that node blocks
+forever with "cannot evict pod as it would violate the disruption budget" — the
+budget converts a 30-second restart into a stuck node and an incident. The fix
+for a singleton is more replicas, not a budget: GW is genuinely
+horizontally-scalable (stateless, its deferred-sync bookkeeping is per-handle),
+whereas QR deliberately is not — a second QR would keep its own WORKERS table
+and round-robin independently of the first. So GW's PDB comes on once
+gw.replicas > 1, and QR never gets one.
+
+A SUBTLETY THE BUDGET CANNOT SEE: maxUnavailable on hdb-replica counts pods, not
+capability. With vectorHdbCount: 1, draining the single vector-capable ordinal
+satisfies the budget and still takes ALL vector search down — the surviving
+replicas are data-only. If search availability matters through a drain, set
+vectorHdbCount >= 2; the budget will not save you otherwise.
+*/}}
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- $tc := int .Values.tripletCount -}}
+{{- if gt $tc 1 }}
+{{- range $role := ternary (list "hdb-replica" "rdb-replica" "qp") (list) .Values.components.queryScaling.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $role }}
+  labels:
+    {{- include "kdbx-tick.labels" $ | nindent 4 }}
+spec:
+  maxUnavailable: {{ $.Values.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels: { app: {{ $role }} }
+---
+{{- end }}
+{{- end }}
+{{- if and (and .Values.components.queryScaling.enabled .Values.restGw.enabled) (gt (int .Values.restGw.replicas) 1) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: rest-gw
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: {{ .Values.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels: { app: rest-gw }
+---
+{{- end }}
+{{- if and (and .Values.components.mcp.enabled .Values.mcp.enabled) .Values.autoscaling.mcp.enabled (gt (int .Values.autoscaling.mcp.minReplicas) 1) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: mcp
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: {{ .Values.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels: { app: mcp }
+{{- end }}
+{{- end }}

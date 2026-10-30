@@ -1,0 +1,44 @@
+# KDB-X MCP server
+
+The Python MCP server behind the [mcp component](../README.md). It calls the gateway's
+structured API (`.api.query`, `.api.qsql`, `.api.meta`) and, when the gateway exposes the
+dual-mode search API (`.api.searchVec`), the search tools — embedding query text locally with
+the same model as the enrichment pipeline. The lifecycle wrapper runs it for an attached stack:
+
+```bash
+./core/scripts/startup.sh -e .env -c mcp              # starts the server (MCP_AUTOSTART=1)
+./components/mcp/scripts/mcp.sh status -e .env
+./components/mcp/scripts/mcp.sh restart -e .env
+```
+
+To run it by hand from this directory (Python 3.11–3.13, `uv`):
+
+```bash
+cp sample_env .env       # KDBX_DB_PORT = the gateway port, EMBED_* = the dual-mode settings
+uv sync --frozen
+uv run mcp-server
+```
+
+| Tool | Purpose | Needs |
+| --- | --- | --- |
+| kdbx_query | Structured filters, projection and aggregations through `.api.query` | query-api |
+| kdbx_meta | Table schema (and index metadata when available) | query-api |
+| kdbx_run_q_sql_query | Allowlisted q-SQL through `.api.qsql` | query-api |
+| kdbx_run_sql_query | SQL for a backend with `.s.e` loaded | a SQL-enabled backend |
+| kdbx_list_indexes | Indexes advertised by the HDB | dual-mode |
+| kdbx_search | Embed text locally, dense search (`hnsw0`, or `cagra0` with the gpu component) | dual-mode |
+| kdbx_search_tokens | Tokenize locally, BM25 search | dual-mode |
+| kdbx_hybrid_search | Reciprocal-rank fusion of the two | dual-mode |
+| kdbx_search_content | Dense hits joined back to the content role (text, provenance) | dual-mode |
+| kdbx_sim_search | Generic vector helper for a direct KDB-X backend | a direct `.ai` backend |
+
+Search tools are registered only when `.api.searchVec` exists on the gateway; the
+`kdbx://schemas` resource is read live from the deployment catalog (`.catalog.roles` for the
+content/vectors roles). The [query guidance](src/mcp_server/resources/kdbx_query_guidance.txt)
+describes arguments, result shapes and errors; `target` is `rdb`, `hdb` or `all` (every
+registered tier). Tools are discovered from the modules in `src/mcp_server/tools/`.
+
+`mcp-tests/test_client.py` exercises a live server (`list`, `call`, `suite`, `qsuite`,
+`accuracy`, `chat`); its canned suite skips the cases whose tool or table is not on the
+connected gateway. `mcp-clients/nim_bridge.py` is an optional OpenAI-compatible bridge; supply
+its endpoint and credentials locally.

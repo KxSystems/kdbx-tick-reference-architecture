@@ -1,0 +1,31 @@
+<mxfile host="app.diagrams.net" agent="fragment">
+  <diagram name="batch-ingest" id="bi-fragment">
+    <mxGraphModel>
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="bi-files" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontFamily=Verdana;fontSize=12;" value="CSV / TXT&lt;div&gt;files&lt;/div&gt;" vertex="1">
+          <mxGeometry height="60" width="70" x="700" y="30" as="geometry" />
+        </mxCell>
+        <mxCell id="bi-loader" parent="1" style="shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#DAEAF7;strokeColor=#5B9BD5;fontFamily=Verdana;fontSize=13;" value="BATCH&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(one-shot loader: schema-typed, column map, append/overwrite)&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="80" width="190" x="860" y="120" as="geometry" />
+        </mxCell>
+        <mxCell id="bi-e-files-loader" edge="1" parent="1" source="bi-files" target="bi-loader" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=1;exitY=0.5;entryX=0.5;entryY=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="bi-e-loader-disk" edge="1" parent="1" source="bi-loader" target="hdb-disk" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="955" y="330" /><mxPoint x="799" y="330" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="bi-e-loader-disk-lbl" connectable="0" parent="bi-e-loader-disk" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;labelBackgroundColor=#FFFFFF;" value="write date partition&lt;div&gt;(.Q.en, sym xasc, p#)&lt;/div&gt;" vertex="1">
+          <mxGeometry relative="1" x="-0.2" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="bi-e-loader-hdb" edge="1" parent="1" source="bi-loader" target="hdb" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=1;endArrow=block;endFill=1;html=1;dashed=1;exitX=0;exitY=0.5;entryX=0.7;entryY=0;">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="770" y="160" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="bi-e-loader-hdb-lbl" connectable="0" parent="bi-e-loader-hdb" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;fontStyle=2;labelBackgroundColor=#FFFFFF;" value="reload-hdb.sh (.hdb.refresh)" vertex="1">
+          <mxGeometry relative="1" x="0.3" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

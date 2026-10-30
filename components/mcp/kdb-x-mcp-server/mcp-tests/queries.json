@@ -1,0 +1,48 @@
+{
+  "description": "Reference queries against the sample schema (energy/weather) and the dual-mode text contract (DUKES chunks). Structured cases need only the core + query-api; search cases need dual-mode with the DUKES corpus enriched and a running MCP server.",
+  "defaults": {
+    "table": "vectors",
+    "index": "hnsw0",
+    "n": 5
+  },
+  "cases": [
+    {
+      "id": "energy-count-rdb",
+      "kind": "structured",
+      "query": "How many energy readings are in the realtime database?",
+      "tool": "kdbx_query",
+      "args": {"table": "energy", "target": "rdb", "aggs": {"n": ["count", "i"]}},
+      "expect": {"status": "success", "min_records": 1}
+    },
+    {
+      "id": "energy-avg-by-sym",
+      "kind": "structured",
+      "query": "Average consumption per site today.",
+      "tool": "kdbx_query",
+      "args": {"table": "energy", "target": "rdb", "by": ["sym"], "aggs": {"avgC": ["avg", "consumption"]}},
+      "expect": {"status": "success"}
+    },
+    {
+      "id": "weather-qsql",
+      "kind": "structured",
+      "query": "Show the latest weather readings.",
+      "tool": "kdbx_run_q_sql_query",
+      "args": {"query": "select from weather", "target": "rdb"},
+      "expect": {"status": "success"}
+    },
+    {
+      "id": "renewables-search",
+      "kind": "unstructured",
+      "query": "electricity generated from renewable sources",
+      "tool": "kdbx_search",
+      "expect": {"status": "success", "min_records": 1}
+    },
+    {
+      "id": "demand-hybrid",
+      "kind": "unstructured",
+      "query": "energy demand fell",
+      "tool": "kdbx_hybrid_search",
+      "expect": {"status": "success", "min_records": 1}
+    }
+  ]
+}

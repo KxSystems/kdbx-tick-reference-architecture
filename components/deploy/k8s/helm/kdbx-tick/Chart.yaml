@@ -1,0 +1,11 @@
+apiVersion: v2
+name: kdbx-tick
+description: >-
+  KDB-X tick reference architecture on Kubernetes: the core (TP, RDB, HDB, FH, RTE, GW) plus the
+  pluggable components, each behind a components.<name>.enabled gate — intraday writedown,
+  query scaling (worker triplets, router, REST adapters), query API, batch ingest, dual mode
+  (text contract + indexes), GPU (CAGRA), document ingest and the MCP server. Portable from a
+  single-node k3s (hostPath) to multi-node EKS (RWX PVC + ingress + ECR).
+type: application
+version: 0.5.0
+appVersion: "dev"

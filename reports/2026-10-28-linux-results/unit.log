@@ -1,0 +1,18 @@
+== unit start 2026-10-28T20:23:43Z
+/dev/root        48G   48G  323M 100% /
+test_env_declared (__main__.ComponentContract.test_env_declared) ... ok
+test_hooks_parse_and_namespace (__main__.ComponentContract.test_hooks_parse_and_namespace) ... ok
+test_manifest_fields (__main__.ComponentContract.test_manifest_fields) ... ok
+test_no_legacy_paths (__main__.ComponentContract.test_no_legacy_paths) ... ok
+test_readme_sections (__main__.ComponentContract.test_readme_sections) ... ok
+test_requires_tree (__main__.ComponentContract.test_requires_tree) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.034s
+
+OK
+== unit exit=0 2026-10-28T20:23:43Z
+/dev/root        48G   48G  323M 100% /
+== leftover work dirs:
+== leftover procs:
+DONE

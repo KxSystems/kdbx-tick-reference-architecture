@@ -1,0 +1,11 @@
+2026.10.28D20:12:11.335077576 info PID[77881] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.28D20:12:11.335553495 info PID[77881] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.28D20:12:11.335589315 info PID[77881] HOST[ip-10-216-208-153] Initializing GW
+2026.10.28D20:12:11.336137175 info PID[77881] HOST[ip-10-216-208-153] Registered tier [rdb] -> localhost:33285
+2026.10.28D20:12:11.336327119 info PID[77881] HOST[ip-10-216-208-153] Registered tier [hdb] -> localhost:33299
+2026.10.28D20:12:11.336435140 info PID[77881] HOST[ip-10-216-208-153] Initializing REST server
+2026.10.28D20:12:11.353354761 info PID[77881] HOST[ip-10-216-208-153] Loading Analytics from [/home/nsansone/tick-ref-test/samples/analytics]: `energy-analytics.q`weather-analytics.q
+2026.10.28D20:12:11.354114025 info PID[77881] HOST[ip-10-216-208-153] Registering endpoints:	["/energy/rdb","/energy/idb","/energy/hdb","/energy/meta","/weather/rdb","/weather/idb","/weather/hdb","/weather/meta"]
+2026.10.28D20:12:11.354445321 info PID[77881] HOST[ip-10-216-208-153] GW successfully initialized on port [43237] with tiers [rdb hdb]
+2026.10.28D20:12:17.202826595 warn PID[77881] HOST[ip-10-216-208-153] Lost connection to DB process:	 `proc`alive!(`RDB_1;1b)
+2026.10.28D20:12:24.626177505 warn PID[77881] HOST[ip-10-216-208-153] Lost connection to DB process:	 `proc`alive!(`HDB_1;1b)

@@ -1,0 +1,41 @@
+2026.10.29D17:31:22.703912047 info PID[39167] HOST[ip-10-216-208-153] e2e started using command:	 q /home/nsansone/tick-ref-test/components/mcp/tests/e2e-test.q -gwPort 43897 -tpPort 60467 -fhPort 40299 -rtePort 48165 -procName e2e -envFile /home/nsansone/tick-ref-test/tmp/core-e2e-obj9cn5k/env
+PASS RDB has data within 15s
+mode: with dual-mode (search tools expected)
+=== Phase 1: lifecycle and tool registration ===
+PASS server venv present (uv sync ran)
+PASS /health answers on MCP_PORT within 180s
+PASS /ready is 200 with kdb_connected true (embedder required only with the search API)
+PASS mcp.sh status reports running
+PASS test_client.py list succeeds
+PASS structured tools registered (kdbx_query, kdbx_meta, kdbx_run_q_sql_query)
+PASS kdbx://schemas resource registered
+PASS search tools registered (gateway exposes .api.searchVec)
+PASS gateway has .api.searchVec exactly when dual-mode is attached
+=== Phase 2: DUKES corpus with real embeddings ===
+PASS chunk-pdf.py produced a content CSV
+PASS content loaded as a partition
+Could not reach the Hub (Cannot reach https://huggingface.co/api/models/sentence-transformers/all-MiniLM-L6-v2: offline mode is enabled. To disable it, please unset the `HF_HUB_OFFLINE` environment variable.). Using cached commit hash for 'sentence-transformers/all-MiniLM-L6-v2'.
+
+Loading weights:   0%|          | 0/103 [00:00<?, ?it/s]
+Loading weights: 100%|██████████| 103/103 [00:00<00:00, 6219.15it/s]
+PASS enrich.sh exits 0 (real embeddings, HDB refreshed)
+PASS vectors partition written
+PASS hnsw0 serves the corpus
+=== Phase 3: canned client suite ===
+PASS test_client.py suite exits 0 (no FAIL)
+client suite: 39 passed, 0 failed, 0 skipped
+PASS client suite ran the structured cases (>= 20 passed)
+PASS no client case failed
+PASS dual-mode: search cases ran (none skipped for a missing tool)
+PASS kdbx_query aggregate call returns success
+PASS kdbx_run_q_sql_query exec of a bare column is allowed (D2)
+PASS kdbx_query on hdb without a date is rejected client-side
+PASS kdbx_search_content joins hits to DUKES text
+=== Phase 4: live schema resource and restart ===
+PASS kdbx://schemas lists the sample tables
+PASS kdbx://schemas names the content/vectors roles
+PASS mcp.sh restart exits 0
+PASS /health answers again within 180s
+PASS tools still listed after the restart
+=== Summary ===
+RESULT pass=28 fail=0 skip=0

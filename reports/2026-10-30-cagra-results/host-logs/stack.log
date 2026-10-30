@@ -1,0 +1,106 @@
+== startup 21:18:05
+  Dual mode:        [model sentence-transformers/all-MiniLM-L6-v2, 384 dims, metric CS]
+  GPU:              [index cagra0 on HDB, CUVS_ENABLE=1, GPU 0, libcuvs: /home/nsansone/miniforge3/lib]
+Starting Tick Reference Architecture (core + query-api batch-ingest dual-mode gpu)...
+  Config:           [tmp/cagra-stack/stack.env]
+  Secondaries:      [0]
+  Schema dir:       [/home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas]
+  Catalog:          [/home/nsansone/tick-ref-test/config/catalog.q]
+  Scale (-m):       [1]
+
+  Started TP           [6210]
+  Started RDB          [6211]
+  Started HDB          [6212]
+  Started FH           [6214]
+  Started RTE          [6215]
+  Started GW           [6213]
+
+Verifying processes...
+  [OK]   TP
+  [OK]   RDB
+  [OK]   HDB
+  [OK]   FH
+  [OK]   RTE
+  [OK]   GW
+  Waiting for a vector-capable HDB... ready.
+  GPU index on HDB:     enabled, graph not resident (writer building, or shared artifact absent)
+
+Stack started. Logs: /home/nsansone/tick-ref-test/tmp/cagra-stack/proclogs/startup.log
+== batch-load synth 2025.07.02 21:18:08
+Batch load: table=content date=2025.07.02 mode=append file=/home/nsansone/tick-ref-test/tmp/cagra-stack/content-synth.csv
+2026.10.30D21:18:08.497695312 info PID[12363] HOST[ip-10-216-208-153] BATCH started using command:	 q /home/nsansone/tick-ref-test/components/batch-ingest/src/batch.q -file /home/nsansone/tick-ref-test/tmp/cagra-stack/content-synth.csv -table content -date 2025.07.02 -delimiter , -hdbDir /home/nsansone/tick-ref-test/tmp/cagra-stack/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas -mode append -procName BATCH -sym synth
+Batch load succeeded. Refreshing HDBs...
+Refreshing HDBs (fn=refresh, concurrency=2, stagger=0s)...
+Writer(s) first:
+  [OK]   HDB [6212]
+Done.
+== enrich synth --fake 21:18:09
+Enrichment: input=tmp/cagra-stack/content-synth.csv date=2025.07.02 output=tmp/cagra-stack/vec-2025.07.02.csv python=/home/nsansone/tick-ref-test/components/dual-mode/.venv/bin/python model=sentence-transformers/all-MiniLM-L6-v2 dims=384 (fake) 
+── 1/3 embed_text.py
+[21:18:09] processing 1 partition(s) (fake)
+[21:18:09] reading tmp/cagra-stack/content-synth.csv
+[21:18:09] 2025.07.02: 100,000 records across 100,000 groups
+[21:18:10] 2025.07.02: 100,000 chunks to embed
+[21:18:43] 2025.07.02: wrote 100,000 vectors + 100,000 map rows | split-groups=0 -> tmp/cagra-stack/vec-2025.07.02.csv (+ .map.csv)
+[21:18:43] done: 100,000 rows across 1/1 partition(s)
+── 2/3 enrich-load.q
+2026.10.30D21:18:43.943765993 info PID[12463] HOST[ip-10-216-208-153] ENRICH_LOAD started using command:	 q /home/nsansone/tick-ref-test/components/dual-mode/src/enrich-load.q -file tmp/cagra-stack/vec-2025.07.02.csv -date 2025.07.02 -mode append -procName ENRICH_LOAD
+── 3/3 refresh HDBs
+Refreshing HDBs (fn=refresh, concurrency=2, stagger=0s)...
+Writer(s) first:
+  [OK]   HDB [6212]
+Done.
+Enrichment complete for 2025.07.02
+== batch-load overwrite 21:19:44
+Batch load: table=content date=2025.07.02 mode=overwrite file=/home/nsansone/tick-ref-test/tmp/cagra-stack/content-synth.csv
+2026.10.30D21:19:45.035203923 info PID[12653] HOST[ip-10-216-208-153] BATCH started using command:	 q /home/nsansone/tick-ref-test/components/batch-ingest/src/batch.q -file /home/nsansone/tick-ref-test/tmp/cagra-stack/content-synth.csv -table content -date 2025.07.02 -delimiter , -hdbDir /home/nsansone/tick-ref-test/tmp/cagra-stack/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas -mode overwrite -procName BATCH -sym synth
+Batch load succeeded. Refreshing HDBs...
+Refreshing HDBs (fn=refresh, concurrency=2, stagger=0s)...
+Writer(s) first:
+  [OK]   HDB [6212]
+Done.
+== enrich overwrite --rebuild --fake 21:19:46
+Enrichment: input=tmp/cagra-stack/content-synth.csv date=2025.07.02 output=tmp/cagra-stack/vec-2025.07.02.csv python=/home/nsansone/tick-ref-test/components/dual-mode/.venv/bin/python model=sentence-transformers/all-MiniLM-L6-v2 dims=384 (fake) 
+── 1/3 embed_text.py
+[21:19:46] processing 1 partition(s) (fake)
+[21:19:46] reading tmp/cagra-stack/content-synth.csv
+[21:19:47] 2025.07.02: 100,000 records across 100,000 groups
+[21:19:47] 2025.07.02: 100,000 chunks to embed
+[21:20:22] 2025.07.02: wrote 100,000 vectors + 100,000 map rows | split-groups=0 -> tmp/cagra-stack/vec-2025.07.02.csv (+ .map.csv)
+[21:20:22] done: 100,000 rows across 1/1 partition(s)
+── 2/3 enrich-load.q
+2026.10.30D21:20:22.631935142 info PID[12756] HOST[ip-10-216-208-153] ENRICH_LOAD started using command:	 q /home/nsansone/tick-ref-test/components/dual-mode/src/enrich-load.q -file tmp/cagra-stack/vec-2025.07.02.csv -date 2025.07.02 -mode overwrite -procName ENRICH_LOAD
+── 3/3 refresh HDBs
+Refreshing HDBs (fn=reload, concurrency=2, stagger=0s)...
+Writer(s) first:
+  [OK]   HDB [6212]
+Done.
+Enrichment complete for 2025.07.02
+Batch load: table=content date=2025.07.01 mode=append file=/home/nsansone/tick-ref-test/tmp/cagra-stack/content-full.csv
+2026.10.30D21:37:05.593260847 info PID[13644] HOST[ip-10-216-208-153] BATCH started using command:	 q /home/nsansone/tick-ref-test/components/batch-ingest/src/batch.q -file /home/nsansone/tick-ref-test/tmp/cagra-stack/content-full.csv -table content -date 2025.07.01 -delimiter , -hdbDir /home/nsansone/tick-ref-test/tmp/cagra-stack/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas -mode append -procName BATCH -sym dukes
+Batch load succeeded. Refreshing HDBs...
+Refreshing HDBs (fn=refresh, concurrency=2, stagger=0s)...
+Writer(s) first:
+  [OK]   HDB [6212]
+Done.
+Enrichment: input=tmp/cagra-stack/content-full.csv date=2025.07.01 output=tmp/cagra-stack/vec-2025.07.01.csv python=/home/nsansone/tick-ref-test/components/dual-mode/.venv/bin/python model=sentence-transformers/all-MiniLM-L6-v2 dims=384 
+── 1/3 embed_text.py
+[21:37:06] loading model sentence-transformers/all-MiniLM-L6-v2 (dim=384) on cpu
+Could not reach the Hub (Cannot reach https://huggingface.co/api/models/sentence-transformers/all-MiniLM-L6-v2: offline mode is enabled. To disable it, please unset the `HF_HUB_OFFLINE` environment variable.). Using cached commit hash for 'sentence-transformers/all-MiniLM-L6-v2'.
+Loading weights:   0%|          | 0/103 [00:00<?, ?it/s]Loading weights: 100%|██████████| 103/103 [00:00<00:00, 1229.47it/s]
+[21:37:10] model dtype=fp32
+[21:37:10] loading tokenizer for sentence-transformers/all-MiniLM-L6-v2
+[21:37:10] processing 1 partition(s) with model resident
+[21:37:10] reading tmp/cagra-stack/content-full.csv
+[21:37:10] 2025.07.01: 17 records across 17 groups
+[21:37:10] 2025.07.01: 17 chunks to embed (<= 512 seqs / 262,144 tokens per batch)
+[21:37:10] 2025.07.01: wrote 17 vectors + 17 map rows | split-groups=0 -> tmp/cagra-stack/vec-2025.07.01.csv (+ .map.csv)
+[21:37:10] done: 17 rows across 1/1 partition(s)
+── 2/3 enrich-load.q
+2026.10.30D21:37:11.738495019 info PID[13755] HOST[ip-10-216-208-153] ENRICH_LOAD started using command:	 q /home/nsansone/tick-ref-test/components/dual-mode/src/enrich-load.q -file tmp/cagra-stack/vec-2025.07.01.csv -date 2025.07.01 -mode append -procName ENRICH_LOAD
+── 3/3 refresh HDBs
+Refreshing HDBs (fn=refresh, concurrency=2, stagger=0s)...
+Writer(s) first:
+  [OK]   HDB [6212]
+Done.
+Enrichment complete for 2025.07.01

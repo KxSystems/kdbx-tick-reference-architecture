@@ -1,0 +1,16 @@
+2026.10.28D20:16:23.728850347 info PID[81266] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.28D20:16:23.729379737 info PID[81266] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.28D20:16:23.729417748 info PID[81266] HOST[ip-10-216-208-153] Initializing QP
+2026.10.28D20:16:23.729889146 info PID[81266] HOST[ip-10-216-208-153] Connected to DB peers: rdb:45754, hdb:45755
+2026.10.28D20:16:23.730533078 info PID[81266] HOST[ip-10-216-208-153] Registered with QR on port [42679] (caps: none)
+2026.10.28D20:16:23.730740701 info PID[81266] HOST[ip-10-216-208-153] Connected to GW on port [34861]
+2026.10.28D20:16:23.730997606 info PID[81266] HOST[ip-10-216-208-153] QP successfully initialized on port [45756]
+2026.10.28D20:16:24.220609052 warn PID[81266] HOST[ip-10-216-208-153] Lost connection to QR
+2026.10.28D20:16:28.735878736 info PID[81266] HOST[ip-10-216-208-153] Reconnected and re-registered with QR
+2026.10.28D20:16:31.223185207 info PID[81266] HOST[ip-10-216-208-153] Executing reqID [b215c0f6-2eaf-8c3b-5558-9db7ad08fcc0] on [rdb]
+2026.10.28D20:16:31.223385451 info PID[81266] HOST[ip-10-216-208-153] Completed reqID [b215c0f6-2eaf-8c3b-5558-9db7ad08fcc0]
+2026.10.28D20:16:41.518874500 info PID[81266] HOST[ip-10-216-208-153] Executing reqID [9442b3d5-0556-9e6a-d951-5a1370010fcc] on [hdb]
+2026.10.28D20:16:41.519228316 info PID[81266] HOST[ip-10-216-208-153] Completed reqID [9442b3d5-0556-9e6a-d951-5a1370010fcc]
+2026.10.28D20:16:45.360773434 warn PID[81266] HOST[ip-10-216-208-153] Lost connection to GW
+2026.10.28D20:16:45.431917550 warn PID[81266] HOST[ip-10-216-208-153] Lost connection to DB peer: rdb
+2026.10.28D20:16:45.455116799 warn PID[81266] HOST[ip-10-216-208-153] Lost connection to DB peer: hdb

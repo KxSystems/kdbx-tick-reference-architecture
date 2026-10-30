@@ -1,0 +1,19 @@
+2026.10.29D17:29:02.627532487 info PID[35272] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:29:02.627988167 info PID[35272] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/catalog-ext.q]
+2026.10.29D17:29:02.628200753 info PID[35272] HOST[ip-10-216-208-153] Deployment catalog valid: 6 table(s), tiers rdb hdb, 3 streaming, 5 partitioned, 1 staging
+2026.10.29D17:29:02.628415998 info PID[35272] HOST[ip-10-216-208-153] Initialising document ingest (.rag.*) listener
+2026.10.29D17:29:02.628592822 info PID[35272] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
+2026.10.29D17:29:02.628799647 info PID[35272] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/components/dual-mode/schemas]: ,`dual-mode-schemas.q
+2026.10.29D17:29:03.397103346 info PID[35272] HOST[ip-10-216-208-153] Loading pykx from [/home/nsansone/tick-ref-test/components/dual-mode/.venv/lib/python3.13/site-packages/pykx/pykx.q]
+2026.10.29D17:29:06.077655450 info PID[35272] HOST[ip-10-216-208-153] tokenizer ready: sentence-transformers/all-MiniLM-L6-v2
+2026.10.29D17:29:06.077806623 info PID[35272] HOST[ip-10-216-208-153] Document ingest listener ready on port 51491 (hdbDir=/home/nsansone/tick-ref-test/tmp/core-e2e-x_gczek4/hdb, tokenize=1b, hdb targets=51059)
+2026.10.29D17:29:06.106577406 info PID[35272] HOST[ip-10-216-208-153] registered collection ingest_test (dim=384 metric=CS index=hnsw)
+2026.10.29D17:29:06.106837132 error PID[35272] HOST[ip-10-216-208-153] createCollection dim mismatch: got 385, deployment EMBED_DIMS=384
+2026.10.29D17:29:06.118378966 info PID[35272] HOST[ip-10-216-208-153] ingest: wrote 2 chunks to content/vectors partition 2026.10.29 (collection ingest_test)
+2026.10.29D17:29:06.135710008 info PID[35272] HOST[ip-10-216-208-153] ingest refresh fanned out to 1 HDB(s) (writer-first: 1 writer, 0 reader)
+2026.10.29D17:29:06.139046617 error PID[35272] HOST[ip-10-216-208-153] insert dim mismatch: expected 384
+2026.10.29D17:29:06.149055625 info PID[35272] HOST[ip-10-216-208-153] ingest: wrote 1 chunks to content/vectors partition 2026.10.29 (collection ingest_test)
+2026.10.29D17:29:06.165494915 info PID[35272] HOST[ip-10-216-208-153] ingest refresh fanned out to 1 HDB(s) (writer-first: 1 writer, 0 reader)
+2026.10.29D17:29:07.527844320 info PID[35272] HOST[ip-10-216-208-153] registered collection ingest_test (dim=384 metric=CS index=hnsw)
+2026.10.29D17:29:07.540323235 info PID[35272] HOST[ip-10-216-208-153] ingest: wrote 2 chunks to content/vectors partition 2026.10.29 (collection ingest_test)
+2026.10.29D17:29:07.557784688 info PID[35272] HOST[ip-10-216-208-153] ingest refresh fanned out to 1 HDB(s) (writer-first: 1 writer, 0 reader)

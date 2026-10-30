@@ -1,0 +1,168 @@
+"""Component contract checks: every components/<name>/ is self-contained and declared.
+
+Runs without q or a stack. For each component (directories under components/ not starting
+with an underscore, excluding deploy):
+  * component.q exists and declares every manifest field as a single-line symbol list
+  * requires names existing components and the dependency graph is acyclic
+  * every variable exported by component.env is declared in .comp.env
+  * no file under the component references tick/, tick-x/ or dual-mode/ load paths
+  * README.md has the required sections, and is listed in mkdocs.yml nav when that exists
+  * scripts/hooks.sh, if present, parses (bash -n) and defines only comp_<name>_* functions
+  * .comp.version and .comp.core are semver strings, .comp.core's major equals core/VERSION's
+    major, and .comp.modules names only KDB-X-shipped kx.* modules that the component's own
+    sources actually `use` (the KDB-X-only dependency rule; the launcher checks they are
+    installed)
+"""
+import pathlib
+import re
+import subprocess
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+COMPONENTS = ROOT / 'components'
+FIELDS = ('name', 'requires', 'processes', 'overrides', 'extends', 'env', 'tiers')
+STRING_FIELDS = ('version', 'core')          # semver strings, e.g. .comp.core:"1.0.0";
+SYMBOL_FIELDS = ('modules',)                 # symbol lists like the FIELDS above
+SEMVER = re.compile(r'^(\d+)\.(\d+)\.(\d+)$')
+USE_MODULE = re.compile(r'use\s*`(kx\.[a-z0-9_.]+)')
+CORE_VERSION = (ROOT / 'core/VERSION').read_text().strip()
+REQUIRED_SECTIONS = ('## Value to the system', '## How it attaches', '## Composed with', '## Trade-offs', '## Testing')
+FORBIDDEN_PATHS = re.compile(r'(^|[^A-Za-z0-9_./-])(tick|tick-x|dual-mode)/(src|utils|scripts|tests)/')
+
+
+def components():
+    if not COMPONENTS.exists():
+        return []
+    return sorted(p for p in COMPONENTS.iterdir() if p.is_dir() and not p.name.startswith('_') and p.name != 'deploy')
+
+
+def manifest(comp):
+    text = (comp / 'component.q').read_text()
+    out = {}
+    for field in FIELDS + SYMBOL_FIELDS:
+        m = re.search(rf'^\.comp\.{field}:(.*?);\s*(/.*)?$', text, re.M)
+        if not m:
+            continue
+        raw = m.group(1).replace('enlist', '').replace('`symbol$()', '').replace('`$()', '')
+        out[field] = [s.strip() for s in re.split(r'`', raw) if s.strip()]
+    for field in STRING_FIELDS:
+        m = re.search(rf'^\.comp\.{field}:"([^"]*)";\s*(/.*)?$', text, re.M)
+        if m:
+            out[field] = m.group(1)
+    return out
+
+
+def used_modules(comp):
+    """kx.* modules the component's runtime sources (not its tests) load with `use`."""
+    found = set()
+    for f in comp.rglob('*.q'):
+        parts = f.relative_to(comp).parts
+        if 'tests' in parts or '.venv' in parts:
+            continue
+        found.update(USE_MODULE.findall(f.read_text(errors='replace')))
+    return found
+
+
+class ComponentContract(unittest.TestCase):
+    def test_manifest_fields(self):
+        for comp in components():
+            with self.subTest(component=comp.name):
+                self.assertTrue((comp / 'component.q').is_file(), 'component.q missing')
+                m = manifest(comp)
+                for field in FIELDS:
+                    self.assertIn(field, m, f'.comp.{field} missing or not a one-line symbol list')
+                self.assertEqual(m['name'], [comp.name], 'name must equal the directory name')
+
+    def test_contract_version_fields(self):
+        """.comp.version / .comp.core / .comp.modules: present, semver, core major matches, kx.* only."""
+        self.assertRegex(CORE_VERSION, SEMVER, 'core/VERSION is not semver')
+        core_major = SEMVER.match(CORE_VERSION).group(1)
+        for comp in [COMPONENTS / '_template'] + components():
+            with self.subTest(component=comp.name):
+                m = manifest(comp)
+                for field in STRING_FIELDS:
+                    self.assertIn(field, m, f'.comp.{field} missing or not a one-line "x.y.z" string')
+                    self.assertRegex(m[field], SEMVER, f'.comp.{field} is not semver')
+                self.assertEqual(SEMVER.match(m['core']).group(1), core_major,
+                                 f'.comp.core {m["core"]} major differs from core/VERSION {CORE_VERSION}')
+                self.assertIn('modules', m, '.comp.modules missing or not a one-line symbol list')
+                for mod in m['modules']:
+                    self.assertRegex(mod, r'^kx\.[a-z0-9_.]+$',
+                                     f'module {mod} is not a KDB-X-shipped kx.* module (only kx.* may be declared)')
+                self.assertEqual(len(m['modules']), len(set(m['modules'])), 'duplicate module declared')
+
+    def test_modules_match_sources(self):
+        """Every kx.* module a component's runtime sources `use` is declared in .comp.modules."""
+        for comp in components():
+            with self.subTest(component=comp.name):
+                declared = set(manifest(comp).get('modules', []))
+                used = used_modules(comp)
+                self.assertFalse(used - declared, f'`use`d but not declared in .comp.modules: {sorted(used - declared)}')
+
+    def test_requires_tree(self):
+        names = {c.name for c in components()}
+        graph = {c.name: manifest(c).get('requires', []) for c in components()}
+        for name, reqs in graph.items():
+            with self.subTest(component=name):
+                for r in reqs:
+                    self.assertIn(r, names, f'requires unknown component {r}')
+        # acyclic
+        seen = {}
+        def visit(n, stack):
+            self.assertNotIn(n, stack, f'dependency cycle through {n}')
+            if seen.get(n):
+                return
+            for r in graph.get(n, []):
+                visit(r, stack + [n])
+            seen[n] = True
+        for n in graph:
+            visit(n, [])
+
+    def test_env_declared(self):
+        for comp in components():
+            envfile = comp / 'component.env'
+            if not envfile.exists():
+                continue
+            with self.subTest(component=comp.name):
+                declared = set(manifest(comp).get('env', []))
+                exported = set(re.findall(r'^\s*export\s+([A-Z][A-Z0-9_]*)=', envfile.read_text(), re.M))
+                self.assertFalse(exported - declared, f'exported but not declared in .comp.env: {sorted(exported - declared)}')
+
+    def test_no_legacy_paths(self):
+        pruned = ('.venv', 'node_modules', '__pycache__', 'e2e-results')   # tool-managed trees, not component code
+        for comp in components():
+            for f in comp.rglob('*'):
+                if any(part in pruned for part in f.relative_to(comp).parts):
+                    continue
+                if not f.is_file() or f.suffix not in ('.q', '.sh', '.py', '.env', '.md', '.yaml', '.yml'):
+                    continue
+                with self.subTest(file=str(f.relative_to(ROOT))):
+                    self.assertIsNone(FORBIDDEN_PATHS.search(f.read_text(errors='replace')),
+                                      'references a tick/, tick-x/ or dual-mode/ load path')
+
+    def test_readme_sections(self):
+        nav = (ROOT / 'mkdocs.yml').read_text() if (ROOT / 'mkdocs.yml').exists() else None
+        for comp in components():
+            with self.subTest(component=comp.name):
+                readme = comp / 'README.md'
+                self.assertTrue(readme.is_file(), 'README.md missing')
+                text = readme.read_text()
+                for section in REQUIRED_SECTIONS:
+                    self.assertIn(section, text, f'README lacks section {section!r}')
+                if nav is not None:
+                    self.assertIn(f'components/{comp.name}/README.md', nav, 'README not listed in mkdocs.yml nav')
+
+    def test_hooks_parse_and_namespace(self):
+        for comp in components():
+            hooks = comp / 'scripts/hooks.sh'
+            if not hooks.exists():
+                continue
+            with self.subTest(component=comp.name):
+                subprocess.run(['bash', '-n', str(hooks)], check=True)
+                prefix = 'comp_' + comp.name.replace('-', '_') + '_'
+                for fn in re.findall(r'^([A-Za-z_][A-Za-z0-9_]*)\s*\(\)\s*\{', hooks.read_text(), re.M):
+                    self.assertTrue(fn.startswith(prefix), f'hook function {fn} is not namespaced {prefix}*')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

@@ -1,0 +1,5 @@
+2026.10.28D20:16:32.055966024 info PID[81707] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.28D20:16:32.056806529 info PID[81707] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.28D20:16:32.056871920 info PID[81707] HOST[ip-10-216-208-153] Initializing HDB
+2026.10.28D20:16:32.057051144 info PID[81707] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
+2026.10.28D20:16:32.058648992 info PID[81707] HOST[ip-10-216-208-153] HDB successfully initialized. Loaded tables [`energy`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-__mo_x66/hdb]

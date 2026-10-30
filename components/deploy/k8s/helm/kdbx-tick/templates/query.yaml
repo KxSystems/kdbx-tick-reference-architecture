@@ -1,0 +1,307 @@
+{{- if .Values.components.queryScaling.enabled }}
+{{- $suffix := include "kdbx-tick.svcSuffix" . -}}
+{{- $img := include "kdbx-tick.image" . -}}
+{{- $c := .Values.components -}}
+{{- $q := .Values.qConfig -}}
+{{- $gpuWorkers := $c.gpu.enabled -}}
+# ── query-scaling: QR + tripletCount worker triplets (rdb-replica / hdb-replica / qp) ──
+# The GW (core.yaml) dials the QR and switches to deferred-sync dispatch; the REST adapters are
+# in edge.yaml. With dual-mode the first vectorHdbCount worker HDBs hold the indexes (HDB_0 the
+# writer); with gpu the first cuvs.hdbCount of those are GPU servers (one GPU per pod).
+apiVersion: v1
+kind: Service
+metadata:
+  name: hdb-replica
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: { app: hdb-replica }
+  ports: [{ port: 5041, name: q-ipc }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hdb-replica
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  serviceName: hdb-replica
+  replicas: {{ .Values.tripletCount }}
+  selector: { matchLabels: { app: hdb-replica } }
+  template:
+    metadata:
+      labels: { app: hdb-replica }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "hdb-replica") }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      {{- if $gpuWorkers }}
+      {{- with .Values.cuvs.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.cuvs.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.cuvs.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- else }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- end }}
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "hdb-replica") | nindent 6 }}
+      containers:
+        - name: hdb-replica
+          image: {{ ternary (include "kdbx-tick.gpuImage" .) $img $gpuWorkers }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+            {{- if $c.dualMode.enabled }}
+            {{- include "kdbx-tick.embedEnv" . | nindent 12 }}
+            - { name: VECTOR_HDB_COUNT, value: {{ .Values.vectorHdbCount | quote }} }
+            {{- end }}
+            {{- if $gpuWorkers }}
+            {{- include "kdbx-tick.cuvsEnv" . | nindent 12 }}
+            {{- else }}
+            - { name: CUVS_ENABLE, value: "0" }
+            {{- end }}
+          command: ["sh","-c"]
+          args:
+            - |
+              IDX="${HOSTNAME##*-}"
+              BUILD=""; SEC=0; CUVS=""; LDPREFIX=""
+              {{- if $c.dualMode.enabled }}
+              {{- /* vector HDBs: HDB_0 writes the shared index, the others read it (INDEX_PER_HDB is per-pod storage here: every worker is its own writer) */}}
+              { [ -z "${VECTOR_HDB_COUNT}" ] || [ "$IDX" -lt "${VECTOR_HDB_COUNT}" ]; } && BUILD="-buildIndex 1 -vectorWriter 1" && SEC=4
+              {{- end }}
+              {{- if $gpuWorkers }}
+              [ -n "$BUILD" ] && [ "$IDX" -lt "${CUVS_HDB_COUNT}" ] && CUVS="-cuvsServe 1"
+              [ -n "$CUVS" ] && [ -n "${CUVS_LIB_PATH}" ] && LDPREFIX="env LD_LIBRARY_PATH=${CUVS_LIB_PATH}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+              {{- end }}
+              exec $LDPREFIX q core/src/hdb.q -p 5041 -T {{ $q.queryTimeoutSecs }} -s $SEC \
+                -hdbDir /opt/ra/app/hdb -schemaDir "$SCHEMA_DIR" $BUILD $CUVS{{ include "kdbx-tick.extArgs" (dict "root" . "role" "hdb-replica") }} \
+                -procName HDB_${IDX}
+          ports: [{ containerPort: 5041 }]
+          {{- if $gpuWorkers }}
+          resources:
+            {{- with .Values.resources }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            limits:
+              nvidia.com/gpu: {{ .Values.cuvs.gpuCount }}
+          {{- else }}
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- end }}
+          {{- include "kdbx-tick.probes" (dict "root" . "role" "hdb-replica") | nindent 10 }}
+          volumeMounts:
+            - { name: hdb-data, mountPath: /opt/ra/app/hdb }
+            - { name: license,  mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            {{- if $gpuWorkers }}
+            - { name: cagra-data, mountPath: {{ .Values.cuvs.indexHome | quote }} }
+            {{- end }}
+            {{- include "kdbx-tick.tlsVolumeMount" . | nindent 12 }}
+      volumes:
+        {{- include "kdbx-tick.hdbVolume" . | nindent 8 }}
+        {{- if $gpuWorkers }}
+        - name: cagra-data
+          {{- if eq .Values.storage.mode "pvc" }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.cuvs.storage.claimName }}
+          {{- else }}
+          hostPath:
+            path: {{ .Values.cuvs.storage.hostPath | quote }}
+            type: DirectoryOrCreate
+          {{- end }}
+        {{- end }}
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        {{- include "kdbx-tick.tlsVolume" . | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rdb-replica
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: { app: rdb-replica }
+  ports: [{ port: 5040, name: q-ipc }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rdb-replica
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  serviceName: rdb-replica
+  replicas: {{ .Values.tripletCount }}
+  selector: { matchLabels: { app: rdb-replica } }
+  template:
+    metadata:
+      labels: { app: rdb-replica }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "rdb-replica") }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "rdb-replica") | nindent 6 }}
+      containers:
+        - name: rdb-replica
+          image: {{ $img }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+          command: ["sh","-c"]
+          args:
+            - |
+              IDX="${HOSTNAME##*-}"
+              exec q core/src/rdb.q -p 5040 -T {{ $q.queryTimeoutSecs }} -s 0 \
+                -tplogDir /opt/ra/app/tplogs -hdbDir /opt/ra/app/hdb -schemaDir "$SCHEMA_DIR" \
+                -tpPort 5010 -tpHost tp.{{ $suffix }} \
+                -hdbPort 5041 -hdbHost hdb-replica-${IDX}.hdb-replica.{{ $suffix }} \
+                -role follower -procName RDB_${IDX}
+          ports: [{ containerPort: 5040 }]
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- include "kdbx-tick.probes" (dict "root" . "role" "rdb-replica") | nindent 10 }}
+          volumeMounts:
+            - { name: hdb-data, mountPath: /opt/ra/app/hdb }
+            - { name: tplogs,   mountPath: /opt/ra/app/tplogs }
+            - { name: license,  mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            {{- include "kdbx-tick.tlsVolumeMount" . | nindent 12 }}
+      volumes:
+        {{- include "kdbx-tick.hdbVolume" . | nindent 8 }}
+        {{- include "kdbx-tick.tplogsVolume" . | nindent 8 }}
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        {{- include "kdbx-tick.tlsVolume" . | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: qr
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  selector: { app: qr }
+  ports: [{ port: 5018, name: q-ipc }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: qr
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: qr } }
+  template:
+    metadata:
+      labels: { app: qr }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "qr") }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "qr") | nindent 6 }}
+      containers:
+        - name: qr
+          image: {{ $img }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+            - { name: MAX_QUEUE_DEPTH, value: {{ .Values.queryScaling.maxQueueDepth | quote }} }
+          command: ["sh","-c"]
+          args:
+            - |
+              exec q components/query-scaling/src/qr.q -p 5018 -s 0{{ include "kdbx-tick.extArgs" (dict "root" . "role" "qr") }} -procName QR
+          ports: [{ containerPort: 5018 }]
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- include "kdbx-tick.probes" (dict "root" . "role" "qr") | nindent 10 }}
+          volumeMounts:
+            - { name: license, mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            {{- include "kdbx-tick.tlsVolumeMount" . | nindent 12 }}
+      volumes:
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        {{- include "kdbx-tick.tlsVolume" . | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: qp
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: { app: qp }
+  ports: [{ port: 5042, name: q-ipc }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: qp
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  serviceName: qp
+  replicas: {{ .Values.tripletCount }}
+  selector: { matchLabels: { app: qp } }
+  template:
+    metadata:
+      labels: { app: qp }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "qp") }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "qp") | nindent 6 }}
+      containers:
+        - name: qp
+          image: {{ $img }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+          command: ["sh","-c"]
+          args:
+            - |
+              IDX="${HOSTNAME##*-}"
+              exec q components/query-scaling/src/qp.q -p 5042 -T {{ $q.queryTimeoutSecs }} -s 0 \
+                -qrPort 5018 -qrHost qr.{{ $suffix }} \
+                -gwPort 5013 -gwHost gw.{{ $suffix }} \
+                -rdbPort 5040 -rdbHost rdb-replica-${IDX}.rdb-replica.{{ $suffix }} \
+                -hdbPort 5041 -hdbHost hdb-replica-${IDX}.hdb-replica.{{ $suffix }}{{ include "kdbx-tick.extArgs" (dict "root" . "role" "qp") }} \
+                -procName QP_${IDX}
+          ports: [{ containerPort: 5042 }]
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- include "kdbx-tick.probes" (dict "root" . "role" "qp") | nindent 10 }}
+          volumeMounts:
+            - { name: license, mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            {{- include "kdbx-tick.tlsVolumeMount" . | nindent 12 }}
+      volumes:
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        {{- include "kdbx-tick.tlsVolume" . | nindent 8 }}
+{{- end }}

@@ -1,0 +1,29 @@
+exit=0
+  Intraday flush:   [1 min] staging [/home/nsansone/tick-ref-test/tmp/core-e2e-8qxazqzz/idb]
+Starting Tick Reference Architecture (core + intraday-writedown)...
+  Config:           [/home/nsansone/tick-ref-test/tmp/core-e2e-8qxazqzz/env]
+  Secondaries:      [0]
+  Schema dir:       [/home/nsansone/tick-ref-test/samples/schemas]
+  Catalog:          [/home/nsansone/tick-ref-test/config/catalog.q]
+  Scale (-m):       [1]
+
+  Started IDB          [48375]
+  Started TP           [58881]
+  Started RDB          [51643]
+  Started HDB          [33839]
+  Started FH           [55477]
+  Started RTE          [38225]
+  Started GW           [57977]
+  Started CHAINED_RDB  [54673]
+
+Verifying processes...
+  [OK]   TP
+  [OK]   RDB
+  [OK]   HDB
+  [OK]   FH
+  [OK]   RTE
+  [OK]   GW
+  [OK]   IDB
+  [OK]   CHAINED_RDB
+
+Stack started. Logs: /home/nsansone/tick-ref-test/tmp/core-e2e-8qxazqzz/proclogs/startup.log

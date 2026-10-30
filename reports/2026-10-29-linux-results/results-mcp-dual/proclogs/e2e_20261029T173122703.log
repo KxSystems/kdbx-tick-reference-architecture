@@ -1,0 +1,36 @@
+2026.10.29D17:31:22.708244338 info PID[39167] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:31:22.708774510 info PID[39167] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.29D17:31:22.712135308 info PID[39167] HOST[ip-10-216-208-153] [PASS] RDB has data within 15s
+2026.10.29D17:31:22.712184049 info PID[39167] HOST[ip-10-216-208-153] === Phase 1: lifecycle and tool registration ===
+2026.10.29D17:31:22.712234250 info PID[39167] HOST[ip-10-216-208-153] [PASS] server venv present (uv sync ran)
+2026.10.29D17:31:22.725968419 info PID[39167] HOST[ip-10-216-208-153] [PASS] /health answers on MCP_PORT within 180s
+2026.10.29D17:31:22.743105408 info PID[39167] HOST[ip-10-216-208-153] [PASS] /ready is 200 with kdb_connected true (embedder required only with the search API)
+2026.10.29D17:31:22.800932962 info PID[39167] HOST[ip-10-216-208-153] [PASS] mcp.sh status reports running
+2026.10.29D17:31:23.288308504 info PID[39167] HOST[ip-10-216-208-153] [PASS] test_client.py list succeeds
+2026.10.29D17:31:23.288403716 info PID[39167] HOST[ip-10-216-208-153] [PASS] structured tools registered (kdbx_query, kdbx_meta, kdbx_run_q_sql_query)
+2026.10.29D17:31:23.288436247 info PID[39167] HOST[ip-10-216-208-153] [PASS] kdbx://schemas resource registered
+2026.10.29D17:31:23.288498648 info PID[39167] HOST[ip-10-216-208-153] [PASS] search tools registered (gateway exposes .api.searchVec)
+2026.10.29D17:31:23.288685522 info PID[39167] HOST[ip-10-216-208-153] [PASS] gateway has .api.searchVec exactly when dual-mode is attached
+2026.10.29D17:31:23.288796785 info PID[39167] HOST[ip-10-216-208-153] === Phase 2: DUKES corpus with real embeddings ===
+2026.10.29D17:31:23.510590322 info PID[39167] HOST[ip-10-216-208-153] [PASS] chunk-pdf.py produced a content CSV
+2026.10.29D17:31:23.828451983 info PID[39167] HOST[ip-10-216-208-153] [PASS] content loaded as a partition
+2026.10.29D17:31:29.588192715 info PID[39167] HOST[ip-10-216-208-153] [PASS] enrich.sh exits 0 (real embeddings, HDB refreshed)
+2026.10.29D17:31:29.588711058 info PID[39167] HOST[ip-10-216-208-153] [PASS] vectors partition written
+2026.10.29D17:31:29.588898122 info PID[39167] HOST[ip-10-216-208-153] [PASS] hnsw0 serves the corpus
+2026.10.29D17:31:29.588941223 info PID[39167] HOST[ip-10-216-208-153] === Phase 3: canned client suite ===
+2026.10.29D17:31:30.794045069 info PID[39167] HOST[ip-10-216-208-153] [PASS] test_client.py suite exits 0 (no FAIL)
+2026.10.29D17:31:30.794169562 info PID[39167] HOST[ip-10-216-208-153] [PASS] client suite ran the structured cases (>= 20 passed)
+2026.10.29D17:31:30.794209423 info PID[39167] HOST[ip-10-216-208-153] [PASS] no client case failed
+2026.10.29D17:31:30.794275245 info PID[39167] HOST[ip-10-216-208-153] [PASS] dual-mode: search cases ran (none skipped for a missing tool)
+2026.10.29D17:31:31.255797008 info PID[39167] HOST[ip-10-216-208-153] [PASS] kdbx_query aggregate call returns success
+2026.10.29D17:31:31.730193566 info PID[39167] HOST[ip-10-216-208-153] [PASS] kdbx_run_q_sql_query exec of a bare column is allowed (D2)
+2026.10.29D17:31:32.200144549 info PID[39167] HOST[ip-10-216-208-153] [PASS] kdbx_query on hdb without a date is rejected client-side
+2026.10.29D17:31:32.713186630 info PID[39167] HOST[ip-10-216-208-153] [PASS] kdbx_search_content joins hits to DUKES text
+2026.10.29D17:31:32.713251091 info PID[39167] HOST[ip-10-216-208-153] === Phase 4: live schema resource and restart ===
+2026.10.29D17:31:33.183470131 info PID[39167] HOST[ip-10-216-208-153] [PASS] kdbx://schemas lists the sample tables
+2026.10.29D17:31:33.183559383 info PID[39167] HOST[ip-10-216-208-153] [PASS] kdbx://schemas names the content/vectors roles
+2026.10.29D17:31:35.795877711 info PID[39167] HOST[ip-10-216-208-153] [PASS] mcp.sh restart exits 0
+2026.10.29D17:31:42.017179336 info PID[39167] HOST[ip-10-216-208-153] [PASS] /health answers again within 180s
+2026.10.29D17:31:42.497022172 info PID[39167] HOST[ip-10-216-208-153] [PASS] tools still listed after the restart
+2026.10.29D17:31:42.498696922 info PID[39167] HOST[ip-10-216-208-153] === Summary ===
+2026.10.29D17:31:42.498804414 info PID[39167] HOST[ip-10-216-208-153] e2e process ended with exit code: 0i

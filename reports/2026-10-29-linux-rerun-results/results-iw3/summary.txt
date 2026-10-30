@@ -1,0 +1,58 @@
+core e2e: 56/56 passed
+
+PASS missing catalog is fatal
+PASS missing schema directory is fatal
+PASS catalog missing a schema table is fatal
+PASS catalog with an unregistered tier is fatal
+PASS missing extension file is fatal
+PASS catalog-gen.q emits a catalog
+PASS generated catalog validates
+PASS startup.sh exits 0
+PASS startup.sh verified every process
+PASS TICK_PORT 58881 is listening
+PASS RDB_PORT 51643 is listening
+PASS HDB_PORT 33839 is listening
+PASS GW_PORT 57977 is listening
+PASS FH_PORT 55477 is listening
+PASS RTE_PORT 38225 is listening
+PASS topology recorded
+PASS GW registered rdb, idb and hdb
+PASS RDB has data within 15s
+PASS all is keyed by every tier
+PASS idb tier answers (empty before the first flush is fine)
+PASS REST /energy/idb returns 200
+PASS writedown RDB registered as leader, chained RDB as follower
+PASS chained RDB registered for watermark relay
+PASS catalog places energy on idb in every process
+PASS staging table still excluded
+PASS IDB received flushed rows within 150s
+PASS int-partition written under IDB_DIR/today
+PASS watermark file written
+PASS every idb row is older than the watermark
+PASS chained RDB shed everything below the watermark
+PASS rdb and idb tiers are disjoint
+PASS weatherHeatIndex flushed too
+PASS api-test.q passed with three tiers
+PASS writedown RDB restart: rdb+idb total unchanged
+PASS writedown RDB restart: IDB never shrinks
+PASS restarted writedown RDB re-registered as leader
+PASS IDB restart reloads every flushed int-partition
+PASS chained RDB restart: re-registered for watermark relay
+PASS chained RDB restart: replayed and shed to the watermark
+PASS chained RDB restart: rdb+idb total unchanged
+PASS TP rotated its daily log
+PASS HDB row counts exactly match closing rdb + idb
+PASS HDB consumption sum matches closing rdb + idb
+PASS rdb tier empty after EOD
+PASS idb tier empty after EOD
+PASS staging dir cleared
+PASS watermark removed
+PASS HDB energy has exactly one date column
+PASS rest-test.q passed
+PASS e2e-test.q completed
+PASS shutdown.sh exits 0
+PASS shutdown.sh stopped every stack port
+PASS shutdown.sh left an unrelated q process named TP alone
+PASS shutdown.sh left the watchdog pause flag
+PASS monitor.sh honours the pause flag after shutdown
+PASS monitor.sh status reports the stopped stack as down

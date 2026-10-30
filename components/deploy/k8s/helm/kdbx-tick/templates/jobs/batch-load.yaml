@@ -1,0 +1,61 @@
+{{- if and .Values.components.batchIngest.enabled .Values.batchLoad.enabled }}
+{{- $c := .Values.components -}}
+{{- $tc := int .Values.tripletCount -}}
+# ── batch-ingest: one-shot load of a delimited file into a date partition, then HDB refresh ──
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: batch-load
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+  annotations:
+    "argocd.argoproj.io/sync-options": Prune=false
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels: { app: batch-load }
+    spec:
+      restartPolicy: Never
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      containers:
+        - name: batch-load
+          image: {{ include "kdbx-tick.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+            - { name: BATCH_TABLE,     value: {{ .Values.batchLoad.table | quote }} }
+            - { name: BATCH_DATE,      value: {{ .Values.batchLoad.date | quote }} }
+            - { name: BATCH_DELIMITER, value: {{ .Values.batchLoad.delimiter | quote }} }
+            - { name: BATCH_MODE,      value: {{ .Values.batchLoad.mode | quote }} }
+            - { name: BATCH_COLMAP,    value: {{ .Values.batchLoad.colMap | quote }} }
+            - { name: BATCH_SYM,       value: {{ .Values.batchLoad.symVal | quote }} }
+            - { name: BATCH_REBUILD,   value: {{ .Values.batchLoad.rebuild | ternary "1" "" | quote }} }
+            {{- /* refresh targets: the core HDB first (it is the index writer without query-scaling), then the workers (HDB_0 the writer) */}}
+            - { name: RELOAD_PORTS,        value: {{ include "kdbx-tick.reloadTargets" . | quote }} }
+            - { name: RELOAD_WRITER_PORT,  value: {{ include "kdbx-tick.reloadWriter" . | quote }} }
+            - { name: RELOAD_FORCE,        value: {{ .Values.batchLoad.reload.force | ternary "1" "" | quote }} }
+            - { name: RELOAD_CONCURRENCY,  value: {{ .Values.batchLoad.reload.concurrency | quote }} }
+            - { name: RELOAD_STAGGER_SECS, value: {{ .Values.batchLoad.reload.staggerSecs | quote }} }
+          command: ["sh","-c"]
+          args:
+            - |
+              set -eu
+              [ -n "$BATCH_TABLE" ] || { echo "ERROR: batchLoad.table is required" >&2; exit 1; }
+              [ -n "$BATCH_DATE" ]  || { echo "ERROR: batchLoad.date is required" >&2; exit 1; }
+              exec components/deploy/docker/entrypoints/batch-entrypoint.sh
+          volumeMounts:
+            - { name: hdb-data,    mountPath: /opt/ra/app/hdb }
+            - { name: license,     mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            - { name: batch-input, mountPath: /opt/ra/input.csv, readOnly: true }
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+      volumes:
+        {{- include "kdbx-tick.hdbVolume" . | nindent 8 }}
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        - name: batch-input
+          hostPath:
+            path: {{ .Values.batchLoad.hostPathFile | quote }}
+            type: File
+{{- end }}

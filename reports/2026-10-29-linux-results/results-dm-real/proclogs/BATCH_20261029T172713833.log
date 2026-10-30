@@ -1,0 +1,17 @@
+2026.10.29D17:27:13.837962848 info PID[31834] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:27:13.838367727 info PID[31834] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/catalog-ext.q]
+2026.10.29D17:27:13.838574032 info PID[31834] HOST[ip-10-216-208-153] Deployment catalog valid: 6 table(s), tiers rdb hdb, 3 streaming, 5 partitioned, 1 staging
+2026.10.29D17:27:13.838823528 info PID[31834] HOST[ip-10-216-208-153] Initialising batch loader
+2026.10.29D17:27:13.839089154 info PID[31834] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
+2026.10.29D17:27:13.839266028 info PID[31834] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/components/dual-mode/schemas]: ,`dual-mode-schemas.q
+2026.10.29D17:27:13.839482403 info PID[31834] HOST[ip-10-216-208-153] Batch load | table=[content] date=[2025.07.02] cols=[time, sym, sourceID, recordID, eventTime, content, vectorID, sourceType, sourceURI, page, chunkType, metadata] types=[ns  p  s js ]
+2026.10.29D17:27:13.840372334 info PID[31834] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/batch-ext.q]
+2026.10.29D17:27:13.840505666 info PID[31834] HOST[ip-10-216-208-153] Batch load starting | file=[/home/nsansone/tick-ref-test/tmp/dm-e2e.SUgINo/content-2025.07.02.csv] table=[content] date=[2025.07.02] mode=[append]
+2026.10.29D17:27:13.840616739 info PID[31834] HOST[ip-10-216-208-153] File size: 9136 bytes (0 MB)
+2026.10.29D17:27:13.840812214 info PID[31834] HOST[ip-10-216-208-153] Source columns: [sourceID, recordID, eventTime, content, sourceType, sourceURI, page, chunkType, metadata] -> types: [****S*JS*]
+2026.10.29D17:27:13.840847065 info PID[31834] HOST[ip-10-216-208-153] Reading file (single pass)
+2026.10.29D17:27:13.841978401 info PID[31834] HOST[ip-10-216-208-153] Saved 12 rows (total: 12)
+2026.10.29D17:27:13.845705807 info PID[31834] HOST[ip-10-216-208-153] Sorted partition by sym and applied p# attribute to sym column
+2026.10.29D17:27:13.846933116 info PID[31834] HOST[ip-10-216-208-153] Ran .Q.chk to fill missing partitions
+2026.10.29D17:27:13.847009288 info PID[31834] HOST[ip-10-216-208-153] Batch load complete | table=[content] date=[2025.07.02] rows=[12]
+2026.10.29D17:27:13.847061919 info PID[31834] HOST[ip-10-216-208-153] BATCH process ended with exit code: 0i

@@ -1,0 +1,180 @@
+Examples below use the optional synthetic sample schema. Discover the live catalog before querying a different deployment.
+
+KDBX Query & Search Tools — Guide
+================================
+
+Two MCP tools cover KDB-X platform reads:
+
+  kdbx_query   — structured filter / aggregation / projection
+                (no q strings; safe by construction)
+  kdbx_search  — natural-language vector similarity search
+                against a registered .aiu index
+
+Both route MCP → GW → QR → QP → DB, sharing the platform's queueing,
+deferred-sync, timeout, and cancellation semantics.
+
+
+kdbx_query
+---------
+
+Builds a q functional select `?[t; w; b; c]` from your params. The
+gateway validates every field against `.api.schema` and the agg-function
+allowlist before any q runs. Only select is allowed — no path can update,
+upsert, delete, or evaluate arbitrary q.
+
+Params:
+
+  table   (str, required)    Table name. Discover via kdbx://schemas.
+  target  (str, default rdb) "rdb" | "hdb" | "all" (every registered tier).
+  where   (dict, optional)   {col: value}        — equality
+                             {col: [lo, hi]}     — within range
+                             String values are coerced to the column's
+                             q type (symbol, timestamp, timespan, ...)
+                             via .api.schema.
+  cols    (list, optional)   Columns to project. Empty/null = all EXCEPT
+                             heavy columns (see include_heavy). Ignored
+                             when `aggs` is supplied.
+  by      (str/list, opt)    Group-by column or columns.
+  aggs    (dict, optional)   {output_name: [func, source_col]}
+                             Allowed funcs: avg sum min max count dev
+                             var first last med. Use "i" as source col
+                             for row-count style aggs.
+  include_heavy (bool, opt)  Default false. An all-columns query (empty
+                             `cols`) drops large payload columns —
+                             vectors's denseVector (2048 floats) and
+                             tokens (sparse dict) — so they never cross the
+                             wire. Set true to keep them, or just list the
+                             column in `cols` explicitly. Rarely needed by
+                             an LLM (the raw vectors blow up the context).
+
+Examples:
+
+  # All trades for AAPL on RDB
+  kdbx_query(table="energy", where={"sym": "AAPL"})
+
+  # Time-range slice with selected columns from both RDB and HDB
+  kdbx_query(table="energy", target="all",
+            where={"date": "2026.01.01", "time": ["15:30", "16:00"]},
+            cols=["time", "sym", "notional"])
+
+  # Average price and total notional per sym
+  kdbx_query(table="energy",
+            by=["sym"],
+            aggs={"avgPx": ["avg", "price"],
+                  "tot":   ["sum", "notional"]})
+
+  # Row count per (sym, tradeDate)
+  kdbx_query(table="energy",
+            by=["sym", "tradeDate"],
+            aggs={"n": ["count", "i"]})
+
+Date-partitioned tables are listed in the live kdbx://schemas catalog:
+
+  HARD RULE — any query with target="hdb" (or "all") MUST include a
+  `date` predicate in `where`, or the gateway rejects it before any q
+  runs. Without one, q walks every partition on disk — fatal latency on a
+  multi-year HDB. (RDB is in-memory and unpartitioned, so the rule doesn't
+  apply to target="rdb".)
+
+  Lead with `date`. These tables are partitioned by date, and q prunes
+  partitions off the FIRST where sub-phrase — a `date` predicate that
+  isn't first forces a scan of the leading column across every partition.
+  The gateway now floats `date` to the front defensively, but put it first
+  anyway so intent is explicit and the query reads correctly.
+
+  # Last 30 days of content for one source — date FIRST
+  kdbx_query(table="content", target="hdb",
+            where={"date":   {"gte": "2026.05.20"},
+                   "sourceID": "manual-42"},
+            cols=["date", "eventTime", "sourceID", "content"])
+
+What gets rejected (clear error returned, no q executed):
+
+  - Unknown table / where col / select col / by col / agg col
+  - Agg function outside the allowlist (e.g. "set", "value", "system")
+  - Bad target (not rdb/hdb/all or a registered tier)
+
+
+kdbx_search
+----------
+
+Vector similarity search. Embeds your text **in the MCP server** using
+sentence-transformers, then sends the resulting vector to the gateway via
+.api.searchVec. The named index runs via .aiu.search on the HDB. Returns
+the top-K matched rows as (vectorID, date, distance). The matched chunk's
+dense `vector` payload is dropped on the HDB by default (it never crosses
+the wire); pass include_vector=true only if you need the raw vectors.
+
+Result rows arrive **already ordered by match quality** — do not re-sort.
+For the cosine (`CS`) metric configured today, `distance` actually holds
+the cosine similarity (range -1..+1, higher = closer), not a distance.
+The column name is renamed from ai-q-utils' internal `__distance` at the
+QP boundary; semantics depend on the index's metric.
+
+Params:
+
+  table     (str, required)  Table to search. Must be in kdbx://schemas
+                             and have a registered index. Today: vectors.
+  query     (str, required)  Natural-language text. Embedded server-side
+                             in the MCP process.
+  index     (str, required)  Registered .aiu index name (e.g. "hnsw0").
+                             See kdbx://schemas for what's registered.
+  n         (int, optional)  Top-K. Default 10.
+  database  (str, optional)  .aiu database. Default "default".
+  include_vector (bool, opt) Default false. Adds the matched chunk's dense
+                             `vector` (2048 floats) to each row. Only for
+                             programmatic/debug callers doing their own
+                             vector math — it bloats an LLM's context.
+
+Examples:
+
+  kdbx_search(table="vectors",
+             query="counterparty exposure to ACME",
+             index="hnsw0", n=10)
+
+To get the actual content messages behind matched vectorIDs, follow up with
+a kdbx_query call against `content`. `content.vectorID` is a **list of strings
+per row** (one message can map to multiple chunks when the splitter cuts
+mid-message), so the where-builder in `.api.query` matches via list
+membership: pass the vectorID(s) and rows whose `vectorID` list contains
+any of them are returned.
+
+Because `content` is date-partitioned, the follow-up MUST carry a `date`
+filter, and `date` should lead the where dict. Reuse the `date` values
+kdbx_search returned so the lookup hits only those partitions:
+
+  # date FIRST, then the vectorID membership filter
+  kdbx_query(table="content", target="hdb",
+            where={"date":     {"in": ["2026.04.17"]},
+                   "vectorID": {"in": ["<vectorID from kdbx_search>"]}},
+            cols=["date", "eventTime", "sourceID", "content"])
+
+Or skip the manual join: kdbx_search_content runs the search, the content lookup
+(date-first, partition-pruned), and the chunk→message fuse in one call,
+returning ranked message content directly.
+
+When to use which:
+
+  - Use kdbx_search when the user's question is fuzzy / semantic
+    ("find chats about X", "anything similar to Y").
+  - Use kdbx_query when the user has structured constraints (specific
+    sym, date range, group-by aggregation).
+  - You can chain them: search to find candidate IDs, then query to
+    pull structured fields by exact filter.
+
+
+Safety guarantees
+-----------------
+
+  - Every request goes through GW's deferred-sync (-30!) machinery, so
+    queries are queued, time-bounded by QUERY_TIMEOUT, and cancellable.
+  - kdbx_query produces a `?[...]` parse tree with a hard assertion that
+    the by-clause is never `1b` (which would make it a functional exec).
+  - Aggregation function names are constrained to a fixed allowlist
+    resolved to function values at parse time.
+  - Where, by, and select columns are validated against .api.schema
+    before the parse tree is constructed.
+  - String inputs to `where` are type-coerced based on the column's
+    declared q type — no string-q injection path.
+  - kdbx_search's text never reaches the DB as code; only the embedded
+    vector + the validated table/index/n are forwarded.

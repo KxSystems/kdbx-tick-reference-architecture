@@ -1,0 +1,189 @@
+{{- if and .Values.components.batchIngest.enabled .Values.ingestCron.enabled }}
+{{- $c := .Values.ingestCron -}}
+{{- $enrich := and $c.enrich.enabled .Values.components.dualMode.enabled -}}
+# ── batch-ingest (+ dual-mode): nightly pipeline — fetch a CSV, load it as a partition,
+#    embed it when dual-mode is enabled, refresh the HDBs writer-first ──────────────────
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ingest-pipeline
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  schedule: {{ $c.schedule | quote }}
+  timeZone: {{ $c.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ $c.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ $c.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $c.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ $c.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels: { app: ingest-pipeline }
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "kdbx-tick.serviceAccountName" . }}
+          securityContext:
+            {{- include "kdbx-tick.securityContext" . | nindent 12 }}
+          {{- if and $enrich $c.enrich.gpu.enabled }}
+          {{- with $c.enrich.gpu.runtimeClassName }}
+          runtimeClassName: {{ . }}
+          {{- end }}
+          {{- with $.Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $c.enrich.gpu.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $c.enrich.gpu.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- else }}
+          {{- include "kdbx-tick.podExtras" . | nindent 10 }}
+          {{- end }}
+          initContainers:
+            {{- if eq $c.source.mode "s3" }}
+            - name: s3-fetch
+              image: {{ $c.source.awsCliImage | quote }}
+              command: ["sh","-c"]
+              args:
+                - |
+                  set -eu
+                  D=$(date -u -d "{{ $c.source.dateOffset }}" +%Y.%m.%d)
+                  F=$(date -u -d "{{ $c.source.dateOffset }}" +{{ $c.source.filenameDateFormat }})
+                  echo "$D" > /work/date
+                  SRC="s3://{{ required "ingestCron.source.bucket must be set when ingestCron.enabled and source.mode=s3 (values-prod.yaml leaves it empty on purpose: --set ingestCron.source.bucket=<bucket>)" $c.source.bucket }}/{{ $c.source.prefix }}/{{ $c.source.filenamePattern }}"
+                  SRC=$(echo "$SRC" | sed "s/{DATE}/$F/g")
+                  echo "── fetching $SRC for partition $D ──"
+                  aws s3 cp "$SRC" /work/input.csv
+                  ls -l /work/input.csv
+              volumeMounts:
+                - { name: work, mountPath: /work }
+            {{- end }}
+            - name: batch-load
+              image: {{ include "kdbx-tick.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              env:
+                {{- include "kdbx-tick.baseEnv" . | nindent 16 }}
+                - { name: BATCH_TABLE,     value: {{ $c.table | quote }} }
+                - { name: BATCH_DELIMITER, value: {{ $c.delimiter | quote }} }
+                - { name: BATCH_MODE,      value: {{ $c.mode | quote }} }
+                - { name: BATCH_COLMAP,    value: {{ $c.colMap | quote }} }
+                - { name: BATCH_SYM,       value: {{ $c.symVal | quote }} }
+                - { name: BATCH_EPOCH_UNIT, value: {{ $c.epochUnit | quote }} }
+              command: ["sh","-c"]
+              args:
+                - |
+                  set -eu
+                  D=$(cat /work/date)
+                  echo "── batch.q: $BATCH_TABLE / $D (mode=$BATCH_MODE) ──"
+                  OPT_ARGS=""
+                  [ -n "$BATCH_COLMAP" ] && OPT_ARGS="$OPT_ARGS -colMap $BATCH_COLMAP"
+                  [ -n "$BATCH_SYM" ] && OPT_ARGS="$OPT_ARGS -sym $BATCH_SYM"
+                  [ -n "$BATCH_EPOCH_UNIT" ] && OPT_ARGS="$OPT_ARGS -epochUnit $BATCH_EPOCH_UNIT"
+                  cp /work/input.csv /opt/ra/input.csv 2>/dev/null || true
+                  q components/batch-ingest/src/batch.q \
+                    -file /work/input.csv -table "$BATCH_TABLE" -date "$D" -delimiter "$BATCH_DELIMITER" \
+                    -hdbDir /opt/ra/app/hdb -schemaDir "$SCHEMA_DIR" -mode "$BATCH_MODE" \
+                    -procName BATCH $OPT_ARGS < /dev/null
+              volumeMounts:
+                - { name: work,     mountPath: /work }
+                - { name: hdb-data, mountPath: /opt/ra/app/hdb }
+                - { name: license,  mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+              {{- include "kdbx-tick.resources" . | nindent 14 }}
+          containers:
+            {{- if $enrich }}
+            - name: enrich
+              image: {{ include "kdbx-tick.enrichImage" . }}
+              imagePullPolicy: {{ .Values.enrichJob.image.pullPolicy }}
+              env:
+                {{- include "kdbx-tick.baseEnv" . | nindent 16 }}
+                {{- include "kdbx-tick.embedEnv" . | nindent 16 }}
+                - { name: EMBED_DEVICE,       value: {{ ternary "cuda" "cpu" $c.enrich.gpu.enabled | quote }} }
+                - { name: ENRICH_MODE,        value: {{ $c.mode | quote }} }
+                - { name: ENRICH_MAX_TOKENS,  value: {{ .Values.enrichJob.maxTokens | quote }} }
+                - { name: ENRICH_EXTRA_ARGS,  value: {{ .Values.enrichJob.extraArgs | quote }} }
+                - { name: ENRICH_KEEP,        value: "1" }
+                - { name: ENRICH_REBUILD,     value: {{ $c.rebuild | ternary "1" "" | quote }} }
+                - { name: HF_HOME,            value: /opt/hf-cache }
+                - { name: RELOAD_PORTS,        value: {{ include "kdbx-tick.reloadTargets" . | quote }} }
+                - { name: RELOAD_WRITER_PORT,  value: {{ include "kdbx-tick.reloadWriter" . | quote }} }
+                - { name: RELOAD_FORCE,        value: {{ .Values.enrichJob.reload.force | ternary "1" "" | quote }} }
+                - { name: RELOAD_CONCURRENCY,  value: {{ .Values.enrichJob.reload.concurrency | quote }} }
+                - { name: RELOAD_STAGGER_SECS, value: {{ .Values.enrichJob.reload.staggerSecs | quote }} }
+              command: ["sh","-c"]
+              args:
+                - |
+                  set -eu
+                  D=$(cat /work/date)
+                  export ENRICH_DATE="$D"
+                  cp /work/input.csv /opt/ra/input.csv
+                  exec components/deploy/docker/entrypoints/enrich-entrypoint.sh
+              {{- if $c.enrich.gpu.enabled }}
+              resources:
+                {{- with .Values.resources }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+                limits:
+                  nvidia.com/gpu: {{ $c.enrich.gpu.count }}
+              {{- else }}
+              {{- include "kdbx-tick.resources" . | nindent 14 }}
+              {{- end }}
+              volumeMounts:
+                - { name: work,           mountPath: /work }
+                - { name: hdb-data,       mountPath: /opt/ra/app/hdb }
+                - { name: license,        mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+                - { name: enrich-scratch, mountPath: /opt/ra/app/enrich }
+                - { name: hf-cache,       mountPath: /opt/hf-cache, readOnly: true }
+            {{- else }}
+            - name: reload
+              image: {{ include "kdbx-tick.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              env:
+                {{- include "kdbx-tick.baseEnv" . | nindent 16 }}
+                - { name: RELOAD_PORTS,        value: {{ include "kdbx-tick.reloadTargets" . | quote }} }
+                - { name: RELOAD_WRITER_PORT,  value: {{ include "kdbx-tick.reloadWriter" . | quote }} }
+                - { name: RELOAD_FORCE,        value: {{ .Values.enrichJob.reload.force | ternary "1" "" | quote }} }
+                - { name: RELOAD_CONCURRENCY,  value: {{ .Values.enrichJob.reload.concurrency | quote }} }
+                - { name: RELOAD_STAGGER_SECS, value: {{ .Values.enrichJob.reload.staggerSecs | quote }} }
+              command: ["sh","-c"]
+              args:
+                - |
+                  set -eu
+                  echo "── Reloading HDBs (writer first) ──"
+                  . components/deploy/docker/entrypoints/reload-ports.sh
+                  reload_targets {{ $c.rebuild | ternary "reload" "refresh" }} "$RELOAD_PORTS"
+              volumeMounts:
+                - { name: hdb-data, mountPath: /opt/ra/app/hdb }
+                - { name: license,  mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+              {{- include "kdbx-tick.resources" . | nindent 14 }}
+            {{- end }}
+          volumes:
+            {{- include "kdbx-tick.hdbVolume" . | nindent 12 }}
+            - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+            - name: work
+              emptyDir: { sizeLimit: {{ $c.source.workSizeLimit }} }
+            {{- if $enrich }}
+            - name: enrich-scratch
+              persistentVolumeClaim:
+                claimName: {{ .Values.enrichJob.scratch.claimName }}
+            - name: hf-cache
+              {{- if eq .Values.enrichJob.hfCache.mode "pvc" }}
+              persistentVolumeClaim:
+                claimName: {{ .Values.enrichJob.hfCache.claimName }}
+              {{- else if eq .Values.enrichJob.hfCache.mode "hostPath" }}
+              hostPath:
+                path: {{ .Values.enrichJob.hfCache.hostPath | quote }}
+                type: Directory
+              {{- else }}
+              emptyDir:
+                sizeLimit: {{ .Values.enrichJob.hfCache.sizeLimit }}
+              {{- end }}
+            {{- end }}
+{{- end }}

@@ -1,0 +1,44 @@
+2026.10.28D20:17:25.406699084 info PID[84339] HOST[ip-10-216-208-153] e2e started using command:	 q /home/nsansone/tick-ref-test/components/query-api/tests/e2e-test.q -gwPort 38127 -tpPort 49019 -fhPort 53593 -rtePort 34931 -procName e2e -envFile /home/nsansone/tick-ref-test/tmp/core-e2e-bz_s7b6d/env
+PASS RDB has data within 15s
+=== Phase 1: API registry ===
+PASS .api.tables equals the catalog placement keys
+PASS energy schema carries the virtual date column
+PASS energyRaw (staging, not partitioned) has no virtual date column
+PASS .api.partitionedTables is the catalog's list
+PASS .api.heavyCols is empty on the core
+=== Phase 2: .api.query ===
+PASS rdb query returns a table
+PASS rdb all-columns projection has no date column
+PASS hdb query without a date filter is rejected
+PASS hdb query with a date filter is accepted (empty before EOD is fine)
+PASS all returns tier!result keyed by the placed tiers
+PASS all: rdb leg ignores the date predicate and returns rows
+PASS cols projection
+PASS by + aggs returns a keyed table with the agg columns
+PASS tag-dict where: sym in
+PASS tag-dict where: consumption gte 0
+PASS string literal is cast by the column type
+PASS unknown table rejected
+PASS unknown column rejected
+PASS unknown target rejected
+PASS staging table is on no tier
+PASS forbidden aggregation function rejected
+PASS bad date literal rejected
+=== Phase 3: .api.qsql ===
+PASS select passes
+PASS exec of a bare column passes
+PASS side effect rejected
+PASS non-select rejected
+PASS named dispatch rejected
+PASS all with one string fans out
+PASS all with a tier!query dictionary
+PASS dictionary with a non-all target rejected
+=== Phase 4: .api.meta ===
+PASS meta without a table lists the hdb tables
+PASS meta of energy includes the date and consumption columns
+=== Phase 5: .api.compareWindows ===
+PASS compareWindows returns a table with cur/prior/delta columns
+PASS compareWindows: current window has today's total, prior is zero
+PASS compareWindows rejects a missing required param
+=== Summary ===
+RESULT pass=36 fail=0

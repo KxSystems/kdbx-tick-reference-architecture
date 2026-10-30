@@ -1,0 +1,23 @@
+2026.10.28D20:17:21.910390407 info PID[83819] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.28D20:17:21.910890786 info PID[83819] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.28D20:17:21.910931767 info PID[83819] HOST[ip-10-216-208-153] Initializing QR
+2026.10.28D20:17:21.911017968 info PID[83819] HOST[ip-10-216-208-153] Max queue depth set to [100]
+2026.10.28D20:17:21.911477717 info PID[83819] HOST[ip-10-216-208-153] QR successfully initialized on port [40637]
+2026.10.28D20:17:23.073287597 info PID[83819] HOST[ip-10-216-208-153] QP registered: QP_0 on port 43497 (caps: none)
+2026.10.28D20:17:23.096141172 info PID[83819] HOST[ip-10-216-208-153] QP registered: QP_1 on port 43500 (caps: none)
+2026.10.28D20:17:25.412734533 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [40f3967d-d0bb-5c33-cfd3-941745fead08] to worker [QP_0]
+2026.10.28D20:17:25.413916695 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [cda1c397-01ab-9741-c0e2-8b2cf78a039a] to worker [QP_1]
+2026.10.28D20:17:25.414766130 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [cc2ebc00-0f6e-e360-8a8b-856d5a7534f2] to worker [QP_0]
+2026.10.28D20:17:25.415423502 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [b7214fd9-67a1-15e6-72a3-32a9f46b4c07] to worker [QP_1]
+2026.10.28D20:17:25.416135705 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [80f64a42-d93b-0726-844d-44aeb06157cf] to worker [QP_0]
+2026.10.28D20:17:25.416723196 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [623a3470-a627-c49b-e9d7-af62b339a541] to worker [QP_1]
+2026.10.28D20:17:25.417347587 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [8ac5ba76-7d88-9fa9-510b-3045cdd45fc0] to worker [QP_0]
+2026.10.28D20:17:25.417954778 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [5b7ad8ec-d727-bbfc-cb5e-4d5e612c268c] to worker [QP_1]
+2026.10.28D20:17:25.418539419 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [e07f0335-774e-30c7-4f32-97d03d684bee] to worker [QP_0]
+2026.10.28D20:17:25.419836942 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [d8832ae6-0b4e-e861-a689-fe294f7d6950] to worker [QP_1]
+2026.10.28D20:17:25.420412613 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [7a7b41f3-810a-2fb1-3ab0-7fa502f10ab5] to worker [QP_0]
+2026.10.28D20:17:25.421359680 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [b17481df-fff7-b498-bc59-e85fddb64c2c] to worker [QP_1]
+2026.10.28D20:17:25.422015042 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [ab7ee6d8-8f76-0ab4-7a49-74f2b0722317] to worker [QP_0]
+2026.10.28D20:17:25.422760986 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [2b1ce8aa-8399-d1f7-acd2-2195e9075446] to worker [QP_1]
+2026.10.28D20:17:25.423353106 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [35b5b0cb-8664-b6ea-a53f-8c172c1dd3ec] to worker [QP_0]
+2026.10.28D20:17:28.932042098 info PID[83819] HOST[ip-10-216-208-153] Dispatching reqID [2f7195b7-5662-9087-f65d-9f01e2bbb066] to worker [QP_1]

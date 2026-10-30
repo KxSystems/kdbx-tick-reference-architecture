@@ -1,0 +1,131 @@
+== qapi-scaled start 2026-10-28T20:17:21Z
+/dev/root        48G   48G  324M 100% /
+── must REJECT: dispatch by name (CODE_REVIEW §1.1, second class) ──────
+  ok   select `.q.value each c from t                     REJECT 
+  ok   select `.q.value over c from t                     REJECT 
+  ok   select `.q.value prior c from t                    REJECT 
+  ok   select `.q.value/[c] from t                        REJECT 
+  ok   select each[`.q.value;c] from t                    REJECT 
+  ok   select `.hdb.reload each p from t                  REJECT 
+  ok   select (`upper each s) from t                      REJECT 
+  ok   select .foo.undefined'[p;p] from t                 REJECT 
+  ok   select p (`neg') from t                            REJECT 
+
+── must REJECT: the original blocklist bypasses ────────────────────────
+  ok   select b:{system"id"}[] from t                     REJECT 
+  ok   select {system"id"}'[p] from t                     REJECT 
+  ok   exec {`PWNED set 42}[] from t                      REJECT 
+  ok   select from t where p=count value "getenv`HOME"    REJECT 
+  ok   select from t where p=count hcount`:/etc/passwd    REJECT 
+  ok   select from t where p=count read0`:/etc/passwd     REJECT 
+  ok   select from t where p=hopen `::5000                REJECT 
+
+── must ALLOW: functions declared in an allowlisted namespace ──────────
+  ok   select .func.addition[p;p] from t                  ALLOW  
+  ok   select .func.scale each p from t                   ALLOW  
+  ok   select .func.addition'[p;p] from t                 ALLOW  
+  ok   select {x*y}[p;p] from t                           REJECT 
+  ok   select {x+y+1}[p;p] from t                         REJECT 
+  ok   select {x+y}[p;p] from t                           ALLOW  
+
+── must ALLOW: ordinary analyst queries ───────────────────────────────
+  ok   select from t                                      ALLOW  
+  ok   select s, p, d from t                              ALLOW  
+  ok   select s, string p from t                          ALLOW  
+  ok   select p, deltas p from t                          ALLOW  
+  ok   select p, sums p, avg p by s from t                ALLOW  
+  ok   select sum p, cnt:count i by s from t              ALLOW  
+  ok   select avg p, max p by s from t                    ALLOW  
+  ok   select count i by s from t                         ALLOW  
+  ok   select distinct s from t where p>0                 ALLOW  
+  ok   exec distinct s from t                             ALLOW  
+  ok   select 5 xbar t.minute from t                      ALLOW  
+  ok   select from t where 0<count each c                 ALLOW  
+  ok   select from t where d=.z.d                         ALLOW  
+  ok   select from t where d=.z.d-1, d>=.z.d-7            ALLOW  
+  ok   select from t where d=first d                      ALLOW  
+  ok   select from t where s=`content                     ALLOW  
+  ok   select from t where s in `A`B, p within 1 100, c l ALLOW  
+  ok   select from t where s in `A`B, not null p          ALLOW  
+  ok   select from t where not null p                     ALLOW  
+  ok   select from trade where date=.z.d                  ALLOW  
+
+── must ALLOW: a single bare column in exec (parses to a one-symbol list) ─
+  ok   exec s from t                                      ALLOW  
+  ok   exec p from t where s=`A                           ALLOW  
+  ok   exec d from trade where date=.z.d                  ALLOW  
+  ok   exec .q.system from t                              REJECT 
+  ok   select .q.value["1+1"] from t                      REJECT 
+
+ALL PASS
+[    0.0s] work dir /home/nsansone/tick-ref-test/tmp/core-e2e-bz_s7b6d
+[    0.0s] Phase 0: fail-loud configuration
+  PASS  missing catalog is fatal
+  PASS  missing schema directory is fatal
+  PASS  catalog missing a schema table is fatal
+  PASS  catalog with an unregistered tier is fatal
+  PASS  missing extension file is fatal
+  PASS  catalog-gen.q emits a catalog
+  PASS  generated catalog validates
+[    0.1s] Phase 1: startup.sh
+  PASS  startup.sh exits 0
+  PASS  startup.sh verified every process
+  PASS  TICK_PORT 49019 is listening
+  PASS  RDB_PORT 50629 is listening
+  PASS  HDB_PORT 47157 is listening
+  PASS  GW_PORT 38127 is listening
+  PASS  FH_PORT 53593 is listening
+  PASS  RTE_PORT 34931 is listening
+  PASS  topology recorded
+[    3.7s] Phase 2: components/query-api/tests/e2e-test.q (runs api-test.q and rest-test.q)
+  PASS  RDB has data within 15s
+  PASS  .api.tables equals the catalog placement keys
+  PASS  energy schema carries the virtual date column
+  PASS  energyRaw (staging, not partitioned) has no virtual date column
+  PASS  .api.partitionedTables is the catalog's list
+  PASS  .api.heavyCols is empty on the core
+  PASS  rdb query returns a table
+  PASS  rdb all-columns projection has no date column
+  PASS  hdb query without a date filter is rejected
+  PASS  hdb query with a date filter is accepted (empty before EOD is fine)
+  PASS  all returns tier!result keyed by the placed tiers
+  PASS  all: rdb leg ignores the date predicate and returns rows
+  PASS  cols projection
+  PASS  by + aggs returns a keyed table with the agg columns
+  PASS  tag-dict where: sym in
+  PASS  tag-dict where: consumption gte 0
+  PASS  string literal is cast by the column type
+  PASS  unknown table rejected
+  PASS  unknown column rejected
+  PASS  unknown target rejected
+  PASS  staging table is on no tier
+  PASS  forbidden aggregation function rejected
+  PASS  bad date literal rejected
+  PASS  select passes
+  PASS  exec of a bare column passes
+  PASS  side effect rejected
+  PASS  non-select rejected
+  PASS  named dispatch rejected
+  PASS  all with one string fans out
+  PASS  all with a tier!query dictionary
+  PASS  dictionary with a non-all target rejected
+  PASS  meta without a table lists the hdb tables
+  PASS  meta of energy includes the date and consumption columns
+  PASS  compareWindows returns a table with cur/prior/delta columns
+  PASS  compareWindows: current window has today's total, prior is zero
+  PASS  compareWindows rejects a missing required param
+  PASS  e2e-test.q completed
+[    7.2s] Phase 3: lifecycle scoping and shutdown
+  PASS  shutdown.sh exits 0
+  PASS  shutdown.sh stopped every stack port
+  PASS  shutdown.sh left an unrelated q process named TP alone
+  PASS  shutdown.sh left the watchdog pause flag
+  PASS  monitor.sh honours the pause flag after shutdown
+  PASS  monitor.sh status reports the stopped stack as down
+[   10.0s] 59/59 checks passed; results in /home/nsansone/tick-ref-test/tmp/results-qapi-scaled
+qsql-security-test.q (standalone)
+== qapi-scaled exit=0 2026-10-28T20:17:31Z
+/dev/root        48G   48G  323M 100% /
+== leftover work dirs:
+== leftover procs:
+DONE

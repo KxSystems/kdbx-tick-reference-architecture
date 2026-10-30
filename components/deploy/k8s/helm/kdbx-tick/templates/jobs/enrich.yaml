@@ -1,0 +1,114 @@
+{{- if and .Values.components.dualMode.enabled .Values.enrichJob.enabled }}
+# ── dual-mode: one-shot enrichment (embed a content CSV, load the vectors partition, refresh) ──
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: enrich
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+  annotations:
+    "argocd.argoproj.io/sync-options": Prune=false
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels: { app: enrich }
+    spec:
+      restartPolicy: Never
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      {{- if .Values.enrichJob.gpu.enabled }}
+      {{- with .Values.enrichJob.gpu.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.enrichJob.gpu.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.enrichJob.gpu.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- else }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- end }}
+      containers:
+        - name: enrich
+          image: {{ include "kdbx-tick.enrichImage" . }}
+          imagePullPolicy: {{ .Values.enrichJob.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+            {{- include "kdbx-tick.embedEnv" . | nindent 12 }}
+            - { name: EMBED_DEVICE,       value: {{ ternary "cuda" "cpu" .Values.enrichJob.gpu.enabled | quote }} }
+            - { name: HF_HOME,            value: /opt/hf-cache }
+            - { name: ENRICH_DATE,        value: {{ .Values.enrichJob.date | quote }} }
+            - { name: ENRICH_MODE,        value: {{ .Values.enrichJob.mode | quote }} }
+            - { name: ENRICH_MAX_TOKENS,  value: {{ .Values.enrichJob.maxTokens | quote }} }
+            - { name: ENRICH_FAKE,        value: {{ .Values.enrichJob.fake | ternary "1" "" | quote }} }
+            - { name: ENRICH_REUSE,       value: {{ .Values.enrichJob.reuse | ternary "1" "" | quote }} }
+            - { name: ENRICH_EXTRA_ARGS,  value: {{ .Values.enrichJob.extraArgs | quote }} }
+            - { name: ENRICH_KEEP,        value: {{ .Values.enrichJob.keep | ternary "1" "" | quote }} }
+            - { name: ENRICH_REBUILD,     value: {{ .Values.enrichJob.rebuild | ternary "1" "" | quote }} }
+            {{- if .Values.enrichJob.hostPathDir }}
+            - { name: ENRICH_INPUT_DIR,   value: "1" }
+            {{- end }}
+            - { name: RELOAD_PORTS,        value: {{ include "kdbx-tick.reloadTargets" . | quote }} }
+            - { name: RELOAD_WRITER_PORT,  value: {{ include "kdbx-tick.reloadWriter" . | quote }} }
+            - { name: RELOAD_FORCE,        value: {{ .Values.enrichJob.reload.force | ternary "1" "" | quote }} }
+            - { name: RELOAD_CONCURRENCY,  value: {{ .Values.enrichJob.reload.concurrency | quote }} }
+            - { name: RELOAD_STAGGER_SECS, value: {{ .Values.enrichJob.reload.staggerSecs | quote }} }
+          command: ["components/deploy/docker/entrypoints/enrich-entrypoint.sh"]
+          {{- if .Values.enrichJob.gpu.enabled }}
+          resources:
+            {{- with .Values.resources }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            limits:
+              nvidia.com/gpu: {{ .Values.enrichJob.gpu.count }}
+          {{- else }}
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- end }}
+          volumeMounts:
+            - { name: hdb-data,       mountPath: /opt/ra/app/hdb }
+            - { name: license,        mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            - { name: enrich-scratch, mountPath: /opt/ra/app/enrich }
+            {{- if .Values.enrichJob.hostPathDir }}
+            - { name: enrich-input, mountPath: /opt/ra/input-dir, readOnly: true }
+            {{- else }}
+            - { name: enrich-input, mountPath: /opt/ra/input.csv, readOnly: true }
+            {{- end }}
+            - { name: hf-cache, mountPath: /opt/hf-cache, readOnly: true }
+      volumes:
+        {{- include "kdbx-tick.hdbVolume" . | nindent 8 }}
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        - name: enrich-scratch
+          persistentVolumeClaim:
+            claimName: {{ .Values.enrichJob.scratch.claimName }}
+        {{- if .Values.enrichJob.hostPathDir }}
+        - name: enrich-input
+          hostPath:
+            path: {{ .Values.enrichJob.hostPathDir | quote }}
+            type: Directory
+        {{- else }}
+        - name: enrich-input
+          hostPath:
+            path: {{ .Values.enrichJob.hostPathFile | quote }}
+            type: File
+        {{- end }}
+        - name: hf-cache
+          {{- if eq .Values.enrichJob.hfCache.mode "pvc" }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.enrichJob.hfCache.claimName }}
+          {{- else if eq .Values.enrichJob.hfCache.mode "hostPath" }}
+          hostPath:
+            path: {{ .Values.enrichJob.hfCache.hostPath | quote }}
+            type: Directory
+          {{- else }}
+          emptyDir:
+            sizeLimit: {{ .Values.enrichJob.hfCache.sizeLimit }}
+          {{- end }}
+{{- end }}

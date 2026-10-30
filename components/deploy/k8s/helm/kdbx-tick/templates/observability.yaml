@@ -1,0 +1,262 @@
+{{- $obs := .Values.observability -}}
+{{- $pfx := $obs.metrics.prefix -}}
+{{/*
+Roles to monitor, assembled from what this release actually deploys — a monitor
+pointing at a role that was never rendered produces a permanently-down target
+and trains people to ignore the alert.
+*/}}
+{{- $roles := list "tp" "rdb" "hdb" "rte" "fh" "gw" -}}
+{{- if .Values.components.queryScaling.enabled }}{{- $roles = concat $roles (list "qr" "qp" "hdb-replica" "rdb-replica") -}}{{- end }}
+{{- if .Values.components.intradayWritedown.enabled }}{{- $roles = concat $roles (list "idb" "chained-rdb") -}}{{- end }}
+{{- if (and .Values.components.queryScaling.enabled .Values.restGw.enabled) }}{{- $roles = concat $roles (list "rest-gw") -}}{{- end }}
+{{- if (and .Values.components.docIngest.enabled .Values.ingest.enabled) }}{{- $roles = concat $roles (list "ingest") -}}{{- end }}
+{{- if and $obs.metrics.enabled $obs.podMonitors.enabled }}
+# ── PodMonitors ──────────────────────────────────────────────────────────────
+# For the prometheus-operator / kube-prometheus-stack path. Requires the
+# monitoring.coreos.com CRDs to be installed ALREADY — Helm renders CRs it
+# cannot validate, so with the CRDs absent `helm install` fails on an unknown
+# kind rather than skipping them. That is why this has its own toggle
+# independent of observability.metrics.enabled.
+#
+# PodMonitor rather than ServiceMonitor because `rte` and `fh` have no Service
+# at all (nothing dials them), and a ServiceMonitor cannot see a pod that no
+# Service selects. Selecting pods directly covers every role uniformly.
+#
+# The AWS-managed AMP scraper does NOT read these — it discovers targets from
+# the prometheus.io/* pod annotations instead. Both surfaces exist so either
+# collection mode works against the same processes; see aws/observability.tf.
+{{- range $role := $roles }}
+{{- $port := include "kdbx-tick.port" (dict "role" $role) }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: dual-mode-{{ $role }}
+  labels:
+    {{- include "kdbx-tick.labels" $ | nindent 4 }}
+    {{- with $obs.podMonitors.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels: { app: {{ $role }} }
+  podMetricsEndpoints:
+    # No named port here: the q containers declare `ports: [{containerPort: N}]`
+    # with no name, and targetPort matches by number.
+    - targetPort: {{ $port }}
+      path: /metrics
+      interval: {{ $obs.podMonitors.interval }}
+      scrapeTimeout: {{ $obs.podMonitors.scrapeTimeout }}
+{{- end }}
+{{- end }}
+{{- if and $obs.metrics.enabled .Values.components.mcp.enabled $obs.podMonitors.enabled }}
+---
+# MCP exposes /metrics from Python (FastMCP custom route), not from q.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: kdbx-tick-mcp
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+    {{- with $obs.podMonitors.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels: { app: mcp }
+  podMetricsEndpoints:
+    - targetPort: 8000
+      path: /metrics
+      interval: {{ $obs.podMonitors.interval }}
+      scrapeTimeout: {{ $obs.podMonitors.scrapeTimeout }}
+{{- end }}
+{{- if and $obs.metrics.enabled $obs.prometheusRule.enabled }}
+---
+# ── Alerts ───────────────────────────────────────────────────────────────────
+# These carry the operational load that the readinessProbes deliberately do
+# NOT: because gating QR's readiness on search routability deadlocks the stack
+# (see the kdbx-tick.probes helper), routability is an ALERT, not a probe. Every
+# rule below is either a "this is down" or a "configured intent and observed
+# reality have diverged" — the second kind is what actually catches this stack's
+# real failure modes, which are quiet rather than loud.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kdbx-tick
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+    {{- with $obs.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: kdbx-tick.availability
+      rules:
+        - alert: KdbxAiProcessDown
+          # `absent` matters as much as `== 0`: a pod that died before its first
+          # scrape has no series at all, which a `== 0` rule can never fire on.
+          expr: {{ $pfx }}up == 0
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: "kdbx-tick process {{ "{{ $labels.proc }}" }} is not serving"
+            runbook_url: {{ $obs.runbookUrl | quote }}
+
+{{- if .Values.components.queryScaling.enabled }}
+        - alert: KdbxAiGatewayNoRouter
+          # GW with no QR handle fails every query fast rather than hanging, so
+          # this is user-visible immediately.
+          expr: {{ $pfx }}gw_qr_connected == 0
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: "GW has no QR connection — all queries are failing"
+            runbook_url: {{ $obs.runbookUrl | quote }}
+
+        - alert: KdbxAiNoQueryWorkers
+          expr: {{ $pfx }}qr_workers_alive == 0
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: "QR has no alive QP workers registered"
+            runbook_url: {{ $obs.runbookUrl | quote }}
+{{- end }}
+{{- if and .Values.components.dualMode.enabled .Values.components.queryScaling.enabled }}
+
+    - name: kdbx-tick.search
+      rules:
+        - alert: KdbxAiSearchNotRoutable
+          # EXACTLY the condition .qr.selectWorker uses to route searchVec /
+          # searchTokens, and the one components/query-scaling/utils/wait-ready.q polls. Vector search
+          # returns a clean "no capable worker" error while this is firing;
+          # plain qSQL is unaffected, which is why this is a warning that needs
+          # a human rather than a pager for a total outage.
+          #
+          # `for` must exceed a cold index build or every rollout pages someone.
+          expr: {{ $pfx }}qr_search_routable == 0
+          for: {{ $obs.prometheusRule.searchNotRoutableFor }}
+          labels: { severity: warning }
+          annotations:
+            summary: "No vector-capable QP worker — vector/BM25 search is unroutable"
+            runbook_url: {{ $obs.runbookUrl | quote }}
+
+        - alert: KdbxAiVectorHdbNotCapable
+          # The intent/reality gap: this HDB was launched with -buildIndex but
+          # has no resident index. Means a build or a load failed, and it is
+          # otherwise silent — the pod is Running and answers qSQL fine.
+          expr: {{ $pfx }}hdb_build_index == 1 and {{ $pfx }}hdb_vector_capable == 0
+          for: {{ $obs.prometheusRule.searchNotRoutableFor }}
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ "{{ $labels.proc }}" }} should hold a vector index but does not"
+            runbook_url: {{ $obs.runbookUrl | quote }}
+{{- if (and .Values.components.gpu.enabled .Values.cuvs.enabled) }}
+
+        - alert: KdbxAiGpuSearchNotRoutable
+          # cagra0 requests go out on the searchVecGpu target, which .qr.canServe
+          # restricts to vectorCapable AND cuvsCapable workers. With none, GPU
+          # search errors cleanly — it does not silently fall back to HNSW.
+          expr: {{ $pfx }}qr_gpu_search_routable == 0
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: "No cuVS/GPU-capable worker — cagra0 search is unroutable"
+            runbook_url: {{ $obs.runbookUrl | quote }}
+{{- end }}
+
+        - alert: KdbxAiHdbRefreshStale
+          # A daily pipeline that stops running looks exactly like a quiet
+          # system. Absent-or-old is the signal; the series is null until the
+          # first refresh, so `absent` covers a process that has never refreshed.
+          expr: time() - {{ $pfx }}hdb_last_refresh_time_seconds > {{ $obs.prometheusRule.refreshStaleSeconds }}
+          for: 30m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ "{{ $labels.proc }}" }} has not refreshed its index in over {{ $obs.prometheusRule.refreshStaleSeconds }}s"
+            runbook_url: {{ $obs.runbookUrl | quote }}
+{{- end }}
+
+    - name: kdbx-tick.saturation
+      rules:
+{{- if .Values.components.queryScaling.enabled }}
+        - alert: KdbxAiQueueSaturated
+          expr: {{ $pfx }}qr_queue_depth / {{ $pfx }}qr_queue_max_depth > 0.8
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "QR queue over 80% of MAX_QUEUE_DEPTH — clients will start seeing BUSY"
+            runbook_url: {{ $obs.runbookUrl | quote }}
+
+        - alert: KdbxAiRequestsStalled
+          # Oldest in-flight request older than the GW's own timeout means the
+          # timeout sweep itself is not running — i.e. the timer is wedged, not
+          # merely that a query is slow.
+          expr: {{ $pfx }}gw_oldest_request_age_seconds > {{ $pfx }}gw_request_timeout_seconds * 2
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: "GW has requests older than twice its timeout — timeout sweep may be stuck"
+            runbook_url: {{ $obs.runbookUrl | quote }}
+
+{{- end }}
+        - alert: KdbxAiHeapNotReturning
+          # The 45GB-RES signature: heap climbs while `used` stays flat, i.e.
+          # freed memory is never handed back. Every query-path process runs a
+          # .Q.gc[] timer specifically to prevent this, so a widening gap means
+          # that timer is gone or outpaced — and it was a MISSING gc timer in
+          # hdb.q that caused it last time, not vector data.
+          expr: |
+            ({{ $pfx }}q_heap_bytes - {{ $pfx }}q_used_bytes) > {{ $obs.prometheusRule.heapGapBytes }}
+          for: 30m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ "{{ $labels.proc }}" }} heap is not being returned (heap - used is large and sustained)"
+            runbook_url: {{ $obs.runbookUrl | quote }}
+
+        - alert: KdbxAiHeapNearLimit
+          # Only meaningful where -w is set; q_wmax_bytes is 0 otherwise, and
+          # the guard keeps this from dividing by zero into a permanent alert.
+          expr: {{ $pfx }}q_wmax_bytes > 0 and {{ $pfx }}q_heap_bytes / {{ $pfx }}q_wmax_bytes > 0.9
+          for: 10m
+          labels: { severity: critical }
+          annotations:
+            summary: "{{ "{{ $labels.proc }}" }} heap is above 90% of its -w limit — a wsfull will kill queries"
+            runbook_url: {{ $obs.runbookUrl | quote }}
+
+    - name: kdbx-tick.core
+      rules:
+        - alert: KdbxAiTickerplantNotIngesting
+          expr: rate({{ $pfx }}tp_msgs_total[10m]) == 0
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: "TP has ingested no messages for 15m — check FH and RTE"
+            runbook_url: {{ $obs.runbookUrl | quote }}
+
+        - alert: KdbxAiRdbDetachedFromTp
+          # An RDB with no TP handle serves stale data indefinitely and stays
+          # Running — worse than crashing, because nothing surfaces it.
+          expr: {{ $pfx }}rdb_tp_connected == 0
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: "{{ "{{ $labels.proc }}" }} is not subscribed to TP — it is serving stale data"
+            runbook_url: {{ $obs.runbookUrl | quote }}
+{{- end }}
+{{- if and $obs.grafanaDashboards.enabled (.Files.Glob "dashboards/*.json") }}
+---
+# ── Grafana dashboards ───────────────────────────────────────────────────────
+# Picked up by the Grafana sidecar (kube-prometheus-stack sets
+# `grafana_dashboard: "1"` as its default search label). For Amazon Managed
+# Grafana there is no sidecar — import the same JSON through the AMG console or
+# its API; the ConfigMap is then just the versioned copy of record.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kdbx-tick-dashboards
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+    {{ $obs.grafanaDashboards.sidecarLabel }}: {{ $obs.grafanaDashboards.sidecarLabelValue | quote }}
+data:
+  {{- (.Files.Glob "dashboards/*.json").AsConfig | nindent 2 }}
+{{- end }}

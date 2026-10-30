@@ -1,0 +1,30 @@
+2026.10.29D17:30:54.475077032 info PID[38346] HOST[ip-10-216-208-153] e2e started using command:	 q /home/nsansone/tick-ref-test/components/mcp/tests/e2e-test.q -gwPort 48097 -tpPort 53589 -fhPort 40817 -rtePort 38417 -procName e2e -envFile /home/nsansone/tick-ref-test/tmp/core-e2e-uii1qsvy/env
+PASS RDB has data within 15s
+mode: query-api only (search tools must be absent)
+=== Phase 1: lifecycle and tool registration ===
+PASS server venv present (uv sync ran)
+PASS /health answers on MCP_PORT within 180s
+PASS /ready is 200 with kdb_connected true (embedder required only with the search API)
+PASS mcp.sh status reports running
+PASS test_client.py list succeeds
+PASS structured tools registered (kdbx_query, kdbx_meta, kdbx_run_q_sql_query)
+PASS kdbx://schemas resource registered
+PASS search tools NOT registered (no .api.searchVec on the gateway)
+PASS gateway has .api.searchVec exactly when dual-mode is attached
+=== Phase 3: canned client suite ===
+PASS test_client.py suite exits 0 (no FAIL)
+client suite: 27 passed, 0 failed, 12 skipped
+PASS client suite ran the structured cases (>= 20 passed)
+PASS no client case failed
+PASS search cases skipped (tool not registered or table absent)
+PASS kdbx_query aggregate call returns success
+PASS kdbx_run_q_sql_query exec of a bare column is allowed (D2)
+PASS kdbx_query on hdb without a date is rejected client-side
+=== Phase 4: live schema resource and restart ===
+PASS kdbx://schemas lists the sample tables
+PASS kdbx://schemas says there is no text contract
+PASS mcp.sh restart exits 0
+PASS /health answers again within 180s
+PASS tools still listed after the restart
+=== Summary ===
+RESULT pass=22 fail=0 skip=0

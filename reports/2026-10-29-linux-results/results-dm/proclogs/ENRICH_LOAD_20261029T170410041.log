@@ -1,0 +1,14 @@
+2026.10.29D17:04:10.046025766 info PID[13561] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:04:10.046425556 info PID[13561] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/catalog-ext.q]
+2026.10.29D17:04:10.046652461 info PID[13561] HOST[ip-10-216-208-153] Deployment catalog valid: 6 table(s), tiers rdb hdb, 3 streaming, 5 partitioned, 1 staging
+2026.10.29D17:04:10.046875326 info PID[13561] HOST[ip-10-216-208-153] Initialising enrich loader
+2026.10.29D17:04:10.047036520 info PID[13561] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
+2026.10.29D17:04:10.047214084 info PID[13561] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/components/dual-mode/schemas]: ,`dual-mode-schemas.q
+2026.10.29D17:04:10.048884235 info PID[13561] HOST[ip-10-216-208-153] read 17 vector rows
+2026.10.29D17:04:10.052564163 info PID[13561] HOST[ip-10-216-208-153] wrote vectors: 17 rows -> :/home/nsansone/tick-ref-test/tmp/core-e2e-8g53_955/hdb/2025.07.01/vectors (sym sorted, p# applied)
+2026.10.29D17:04:10.052755237 info PID[13561] HOST[ip-10-216-208-153] read 17 (sourceID,recordID,vectorID) map rows
+2026.10.29D17:04:10.052865630 info PID[13561] HOST[ip-10-216-208-153] (sourceID,recordID)->vectorIDs mapping size: 17
+2026.10.29D17:04:10.052999293 info PID[13561] HOST[ip-10-216-208-153] content partition has 17 rows
+2026.10.29D17:04:10.053400372 info PID[13561] HOST[ip-10-216-208-153] rewrote content/2025.07.01/vectorID (17 cells, 17 non-empty)
+2026.10.29D17:04:10.054288294 info PID[13561] HOST[ip-10-216-208-153] enrich-load complete
+2026.10.29D17:04:10.054366566 info PID[13561] HOST[ip-10-216-208-153] ENRICH_LOAD process ended with exit code: 0i

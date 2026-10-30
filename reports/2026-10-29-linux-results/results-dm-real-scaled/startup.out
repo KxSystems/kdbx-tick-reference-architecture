@@ -1,0 +1,44 @@
+exit=0
+  Dual mode:        [model sentence-transformers/all-MiniLM-L6-v2, 384 dims, metric CS]
+  Query scaling:    [2 worker triplet(s), 1 REST adapter(s) on port 55593]
+Starting Tick Reference Architecture (core + query-api batch-ingest dual-mode query-scaling)...
+  Config:           [/home/nsansone/tick-ref-test/tmp/core-e2e-fuo7v7cn/env]
+  Secondaries:      [0]
+  Schema dir:       [/home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas]
+  Catalog:          [/home/nsansone/tick-ref-test/config/catalog.q]
+  Scale (-m):       [2]
+
+  Started QR           [53045]
+  Started TP           [57323]
+  Started RDB          [40677]
+  Started HDB          [55387]
+  Started FH           [49353]
+  Started RTE          [47519]
+  Started GW           [58499]
+  Started RDB_0        [56083]
+  Started HDB_0        [56084]
+  Started QP_0         [56085] -> RDB_0:56083 HDB_0:56084
+  Started RDB_1        [56086]
+  Started HDB_1        [56087]
+  Started QP_1         [56088] -> RDB_1:56086 HDB_1:56087
+  Started REST_GW_0    [rp,55593] -> GW:58499
+
+Verifying processes...
+  [OK]   TP
+  [OK]   RDB
+  [OK]   HDB
+  [OK]   FH
+  [OK]   RTE
+  [OK]   GW
+  [OK]   QR
+  [OK]   RDB_0
+  [OK]   HDB_0
+  [OK]   QP_0
+  [OK]   RDB_1
+  [OK]   HDB_1
+  [OK]   QP_1
+  [OK]   REST_GW_0
+  Waiting for a vector-capable HDB... ready.
+  Waiting for 2 worker(s) to register with the QR... ready.
+
+Stack started. Logs: /home/nsansone/tick-ref-test/tmp/core-e2e-fuo7v7cn/proclogs/startup.log

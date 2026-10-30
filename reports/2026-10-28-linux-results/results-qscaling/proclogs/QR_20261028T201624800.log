@@ -1,0 +1,22 @@
+2026.10.28D20:16:24.804762661 info PID[81326] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.28D20:16:24.805232879 info PID[81326] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.28D20:16:24.805269890 info PID[81326] HOST[ip-10-216-208-153] Initializing QR
+2026.10.28D20:16:24.805344051 info PID[81326] HOST[ip-10-216-208-153] Max queue depth set to [1]
+2026.10.28D20:16:24.805834440 info PID[81326] HOST[ip-10-216-208-153] QR successfully initialized on port [42679]
+2026.10.28D20:16:25.792894063 warn PID[81326] HOST[ip-10-216-208-153] No available QP workers: reqID ea259b0b-7edc-ba6b-c965-d6d55f018a51
+2026.10.28D20:16:26.296868078 warn PID[81326] HOST[ip-10-216-208-153] No available QP workers: reqID fb570cc5-fd51-47e7-3ae5-463ba4942d32
+2026.10.28D20:16:26.800742031 warn PID[81326] HOST[ip-10-216-208-153] No available QP workers: reqID 48aaa4f4-c3f3-dcc8-b4ad-3cac33c3ead5
+2026.10.28D20:16:27.304624374 warn PID[81326] HOST[ip-10-216-208-153] No available QP workers: reqID 8621505f-ee4a-9f25-9587-fb1324312c77
+2026.10.28D20:16:27.808559928 warn PID[81326] HOST[ip-10-216-208-153] No available QP workers: reqID 4b687efe-1847-22bc-25e4-81d9167d0930
+2026.10.28D20:16:28.312630274 warn PID[81326] HOST[ip-10-216-208-153] No available QP workers: reqID 547e7dbe-15b7-23c8-4217-cf31e982cd4e
+2026.10.28D20:16:28.666963365 info PID[81326] HOST[ip-10-216-208-153] QP registered: QP_0 on port 45753 (caps: none)
+2026.10.28D20:16:28.736064489 info PID[81326] HOST[ip-10-216-208-153] QP registered: QP_1 on port 45756 (caps: none)
+2026.10.28D20:16:28.816699031 info PID[81326] HOST[ip-10-216-208-153] Dispatching reqID [600cdfa5-4c28-b3ab-2663-fc79f16a3729] to worker [QP_0]
+2026.10.28D20:16:31.223038535 info PID[81326] HOST[ip-10-216-208-153] Dispatching reqID [b215c0f6-2eaf-8c3b-5558-9db7ad08fcc0] to worker [QP_1]
+2026.10.28D20:16:33.058637201 info PID[81326] HOST[ip-10-216-208-153] QP registered: QP_2 on port 45759 (caps: none)
+2026.10.28D20:16:36.008753643 warn PID[81326] HOST[ip-10-216-208-153] Lost connection to QP: QP_2
+2026.10.28D20:16:37.513652174 info PID[81326] HOST[ip-10-216-208-153] Dispatching reqID [eb111f0f-860b-10d9-cc42-1710eaaae103] to worker [QP_0]
+2026.10.28D20:16:41.518732087 info PID[81326] HOST[ip-10-216-208-153] Dispatching reqID [9442b3d5-0556-9e6a-d951-5a1370010fcc] to worker [QP_1]
+2026.10.28D20:16:41.519592233 info PID[81326] HOST[ip-10-216-208-153] Dispatching reqID [b97041ae-74f6-321e-35db-cee4404286c9] to worker [QP_0]
+2026.10.28D20:16:45.478299378 warn PID[81326] HOST[ip-10-216-208-153] Lost connection to QP: QP_0
+2026.10.28D20:16:45.501499947 warn PID[81326] HOST[ip-10-216-208-153] Lost connection to QP: QP_1

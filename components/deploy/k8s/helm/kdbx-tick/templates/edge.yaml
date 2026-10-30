@@ -1,0 +1,246 @@
+{{- $suffix := include "kdbx-tick.svcSuffix" . -}}
+{{- $img := include "kdbx-tick.image" . -}}
+{{- if (and .Values.components.queryScaling.enabled .Values.restGw.enabled) }}
+# ── REST_GW — HTTP → q-IPC adapter ────────────────────────────────────────────
+# Plain -p (not rp,): SO_REUSEPORT is a no-op across pods; the k8s Service
+# load-balances across replicas. Scale via restGw.replicas, not rp,.
+apiVersion: v1
+kind: Service
+metadata:
+  name: rest-gw
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.restGw.service.type }}
+  selector: { app: rest-gw }
+  ports:
+    - port: {{ .Values.restGw.service.port }}
+      targetPort: 5019
+      {{- if eq .Values.restGw.service.type "NodePort" }}
+      nodePort: {{ .Values.restGw.service.nodePort }}
+      {{- end }}
+      name: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rest-gw
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.restGw.replicas }}
+  selector: { matchLabels: { app: rest-gw } }
+  template:
+    metadata:
+      labels: { app: rest-gw }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "rest-gw") }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "rest-gw") | nindent 6 }}
+      containers:
+        - name: rest-gw
+          image: {{ $img }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+          command: ["q","components/query-scaling/src/rest-gw.q",
+                    "-p","5019","-s","0",
+                    "-gwPort","5013",
+                    "-gwHost","gw.{{ $suffix }}",
+                    "-analyticsDir","/opt/ra/samples/analytics",
+                    "-procName","REST_GW_0"]
+          ports: [{ containerPort: 5019 }]
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- include "kdbx-tick.probes" (dict "root" . "role" "rest-gw") | nindent 10 }}
+          volumeMounts:
+            - { name: license, mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            {{- include "kdbx-tick.tlsVolumeMount" . | nindent 12 }}
+      volumes:
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        {{- include "kdbx-tick.tlsVolume" . | nindent 8 }}
+{{- end }}
+{{- if .Values.components.mcp.enabled }}
+---
+# ── MCP server — Python + pykx, dials GW via service DNS ──────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.mcp.service.type }}
+  selector: { app: mcp }
+  ports:
+    - port: {{ .Values.mcp.service.port }}
+      targetPort: 8000
+      {{- if eq .Values.mcp.service.type "NodePort" }}
+      nodePort: {{ .Values.mcp.service.nodePort }}
+      {{- end }}
+      name: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # Recreate when the pod needs an exclusive GPU: nvidia.com/gpu cannot be
+  # overcommitted, so with replicas:1 a rolling update starts the new pod BEFORE
+  # terminating the old one, the new pod can never schedule (the outgoing pod
+  # still holds the device), and the old one is never torn down (it waits for
+  # the new one to go Ready) — a deadlocked rollout needing a manual pod delete.
+  #
+  # With time-slicing on the device plugin there are several allocatable
+  # replicas per card, so RollingUpdate is fine and Recreate only costs
+  # availability. mcp.gpu.exclusive controls which you get.
+  #
+  # `rollingUpdate` is written explicitly on the RollingUpdate branch rather
+  # than left to defaulting: k8s DEFAULTS the sub-block, and server-side apply
+  # then keeps that stale field when the type later flips to Recreate, failing
+  # with "spec.strategy.rollingUpdate: Forbidden: may not be specified when
+  # strategy `type` is 'Recreate'". Setting both halves explicitly on both
+  # branches keeps the transition clean in either direction.
+  strategy:
+    {{- if and .Values.mcp.gpu.enabled .Values.mcp.gpu.exclusive }}
+    type: Recreate
+    {{- else }}
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: {{ .Values.mcp.strategy.maxUnavailable | default 1 }}
+      maxSurge: {{ .Values.mcp.strategy.maxSurge | default 1 }}
+    {{- end }}
+  selector: { matchLabels: { app: mcp } }
+  template:
+    metadata:
+      labels: { app: mcp }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "mcp") }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      {{- if .Values.mcp.gpu.enabled }}
+      # GPU MCP places itself: the chart-wide nodeSelector/tolerations target the
+      # CPU q pods, so podExtras' scheduling half is REPLACED here rather than
+      # merged (duplicate nodeSelector keys in one pod spec are invalid YAML).
+      # Empty maps ⇒ no constraint, which is what a single-node k3s box wants.
+      {{- with .Values.mcp.gpu.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.mcp.gpu.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.mcp.gpu.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- else }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- end }}
+      # Applies on both branches: the MCP is the one workload here that genuinely
+      # scales horizontally (autoscaling.mcp), so spreading its replicas across
+      # AZs is worth more than for the singletons. The helper needs only a role
+      # label for its selector, not a port, so `mcp` works despite not being a
+      # q process.
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "mcp") | nindent 6 }}
+      containers:
+        - name: mcp
+          image: {{ include "kdbx-tick.mcpImage" . }}
+          imagePullPolicy: {{ .Values.mcpImage.pullPolicy }}
+          env:
+            - { name: KDBX_DB_HOST,         value: gw.{{ $suffix }} }
+            - { name: KDBX_DB_PORT,         value: "5013" }
+            - { name: KDBX_DB_TLS,          value: "false" }
+            - { name: KDBX_MCP_HOST,        value: "0.0.0.0" }
+            - { name: KDBX_MCP_PORT,        value: "8000" }
+            - { name: KDBX_MCP_TRANSPORT,   value: streamable-http }
+            - { name: KDBX_MCP_SERVER_NAME, value: KDBX_MCP_Server }
+            - { name: EMBED_MODEL,          value: {{ .Values.embed.model | quote }} }
+            - { name: EMBED_DIMS,           value: {{ .Values.embed.dims | quote }} }
+            - { name: EMBED_QUERY_PREFIX,   value: {{ .Values.embed.queryPrefix | quote }} }
+            - { name: MCP_TOON_OUTPUT,      value: {{ .Values.mcp.toonOutput | ternary "1" "0" | quote }} }
+            - { name: EMBED_DEVICE,         value: {{ ternary "cuda" "cpu" .Values.mcp.gpu.enabled }} }
+            - { name: HF_HOME,              value: /opt/hf-cache }
+            - { name: HF_HUB_OFFLINE,       value: "1" }
+            - { name: TRANSFORMERS_OFFLINE, value: "1" }
+            {{- range $k, $v := .Values.mcp.env }}
+            - { name: {{ $k }}, value: {{ $v | quote }} }
+            {{- end }}
+          ports: [{ containerPort: 8000 }]
+          # Tee to a timestamped logfile (parity with q services) while keeping
+          # stdout flowing for `kubectl logs`.
+          command: ["sh","-c"]
+          args:
+            - exec mcp-server 2>&1 | tee -a /opt/ra/app/proclogs/MCP_$(date -u +%Y%m%dT%H%M%S).log
+          {{- if .Values.mcp.gpu.enabled }}
+          # GPU for query-time embedding. `limits` (not requests) is the only
+          # form the NVIDIA device plugin honours — an extended resource cannot
+          # be overcommitted, so this pod OWNS the device for its lifetime.
+          resources:
+            {{- with .Values.resources }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            limits:
+              nvidia.com/gpu: {{ .Values.mcp.gpu.count }}
+          {{- else }}
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- end }}
+          {{- if .Values.mcp.probes.enabled }}
+          # Written inline, not via dual-mode.probes: that helper is q-shaped
+          # (httpGet vs tcpSocket per observability.metrics.enabled). MCP is
+          # Python and always serves HTTP, and its startup grace is far larger
+          # than any q role's — see mcp.probes above.
+          #
+          # Gated on its OWN toggle, not observability.probes.enabled: these
+          # routes come from the FastMCP server (kdb-x-mcp-server/src/mcp_server/utils/health.py), so they exist
+          # regardless of whether the q metrics module is on. Turning off q
+          # probes should not silently take MCP's with it.
+          startupProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: {{ .Values.mcp.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.mcp.probes.startup.timeoutSeconds }}
+            failureThreshold: {{ .Values.mcp.probes.startup.failureThreshold }}
+          livenessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: {{ .Values.mcp.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.mcp.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.mcp.probes.liveness.failureThreshold }}
+          readinessProbe:
+            httpGet: { path: /ready, port: 8000 }
+            periodSeconds: {{ .Values.mcp.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.mcp.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.mcp.probes.readiness.failureThreshold }}
+          {{- end }}
+          volumeMounts:
+            - { name: hf-cache, mountPath: /opt/hf-cache{{ if eq .Values.mcp.hfCache.mode "hostPath" }}, readOnly: true{{ end }} }
+            - { name: proclogs, mountPath: /opt/ra/app/proclogs }
+            - { name: license,  mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+      volumes:
+        {{- if eq .Values.mcp.hfCache.mode "pvc" }}
+        - { name: hf-cache, persistentVolumeClaim: { claimName: {{ .Values.mcp.hfCache.claimName }} } }
+        {{- else if eq .Values.mcp.hfCache.mode "hostPath" }}
+        # Directory must already hold hub/models--... on the node — nothing
+        # creates it, and `Directory` (not DirectoryOrCreate) makes a wrong path
+        # fail the pod loudly instead of silently mounting an empty dir that
+        # then reads as "model not cached".
+        - { name: hf-cache, hostPath: { path: {{ .Values.mcp.hfCache.hostPath | quote }}, type: Directory } }
+        {{- else }}
+        - { name: hf-cache, emptyDir: { sizeLimit: {{ .Values.mcp.hfCache.sizeLimit }} } }
+        {{- end }}
+        - { name: proclogs, emptyDir: {} }
+        - { name: license,  secret: { secretName: {{ .Values.license.secretName }} } }
+{{- end }}

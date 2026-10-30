@@ -1,0 +1,61 @@
+core e2e: 59/59 passed
+
+PASS missing catalog is fatal
+PASS missing schema directory is fatal
+PASS catalog missing a schema table is fatal
+PASS catalog with an unregistered tier is fatal
+PASS missing extension file is fatal
+PASS catalog-gen.q emits a catalog
+PASS generated catalog validates
+PASS startup.sh exits 0
+PASS startup.sh verified every process
+PASS TICK_PORT 49019 is listening
+PASS RDB_PORT 50629 is listening
+PASS HDB_PORT 47157 is listening
+PASS GW_PORT 38127 is listening
+PASS FH_PORT 53593 is listening
+PASS RTE_PORT 34931 is listening
+PASS topology recorded
+PASS RDB has data within 15s
+PASS .api.tables equals the catalog placement keys
+PASS energy schema carries the virtual date column
+PASS energyRaw (staging, not partitioned) has no virtual date column
+PASS .api.partitionedTables is the catalog's list
+PASS .api.heavyCols is empty on the core
+PASS rdb query returns a table
+PASS rdb all-columns projection has no date column
+PASS hdb query without a date filter is rejected
+PASS hdb query with a date filter is accepted (empty before EOD is fine)
+PASS all returns tier!result keyed by the placed tiers
+PASS all: rdb leg ignores the date predicate and returns rows
+PASS cols projection
+PASS by + aggs returns a keyed table with the agg columns
+PASS tag-dict where: sym in
+PASS tag-dict where: consumption gte 0
+PASS string literal is cast by the column type
+PASS unknown table rejected
+PASS unknown column rejected
+PASS unknown target rejected
+PASS staging table is on no tier
+PASS forbidden aggregation function rejected
+PASS bad date literal rejected
+PASS select passes
+PASS exec of a bare column passes
+PASS side effect rejected
+PASS non-select rejected
+PASS named dispatch rejected
+PASS all with one string fans out
+PASS all with a tier!query dictionary
+PASS dictionary with a non-all target rejected
+PASS meta without a table lists the hdb tables
+PASS meta of energy includes the date and consumption columns
+PASS compareWindows returns a table with cur/prior/delta columns
+PASS compareWindows: current window has today's total, prior is zero
+PASS compareWindows rejects a missing required param
+PASS e2e-test.q completed
+PASS shutdown.sh exits 0
+PASS shutdown.sh stopped every stack port
+PASS shutdown.sh left an unrelated q process named TP alone
+PASS shutdown.sh left the watchdog pause flag
+PASS monitor.sh honours the pause flag after shutdown
+PASS monitor.sh status reports the stopped stack as down

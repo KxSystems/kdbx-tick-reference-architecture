@@ -1,0 +1,46 @@
+exit=0
+  Dual mode:        [model sentence-transformers/all-MiniLM-L6-v2, 384 dims, metric CS]
+  GPU:              [index cagra0 on HDB_0, CUVS_ENABLE=1, GPU 0, libcuvs: not found (set CUVS_LIB_PATH)]
+  Query scaling:    [2 worker triplet(s), 1 REST adapter(s) on port 52729]
+Starting Tick Reference Architecture (core + query-api batch-ingest dual-mode gpu query-scaling)...
+  Config:           [/home/nsansone/tick-ref-test/tmp/core-e2e-kiu0u0al/env]
+  Secondaries:      [0]
+  Schema dir:       [/home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas]
+  Catalog:          [/home/nsansone/tick-ref-test/config/catalog.q]
+  Scale (-m):       [2]
+
+  Started QR           [49461]
+  Started TP           [37515]
+  Started RDB          [52913]
+  Started HDB          [59419]
+  Started FH           [33867]
+  Started RTE          [44061]
+  Started GW           [33405]
+  Started RDB_0        [33847]
+  Started HDB_0        [33848]
+  Started QP_0         [33849] -> RDB_0:33847 HDB_0:33848
+  Started RDB_1        [33850]
+  Started HDB_1        [33851]
+  Started QP_1         [33852] -> RDB_1:33850 HDB_1:33851
+  Started REST_GW_0    [rp,52729] -> GW:33405
+
+Verifying processes...
+  [OK]   TP
+  [OK]   RDB
+  [OK]   HDB
+  [OK]   FH
+  [OK]   RTE
+  [OK]   GW
+  [OK]   QR
+  [OK]   RDB_0
+  [OK]   HDB_0
+  [OK]   QP_0
+  [OK]   RDB_1
+  [OK]   HDB_1
+  [OK]   QP_1
+  [OK]   REST_GW_0
+  Waiting for a vector-capable HDB... ready.
+  GPU index on HDB_0:   kx.cuvs unavailable — cagra0 not served (hnsw0/bm25 unaffected)
+  Waiting for 2 worker(s) to register with the QR... ready.
+
+Stack started. Logs: /home/nsansone/tick-ref-test/tmp/core-e2e-kiu0u0al/proclogs/startup.log

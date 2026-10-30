@@ -1,0 +1,21 @@
+2026.10.28D20:18:15.619832638 info PID[85069] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.28D20:18:15.620599221 info PID[85069] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.28D20:18:15.620661353 info PID[85069] HOST[ip-10-216-208-153] Initializing HDB
+2026.10.28D20:18:15.620848556 info PID[85069] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
+2026.10.28D20:18:15.622422234 info PID[85069] HOST[ip-10-216-208-153] HDB successfully initialized. Loaded tables [`energy`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-7t9ec1f_/hdb]
+2026.10.28D20:18:18.373041103 info PID[85069] HOST[ip-10-216-208-153] Query timeout disarmed (was 60 s) at the request of handle 8
+2026.10.28D20:18:18.373186175 info PID[85069] HOST[ip-10-216-208-153] Reloading HDB from disk (mode=incr)
+2026.10.28D20:18:18.374182324 info PID[85069] HOST[ip-10-216-208-153] HDB reloaded (mode=incr). Tables [`energy`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-7t9ec1f_/hdb]
+2026.10.28D20:18:18.374307106 info PID[85069] HOST[ip-10-216-208-153] Query timeout restored to 60 s
+2026.10.28D20:18:18.665047366 info PID[85069] HOST[ip-10-216-208-153] Query timeout disarmed (was 60 s) at the request of handle 9
+2026.10.28D20:18:18.665186848 info PID[85069] HOST[ip-10-216-208-153] Reloading HDB from disk (mode=incr)
+2026.10.28D20:18:18.666269948 info PID[85069] HOST[ip-10-216-208-153] HDB reloaded (mode=incr). Tables [`energy`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-7t9ec1f_/hdb]
+2026.10.28D20:18:18.666390030 info PID[85069] HOST[ip-10-216-208-153] Query timeout restored to 60 s
+2026.10.28D20:18:18.958341452 info PID[85069] HOST[ip-10-216-208-153] Query timeout disarmed (was 60 s) at the request of handle 9
+2026.10.28D20:18:18.958468685 info PID[85069] HOST[ip-10-216-208-153] Reloading HDB from disk (mode=incr)
+2026.10.28D20:18:18.959465003 info PID[85069] HOST[ip-10-216-208-153] HDB reloaded (mode=incr). Tables [`energy`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-7t9ec1f_/hdb]
+2026.10.28D20:18:18.959612065 info PID[85069] HOST[ip-10-216-208-153] Query timeout restored to 60 s
+2026.10.28D20:18:19.552138246 info PID[85069] HOST[ip-10-216-208-153] Query timeout disarmed (was 60 s) at the request of handle 9
+2026.10.28D20:18:19.552283179 info PID[85069] HOST[ip-10-216-208-153] Reloading HDB from disk (mode=incr)
+2026.10.28D20:18:19.553268016 info PID[85069] HOST[ip-10-216-208-153] HDB reloaded (mode=incr). Tables [`energy`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-7t9ec1f_/hdb]
+2026.10.28D20:18:19.553391979 info PID[85069] HOST[ip-10-216-208-153] Query timeout restored to 60 s

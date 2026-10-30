@@ -1,0 +1,50 @@
+2026.10.28D20:12:53.542654631 info PID[78520] HOST[ip-10-216-208-153] IDB started using command:	 q /home/nsansone/tick-ref-test/components/intraday-writedown/src/idb.q -p 54501 -T 60 -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/hdb -idbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/idb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -s 0 -procName IDB
+2026.10.28D20:12:53.544452903 info PID[78523] HOST[ip-10-216-208-153] TP started using command:	 q /home/nsansone/tick-ref-test/core/src/tick.q -p 56421 -schemaDir /home/nsansone/tick-ref-test/samples/schemas -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/tplogs -s 0 -procName TP
+2026.10.28D20:12:53.569778892 info PID[78531] HOST[ip-10-216-208-153] HDB started using command:	 q /home/nsansone/tick-ref-test/core/src/hdb.q -p 53619 -T 60 -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -s 0 -procName HDB
+2026.10.28D20:12:53.571670466 info PID[78549] HOST[ip-10-216-208-153] GW started using command:	 q /home/nsansone/tick-ref-test/core/src/gw.q -p 54407 -rdbPort 60925 -hdbPort 53619 -analyticsDir /home/nsansone/tick-ref-test/samples/analytics -s 0 -idbPort 54501 -procName GW
+2026.10.28D20:12:53.577001291 info PID[78535] HOST[ip-10-216-208-153] FH started using command:	 q /home/nsansone/tick-ref-test/core/src/fh.q -p 50073 -tpPort 56421 -fhDir /home/nsansone/tick-ref-test/samples/data/fh-analytics -fhTimer 1000 -s 0 -procName FH
+2026.10.28D20:12:53.582870755 info PID[78545] HOST[ip-10-216-208-153] RTE started using command:	 q /home/nsansone/tick-ref-test/core/src/rte.q -p 47373 -tpPort 56421 -schemaDir /home/nsansone/tick-ref-test/samples/schemas -enrichFile /home/nsansone/tick-ref-test/samples/enrichments/enrich-sample.q -s 0 -procName RTE
+2026.10.28D20:12:54.551600362 info PID[78527] HOST[ip-10-216-208-153] RDB started using command:	 q /home/nsansone/tick-ref-test/core/src/rdb.q -p 48495 -T 60 -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/tplogs -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -tpPort 56421 -hdbPort 53619 -role writedown -s 0 -idbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/idb -idbPort 54501 -flushIntvMin 1 -procName RDB
+2026.10.28D20:12:54.577531131 info PID[78552] HOST[ip-10-216-208-153] CHAINED_RDB started using command:	 q /home/nsansone/tick-ref-test/core/src/rdb.q -p 60925 -T 60 -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/tplogs -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -tpPort 56421 -hdbPort 53619 -idbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/idb -role chained -s 0 -procName CHAINED_RDB
+Processing get /energy/idb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/idb took 0ms - ok
+2026.10.28D20:14:56.551011999 info PID[79548] HOST[ip-10-216-208-153] RDB started using command:	 q /home/nsansone/tick-ref-test/core/src/rdb.q -p 48495 -T 60 -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/tplogs -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -tpPort 56421 -hdbPort 53619 -role writedown -s 0 -idbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/idb -idbPort 54501 -flushIntvMin 1 -procName RDB
+2026.10.28D20:14:58.932191366 info PID[79645] HOST[ip-10-216-208-153] IDB started using command:	 q /home/nsansone/tick-ref-test/components/intraday-writedown/src/idb.q -p 54501 -T 60 -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/hdb -idbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/idb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -s 0 -procName IDB
+2026.10.28D20:15:03.316953502 info PID[79685] HOST[ip-10-216-208-153] CHAINED_RDB started using command:	 q /home/nsansone/tick-ref-test/core/src/rdb.q -p 60925 -T 60 -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/tplogs -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -tpPort 56421 -hdbPort 53619 -idbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/idb -role chained -s 0 -procName CHAINED_RDB
+Processing get /energy/meta - (`symbol$())!()
+Processed get /energy/meta took 0ms - ok
+Processing get /energy/meta - (`symbol$())!()
+Processed get /energy/meta took 0ms - ok
+Processing get /weather/meta - (`symbol$())!()
+Processed get /weather/meta took 0ms - ok
+Processing get /weather/meta - (`symbol$())!()
+Processed get /weather/meta took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`BLOWER78_1)
+Processed get /energy/rdb took 0ms - ok
+Processing get /energy/hdb - `d`t1`t2`s!(2026.10.28;0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/hdb took 0ms - ok
+Processing get /weather/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /weather/rdb took 0ms - ok
+Processing get /weather/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`SanDiego)
+Processed get /weather/rdb took 0ms - ok
+Processing get /weather/hdb - `d`t1`t2`s!(2026.10.28;0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /weather/hdb took 0ms - ok
+`code`text`details!("400";"missing";,"d")
+Processing get /energy/idb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/idb took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 1ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 0ms - ok

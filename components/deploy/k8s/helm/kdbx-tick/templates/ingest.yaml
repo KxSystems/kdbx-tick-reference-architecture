@@ -1,0 +1,116 @@
+{{- if .Values.components.docIngest.enabled }}
+{{- $suffix := include "kdbx-tick.svcSuffix" . -}}
+{{- $c := .Values.components -}}
+{{- $tc := int .Values.tripletCount -}}
+# ── doc-ingest: the INGEST listener (.rag.* q-IPC protocol) ───────────────
+# Refreshes the core HDB and, with query-scaling, every worker HDB (writer first) after each
+# insert; dials the GW for .rag.search. Point the external ingestor at this Service, never at
+# the gateway.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ingest
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.ingest.service.type }}
+  selector: { app: ingest }
+  ports:
+    - port: {{ .Values.ingest.port }}
+      targetPort: {{ .Values.ingest.port }}
+      name: q-ipc
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ingest
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.ingest.replicas }}
+  selector: { matchLabels: { app: ingest } }
+  template:
+    metadata:
+      labels: { app: ingest }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "ingest") }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- with .Values.ingest.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.ingest.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "ingest") | nindent 6 }}
+      containers:
+        - name: ingest
+          image: {{ include "kdbx-tick.ingestImage" . }}
+          imagePullPolicy: {{ .Values.ingest.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+            {{- include "kdbx-tick.embedEnv" . | nindent 12 }}
+            - { name: INGEST_TOKENIZE, value: {{ .Values.ingest.tokenize | ternary "1" "0" | quote }} }
+            - { name: INGEST_PYTHON,   value: /opt/venv/bin/python }
+            - { name: HF_HOME,         value: /opt/hf-cache }
+          command: ["sh","-c"]
+          args:
+            - |
+              exec q components/doc-ingest/src/ingest.q -p {{ .Values.ingest.port }} -s 0 \
+                -hdbDir /opt/ra/app/hdb -schemaDir "$SCHEMA_DIR" \
+                -gwPort 5013 -gwHost gw.{{ $suffix }} \
+                -hdbPort 5012{{ if $c.queryScaling.enabled }}{{ range $i := until $tc }} 5041{{ end }}{{ end }} \
+                -hdbHost hdb-0.hdb.{{ $suffix }}{{ if $c.queryScaling.enabled }}{{ range $i := until $tc }} hdb-replica-{{ $i }}.hdb-replica.{{ $suffix }}{{ end }}{{ end }} \
+                -procName INGEST
+          ports: [{ containerPort: {{ .Values.ingest.port }} }]
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- include "kdbx-tick.probes" (dict "root" . "role" "ingest") | nindent 10 }}
+          volumeMounts:
+            - { name: hdb-data, mountPath: /opt/ra/app/hdb }
+            - { name: license,  mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            - { name: hf-cache, mountPath: /opt/hf-cache, readOnly: true }
+            {{- include "kdbx-tick.tlsVolumeMount" . | nindent 12 }}
+      volumes:
+        {{- include "kdbx-tick.hdbVolume" . | nindent 8 }}
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        - name: hf-cache
+          {{- if eq .Values.mcp.hfCache.mode "pvc" }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.mcp.hfCache.claimName }}
+          {{- else if eq .Values.mcp.hfCache.mode "hostPath" }}
+          hostPath:
+            path: {{ .Values.mcp.hfCache.hostPath | quote }}
+            type: Directory
+          {{- else }}
+          emptyDir:
+            sizeLimit: {{ .Values.mcp.hfCache.sizeLimit }}
+          {{- end }}
+        {{- include "kdbx-tick.tlsVolume" . | nindent 8 }}
+{{- if .Values.ingest.networkPolicy.enabled }}
+---
+# Only the external ingestor namespace may reach the INGEST q-IPC port
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingest-allow-ingestor
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  podSelector: { matchLabels: { app: ingest } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.ingest.networkPolicy.ingestorNamespace }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.ingest.port }}
+{{- end }}
+{{- end }}

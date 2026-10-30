@@ -1,0 +1,15 @@
+2026.10.29D17:17:46.330950888 info PID[25333] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:17:46.331938871 info PID[25333] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.29D17:17:46.332009063 info PID[25333] HOST[ip-10-216-208-153] Initializing RTE
+2026.10.29D17:17:46.332196057 info PID[25333] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
+2026.10.29D17:17:46.333158010 info PID[25333] HOST[ip-10-216-208-153] Loading enrichment file [/home/nsansone/tick-ref-test/samples/enrichments/enrich-sample.q]
+2026.10.29D17:17:46.333414326 info PID[25333] HOST[ip-10-216-208-153] heat-index - Registering heat index analytic + subscription for weather table
+2026.10.29D17:17:46.333496098 info PID[25333] HOST[ip-10-216-208-153] Added enrichment function [addHeatIndex] for table [weather]
+2026.10.29D17:17:46.333572019 info PID[25333] HOST[ip-10-216-208-153] Subscription for [weather] now []
+2026.10.29D17:17:46.333723733 info PID[25333] HOST[ip-10-216-208-153] Added enrichment function [.rte.i.pair.energy] for table [energyRaw]
+2026.10.29D17:17:46.333799115 info PID[25333] HOST[ip-10-216-208-153] Subscription for [energyRaw] now []
+2026.10.29D17:17:46.333869937 info PID[25333] HOST[ip-10-216-208-153] Raw/final pairs: (,`energyRaw)!,`energy
+2026.10.29D17:17:46.334416570 info PID[25333] HOST[ip-10-216-208-153] Connected to TP at port [45671] and subscribed to [weather, energyRaw]
+2026.10.29D17:17:46.334510642 info PID[25333] HOST[ip-10-216-208-153] RTE successfully initialized on port [39723]
+2026.10.29D17:18:45.009669137 info PID[25333] HOST[ip-10-216-208-153] RTE received .u.end for date 2026.10.29
+2026.10.29D17:18:52.767450893 warn PID[25333] HOST[ip-10-216-208-153] Lost connection to TP

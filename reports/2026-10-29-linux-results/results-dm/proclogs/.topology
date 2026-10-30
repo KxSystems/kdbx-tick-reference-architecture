@@ -1,0 +1,4 @@
+COMPONENTS=query-api batch-ingest dual-mode
+SCALE=1
+SECONDARIES=0
+ENV_FILE=/home/nsansone/tick-ref-test/tmp/core-e2e-8g53_955/env

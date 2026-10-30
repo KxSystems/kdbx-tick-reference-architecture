@@ -1,0 +1,14 @@
+2026.10.29D17:26:52.620658113 info PID[31166] HOST[ip-10-216-208-153] TP started using command:	 q /home/nsansone/tick-ref-test/core/src/tick.q -p 53349 -schemaDir /home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-6g3uqgbu/tplogs -s 0 -procName TP
+2026.10.29D17:26:52.635069426 info PID[31184] HOST[ip-10-216-208-153] HDB started using command:	 q /home/nsansone/tick-ref-test/core/src/hdb.q -p 37839 -T 60 -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-6g3uqgbu/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas -s 0 -buildIndex 1 -vectorWriter 1 -procName HDB
+2026.10.29D17:26:52.646073918 info PID[31193] HOST[ip-10-216-208-153] FH started using command:	 q /home/nsansone/tick-ref-test/core/src/fh.q -p 54127 -tpPort 53349 -fhDir /home/nsansone/tick-ref-test/samples/data/fh-analytics -fhTimer 1000 -s 0 -procName FH
+2026.10.29D17:26:52.652212314 info PID[31207] HOST[ip-10-216-208-153] RTE started using command:	 q /home/nsansone/tick-ref-test/core/src/rte.q -p 38899 -tpPort 53349 -schemaDir /home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas -enrichFile /home/nsansone/tick-ref-test/samples/enrichments/enrich-sample.q -s 0 -procName RTE
+2026.10.29D17:26:52.666579616 info PID[31218] HOST[ip-10-216-208-153] GW started using command:	 q /home/nsansone/tick-ref-test/core/src/gw.q -p 59413 -rdbPort 59013 -hdbPort 37839 -analyticsDir /home/nsansone/tick-ref-test/samples/analytics -s 0 -procName GW
+
+  ai_utilities.q loaded – KDB.AI-style API over KDB-X AI libs
+  Namespace: .aiu   |   Data root: :/home/nsansone/tick-ref-test/tmp/core-e2e-6g3uqgbu/aiu/HDB
+  Quick start:
+    .aiu.quickCreate[`docs; 384; `CS]
+    .aiu.quickInsert[`docs; til 100; {384?1e} each til 100]
+    .aiu.quickSearch[`docs; 384?1e; 5]
+
+2026.10.29D17:26:53.630049205 info PID[31175] HOST[ip-10-216-208-153] RDB started using command:	 q /home/nsansone/tick-ref-test/core/src/rdb.q -p 59013 -T 60 -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-6g3uqgbu/tplogs -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-6g3uqgbu/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas -tpPort 53349 -hdbPort 37839 -role leader -s 0 -procName RDB

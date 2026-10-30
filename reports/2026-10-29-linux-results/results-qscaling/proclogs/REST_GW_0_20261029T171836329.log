@@ -1,0 +1,9 @@
+2026.10.29D17:18:36.334515819 info PID[26434] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:18:36.335014291 info PID[26434] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.29D17:18:36.335053842 info PID[26434] HOST[ip-10-216-208-153] Initializing REST_GW
+2026.10.29D17:18:36.335331118 info PID[26434] HOST[ip-10-216-208-153] Connected to GW on port [49497]
+2026.10.29D17:18:36.335483342 info PID[26434] HOST[ip-10-216-208-153] Initializing REST server
+2026.10.29D17:18:36.352388240 info PID[26434] HOST[ip-10-216-208-153] Loading Analytics from [/home/nsansone/tick-ref-test/samples/analytics]: `energy-analytics.q`weather-analytics.q
+2026.10.29D17:18:36.353169579 info PID[26434] HOST[ip-10-216-208-153] Registering endpoints:	["/energy/rdb","/energy/idb","/energy/hdb","/energy/meta","/weather/rdb","/weather/idb","/weather/hdb","/weather/meta"]
+2026.10.29D17:18:36.353482326 info PID[26434] HOST[ip-10-216-208-153] REST_GW successfully initialized on port [51327]
+2026.10.29D17:18:52.871179348 warn PID[26434] HOST[ip-10-216-208-153] Lost connection to GW

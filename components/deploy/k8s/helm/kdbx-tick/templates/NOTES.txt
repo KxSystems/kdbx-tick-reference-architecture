@@ -1,0 +1,66 @@
+kdbx-tick {{ .Chart.AppVersion }} installed as "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+Storage mode : {{ .Values.storage.mode }}
+Triplets     : {{ .Values.tripletCount }}   (hdb-replica / rdb-replica / qp), {{ .Values.vectorHdbCount }} vector-capable
+Components   : {{ include "kdbx-tick.stack" . }}
+REST_GW      : {{ and .Values.components.queryScaling.enabled .Values.restGw.enabled }} ({{ .Values.restGw.service.type }})
+MCP          : {{ .Values.components.mcp.enabled }} ({{ .Values.mcp.service.type }})
+Metrics      : {{ .Values.observability.metrics.enabled }}   probes: {{ .Values.observability.probes.enabled }}
+Monitors     : PodMonitor={{ .Values.observability.podMonitors.enabled }} PrometheusRule={{ .Values.observability.prometheusRule.enabled }}
+Autoscaling  : rest-gw={{ .Values.autoscaling.restGw.enabled }} mcp={{ .Values.autoscaling.mcp.enabled }}
+NetworkPolicy: {{ .Values.networkPolicy.enabled }}   mesh TLS: {{ .Values.tls.mesh.enabled }}
+Ingest cron  : {{ and .Values.components.batchIngest.enabled .Values.ingestCron.enabled }}
+{{- if and .Values.observability.podMonitors.enabled (not .Values.observability.metrics.enabled) }}
+
+WARNING: podMonitors are enabled but observability.metrics.enabled is false —
+         the monitors will scrape a /metrics endpoint that does not exist.
+{{- end }}
+{{- if and .Values.topologySpread.enabled (eq .Values.storage.mode "hostPath") }}
+
+WARNING: topologySpread with storage.mode=hostPath. Every pod must land on the
+         one node holding the data, so spreading can only make pods unschedulable.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled .Values.components.mcp.enabled (not .Values.networkPolicy.mcpAllowedCidrs) }}
+
+WARNING: networkPolicy is on and networkPolicy.mcpAllowedCidrs is empty, so
+         NOTHING can reach the MCP server. That is the safe default, but set it
+         to the AgentCore VPC-endpoint CIDRs or the service will look dead.
+{{- end }}
+
+1. Licence secret must exist BEFORE the pods start Running:
+     kubectl create secret generic {{ .Values.license.secretName }} \
+       --from-file=k4.lic=$HOME/.kx/k4.lic -n {{ .Release.Namespace }}
+
+2. Watch rollout:
+     kubectl -n {{ .Release.Namespace }} get pods -w
+
+3. Populate data (HDB partitions + MCP model cache):
+{{- if eq .Values.storage.mode "hostPath" }}
+     ./components/deploy/k8s/populate-data.sh   # kubectl cp into the shared volume
+     (run from the repo root)
+{{- else }}
+     Seed the PVCs from your object storage
+     (see components/deploy/README.md).
+{{- end }}
+
+{{- if .Values.observability.metrics.enabled }}
+
+4. Scrape a process directly (every q pod serves /metrics, /health and /ready
+   on its OWN port — no sidecar):
+     kubectl -n {{ .Release.Namespace }} exec hdb-replica-0 -- curl -s localhost:5041/metrics | head
+     kubectl -n {{ .Release.Namespace }} exec deploy/qr -- curl -s localhost:5015/metrics | grep search_routable
+
+   `{{ .Values.observability.metrics.prefix }}qr_search_routable 0` means vector search has nowhere to
+   route — normal while a cold index builds, an incident if it persists. It is
+   an ALERT and deliberately NOT a readinessProbe on qr; see
+   components/deploy/README.md.
+{{- end }}
+
+5. Reach the edges:
+{{- if eq .Values.restGw.service.type "NodePort" }}
+     REST : curl http://<node-ip>:{{ .Values.restGw.service.nodePort }}/trade/meta
+{{- else if .Values.ingress.enabled }}
+     REST : http://{{ .Values.ingress.restGw.host }}{{ .Values.ingress.restGw.path }}
+{{- else }}
+     REST : kubectl -n {{ .Release.Namespace }} port-forward svc/rest-gw {{ .Values.restGw.service.port }}:{{ .Values.restGw.service.port }}
+{{- end }}

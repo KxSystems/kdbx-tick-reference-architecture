@@ -99,7 +99,7 @@ file by the component it will belong to.
 | Piece | Files | Mechanics |
 | --- | --- | --- |
 | API layer | `src/api.q` (1010 lines), `src/api-cmp.q` | `.api.query` builds validated functional selects from `table/target/where/by/aggs/cols`; `.api.qsql` parse-tree allowlist (`.api.qsqlCheck`); `.api.meta`; virtual `date` column for partitioned tables; heavy-column exclusion; `.api.castFilterValues`. Loaded by the GW after schemas. `.api.compareWindows` exists but is never loaded (see defect D3). |
-| Catalog | `config/catalog.q`, `utils/catalog.q` | `.catalog.placement` (table → allowed tiers), `.catalog.partitioned`, `.catalog.streaming`, `.catalog.contentTable/vectorTable` roles, `.catalog.allowed[t;target]`; validated at load, read by `api.q`, `r.q`, `hdb.q`, `batch.q`, `enrich-load.q`, `ingest.q` and the MCP server. |
+| Catalog | `config/catalog.q`, `utils/catalog.q` | `.catalog.placement` (table → allowed tiers), `.catalog.partitioned`, `.catalog.streaming`, `.catalog.contentTable/vectorTable` roles, `.catalog.allowed[t;target]`; validated at load, read by `api.q`, `r.q`, `hdb.q`, `batch.q`, `enrich-load.q`, `ingest.q` and the MCP server. **Moves to the core** as a mandatory file (§9.4); the content/vector roles become `.catalog.roles` keys required by the dual-mode component. |
 | Tests | `tests/qsql-security-test.q` (standalone), `tests/test_catalog.py` | |
 
 The API layer is what MCP talks to (`.api.query`, `.api.qsql`, `.api.meta`,
@@ -195,14 +195,15 @@ kdbx-tick-reference-architecture/
 ├── IMPLEMENTATION.md            # change list to realise it
 ├── CLAUDE.md                    # working rules (diagram style, repo rules)
 ├── README.md                    # entry point: pick core, attach components
-├── arch/                        # one sketch diagram per core and per component
+├── arch/                        # rendered .drawio.png per core, per component, composed; base/core.drawio + compose.sh
+├── config/                      # catalog.q (required deployment catalog) for the shipped samples
 ├── samples/                     # shared schemas, analytics, enrichments, data, sample_env fragments
 │   ├── env/                     # core.env + one <component>.env fragment each
 │   └── ...
 ├── core/                        # the hardened basic tick architecture (today's tick/)
 │   ├── README.md
 │   ├── src/        tick.q u.q rdb.q hdb.q fh.q rte.q gw.q client.q
-│   ├── utils/      main.q logging.q timer.q metrics.q tls.q hooks.q
+│   ├── utils/      main.q catalog.q catalog-gen.q logging.q timer.q metrics.q tls.q hooks.q
 │   ├── scripts/    startup.sh shutdown.sh restart.sh monitor.sh rotate-logs.sh fh-timer.sh lib/
 │   └── tests/      api-test.q rest-test.q e2e-test.q
 └── components/
@@ -218,8 +219,8 @@ kdbx-tick-reference-architecture/
 ```
 
 Every component directory has the same shape as the core: `README.md`, `src/`, `scripts/`,
-`tests/`, optionally `utils/`, plus a `component.env` fragment and a `component.q`
-manifest. `tick/` and `tick-x/` are retained during the transition and removed when
+`tests/`, `arch/fragment.drawio`, optionally `utils/`, plus a `component.env` fragment
+and a `component.q` manifest. `tick/` and `tick-x/` are retained during the transition and removed when
 `core/` + `components/intraday-writedown/` reproduce `tick-x/` end to end.
 
 ## 5. The component contract
@@ -238,10 +239,28 @@ A component is attachable when it satisfies all of the following.
 .comp.extends:`TP`GW;                              / core processes it adds code to (via hooks)
 .comp.env:`IDB_DIR`IDB_PORT`CHAINED_RDB_PORT`FLUSH_INTV_MIN;
 .comp.tiers:enlist `idb;                           / GW query tiers it registers
+.comp.version:"0.1.0";                             / the component's own semver
+.comp.core:"1.0.0";                                / minimum core/VERSION; MAJOR must match
+.comp.modules:`symbol$();                          / KDB-X modules it loads beyond the core's
 ```
 
 The manifest is read by the core launcher to order startup, by the core GW to register
 tiers, and by the docs/test tooling to check that nothing undeclared is touched.
+
+The last three fields version the contract. `core/VERSION` (semver, exposed to every process
+as `.ra.coreVersion`) is bumped on a MAJOR when a hook, manifest field or launcher function
+in §5.2 changes incompatibly, on a MINOR when one is added. `.comp.core` is the minimum core a
+component was built against: the launcher (`ra_add_component`) refuses to attach a component
+whose `.comp.core` MAJOR differs from `core/VERSION`, before any process starts. `.comp.version`
+is the component's own release number. `.comp.modules` lists the KDB-X modules the component
+`use`s or loads itself (`kx.ai`, `kx.rest`, `kx.gpu`, `kx.cuvs`, ...; empty when it needs only
+what the core loads, `kx.log` and `kx.rest`). Only KX-shipped `kx.*` modules may be declared:
+the dependency rule is that a component depends on the KDB-X runtime and the core, never on a
+third-party module tree. The launcher checks each declared module is installed under the
+module roots q searches (`$QPATH`, `$QHOME/mod/kx`, `~/.kx/mod/kx`) as a `<name>/` directory
+or a bare `<name>.*` file (`gpu.li64.so`) and fails fast otherwise; `RA_SKIP_MODULE_CHECK=1`
+skips that check on hosts that will not run the module. `tests/test_components.py` asserts the
+fields are well-formed and that every `use\`kx.*` in a component's sources is declared.
 
 ### 5.2 Attachment points in the core
 
@@ -257,7 +276,8 @@ them; it never edits a core file.
 | TP (`u.q`) | `.u.hooks.sub`, `.u.hooks.pc`, generic `.u.broadcast[fn;args;handles]` | intraday-writedown (`regShed/broadcastWatermark`), query-scaling (`RDB_CONNECTIONS`) |
 | RDB | role flag `-role leader|follower|writedown`; `.rdb.hooks.afterReplay`, `.rdb.hooks.eod` | intraday-writedown (flush/merge EOD), query-scaling (follower, EOD peer broadcast) |
 | HDB | `.hdb.reload[]`/`.hdb.refresh[]` (exist), `.hdb.hooks.afterLoad`, `.hdb.capabilities` dictionary (`vectorCapable`, `cuvsCapable`, ...), `.hdb.indexList` default empty | dual-mode, gpu, batch-ingest |
-| GW | **tier registry** `.kxgw.tiers` (`` `rdb`hdb `` by default; a component adds `` `idb ``), **dispatch strategy** `.kxgw.dispatch` (sync default; query-scaling replaces it with the deferred-sync/QR path), `.kxgw.targets` allowlist | intraday-writedown, query-scaling, query-api, dual-mode |
+| GW | **tier registry** `.kxgw.tiers` (`` `rdb`hdb `` by default; a component adds `` `idb ``), `` `all `` fan-out over every registered tier (see §9.3), **dispatch strategy** `.kxgw.dispatch` (sync default; query-scaling replaces it with the deferred-sync/QR path), `.kxgw.targets` allowlist | intraday-writedown, query-scaling, query-api, dual-mode |
+| Catalog | `config/catalog.q` (mandatory, see §9.4): `.catalog.tiers` appended by tier-adding components, `.catalog.validators` for component rules, `.catalog.roles` for component table roles | intraday-writedown, dual-mode |
 | FH | `.fh.upsert.*` namespace loaded from `FH_ANALYTIC_DIR` | samples only |
 | RTE | registration API (`.rte.addEnrichment/.rte.addSubscription/.rte.pub`) and the `<X>Raw` → `.rte.enrich.<X>` convention, both supported | samples only |
 | Scripts | `core/scripts/lib/launch.sh` functions (`launch_q`, `proc_alive`, `kill_proc`, `wait_ready`), component `scripts/hooks.sh` providing `component_start`, `component_stop`, `component_restart`, `component_status` | every component |
@@ -274,8 +294,12 @@ them; it never edits a core file.
 - A component's README documents: what it adds, which hooks it uses, how to attach it,
   how to detach it, and what its trade-offs are (the `tick-x/README.md` "Trade-offs"
   section is the model).
-- A component ships its own `arch/<name>.drawio.png` in the repo's sketch style, showing
-  only the processes it adds and the core processes it touches.
+- A component ships `arch/fragment.drawio` (its added cells and edges to core cell IDs)
+  from which `arch/compose.sh` renders its `arch/<name>.drawio.png` in the repo's sketch
+  style and composes it into any custom-stack diagram (see §9.5).
+- A component that adds a query tier appends it to `.catalog.tiers`; a component that
+  needs named table roles declares the required keys of `.catalog.roles` and registers a
+  validator in `.catalog.validators` (see §9.4).
 
 ### 5.4 Composition
 
@@ -320,12 +344,16 @@ dual-mode proved out and that belongs to every deployment regardless of componen
 - **Persistence**: `-noPersist` for ephemeral demos.
 - **Leader/follower RDB registration** in the TP (`.u.RDB_CONNECTIONS`): the data
   structure is cheap and generic; the failover action stays with query-scaling.
-- **Query tiers**: `` `rdb `` and `` `hdb `` plus `` `all `` (renamed from `` `both ``;
-  returns a dictionary keyed by every registered tier so components can add tiers
-  without breaking callers).
+- **Query tiers**: `` `rdb `` and `` `hdb `` plus `` `all `` (replaces `` `both ``, no
+  alias; returns a dictionary keyed by every registered tier so components can add tiers
+  without breaking callers; see §9.3).
+- **Deployment catalog**: `config/catalog.q` is required and validated fail-loud in every
+  process; it is the one place placement, partitioning, streaming and staging are stated
+  (see §9.4). `catalog-gen.q` produces it from `SCHEMA_DIR` for the simplest deployment.
 - **RTE**: supports both the registration API (tick) and the raw/final convention
-  (dual-mode). The registration API is the primary interface; the convention is a
-  thin default that registers `.rte.enrich.<X>` for every `<X>Raw/<X>` pair found.
+  (dual-mode). The registration API is the primitive; the convention is a thin default
+  (`.rte.autoPairRaw`) that registers `.rte.enrich.<X>` for every `<X>Raw/<X>` pair found
+  (see §9.2).
 
 The core must pass the full core e2e suite on macOS and Linux before any component work
 begins. It is also the home of the "reference-architecture reasoning" documentation:
@@ -390,19 +418,17 @@ features: the arch diagram's GW → QR → QP → RDB_N/HDB_N path with the lead
 ### 6.4 Component: query-api (from `api.q`, `api-cmp.q`, `config/catalog.q`)
 
 Purpose: a validated, schema-aware query surface that is safe to expose to non-q callers
-(REST adapters, MCP, applications) and a deployment catalog that states which tables live
-on which tiers.
+(REST adapters, MCP, applications).
 
 Processes added: none. Core process extended: `GW` (loads schemas, `api.q`, runs
-`.api.init`); any process that wants placement information loads `utils/catalog.q`.
+`.api.init`).
 
-Mechanics: as inventoried in §3.3. The catalog stays optional for the core: when
-`CATALOG_FILE` is unset the core behaves as today (every table on every tier, RDB
-subscribes to everything); when set, `.catalog.placement` validates `.api.query`
-targets and `.catalog.streaming` restricts RDB subscription and EOD.
+Mechanics: as inventoried in §3.3, minus the catalog, which is part of the core (§9.4).
+`.api.query` validates targets with `.catalog.allowed`, adds the virtual `date` column
+for `.catalog.partitioned`, and takes its table inventory from the schemas the catalog
+has already validated.
 
-Attachment: `-ext .../gw-ext.q`; `utils/catalog.q` loaded by `core/utils/main.q` only
-when `CATALOG_FILE` is set.
+Attachment: `-ext .../gw-ext.q` only.
 
 Depends on: core only. Works with the sync GW and with query-scaling's deferred GW
 because it ends in `.kxgw.query`.
@@ -493,7 +519,7 @@ intraday-writedown shapes.
 | core + query-scaling | dual-mode `-p realtime,query` with `VECTOR_HDB_COUNT=0` | exists inside dual-mode; to be extracted |
 | core + query-api + batch-ingest + dual-mode | dual-mode without triplets | new combination; dual-mode code supports it in principle (single HDB is the writer) |
 | core + query-scaling + query-api + batch-ingest + dual-mode (+ doc-ingest, gpu, mcp) | the dual-mode reference | exists in the dual-mode repository |
-| core + intraday-writedown + query-scaling | chained replicas that shed; IDB as a QP peer | future; not implemented anywhere today |
+| core + intraday-writedown + query-scaling | IDB as a third peer of every QP (`-idbPort` from the intraday hooks); `all` through the router keyed `rdb idb hdb` | routes and composes (oracle api-test 68/68), **with a caveat**: the worker RDB replicas are followers and do not shed on the flush watermark, so after the first intraday flush `all` double counts rows present in both `rdb` and `idb` (measured in `reports/2026-10-30-attach-validation.md`); running the replicas in the chained role is the fix and remains future |
 | core + intraday-writedown + dual-mode | vectors on HDB, text streaming through IDB | future |
 
 Rule: a combination is supported only when its e2e suite exists and passes. The matrix
@@ -516,18 +542,214 @@ modified. Its role going forward is:
   `app/e2e-results-2026-10-12/PROPOSED-PATCHES.md` and must not be applied there without
   instruction; they are applied in the component copies.
 
-## 9. Open decisions
+## 9. Decisions (resolved 2026-10-22)
 
-1. **Component granularity**: query-api is separated from dual-mode so MCP can attach to a
-   structured-only stack. If that use case is not wanted, query-api folds into
-   query-scaling and the component count drops to seven.
-2. **RTE convention**: keep both the registration API and the raw/final convention
-   (recommended), or standardise on one and provide a shim.
-3. **`` `both `` → `` `all ``**: renaming in the core breaks `tick/` callers but removes a
-   special case for every tier-adding component. Recommended: accept `` `both `` as an
-   alias for one release.
-4. **Catalog in core**: optional (recommended) or mandatory. Mandatory simplifies
-   components but adds a required file to the simplest deployment.
-5. **Diagram set**: one per component plus one composed diagram, or per combination in
-   the matrix. Recommended: per component, with the composed one being the existing
-   dual-mode diagram re-drawn in the repo's sketch style.
+### 9.1 Component granularity
+
+`query-api` stays separate from `dual-mode`. MCP attaches to a structured-only stack
+(core + query-api + mcp) or to a dual-mode stack (plus batch-ingest + dual-mode); the
+server registers its search tools only when `.api.searchVec` exists on the GW.
+
+### 9.2 RTE: the two conventions, and why the core keeps both
+
+The two code bases enrich data in two different shapes.
+
+**tick's registration API** (`tick/src/rte.q`, `samples/enrichments/enrich-sample.q`). The
+RTE starts idle. An enrichment file, or an IPC caller, registers a global function
+against a source table and subscribes to that table:
+
+```q
+addHeatIndex:{[data] .rte.pub[`weatherHeatIndex; select time, sym, dateTime, heatIndex:calcHeatIndex'[temp;humidity] from data]};
+.rte.addEnrichment[`addHeatIndex; `weather];
+.rte.addSubscription[`weather; `];
+```
+
+The source table (`weather`) is published by the FH straight to its final name and is
+persisted as is. The enrichment **adds** a derived table (`weatherHeatIndex`) beside it.
+Many functions can hang off one source; a function can publish to any table.
+
+**dual-mode's raw/final convention** (`dual-mode/src/rte.q`, `publish-trade.q`). The FH
+publishes to a **staging** table named `<X>Raw`. The RTE discovers every `<X>Raw` whose
+sibling `<X>` exists in the schemas, subscribes to the raw table, applies
+`.rte.enrich.<X>` if the deployment defined one (identity otherwise), and republishes the
+rows to `<X>`. The RDB subscribes only to the final tables, so raw rows are never
+persisted. The enrichment **transforms in flight**: one raw table, one final table, one
+optional function, no registration call.
+
+They differ in three ways: additive derived tables versus in-place transformation;
+discovery by explicit registration versus by naming convention; and persistence (tick
+persists everything the TP carries, dual-mode persists only final tables). Each has a
+constituency: tick's samples and README use the API; dual-mode's feed, schemas, e2e
+suite and the `tradeRaw`/`trade` pair use the convention.
+
+Decision: the registration API is the primitive, and the convention is a thin default
+built on it. At startup, after the enrichment file is loaded, the RTE runs
+`.rte.autoPairRaw[]`, which for every `<X>Raw`/`<X>` pair in the loaded schemas registers
+an enrichment that calls `.rte.enrich.<X>` (identity when undefined) and publishes to
+`<X>`, and subscribes to `<X>Raw`. That is about fifteen lines on top of the API. Staging
+tables are excluded from RDB subscription and EOD through the catalog (their placement is
+the empty tier list, see 9.4), not by name matching inside the RDB. Both tick's heat-index
+sample and dual-mode's trade feed then run unchanged on the same core RTE.
+
+Confirmed 2026-10-22, with one addition: **the sample schemas are normalised away from
+the bmo-ai shapes.** The dual-mode reference's `trade`/`tradeRaw` columns mirror the
+original client's trade feed, `content` carries chat-derived provenance columns, and
+`annotations` is the descendant of the client's summary tables. In this repository:
+
+- `annotations` (the summary-table descendant) is dropped entirely.
+- The structured samples are the repository's existing energy and weather tables. The
+  core demonstrates both RTE conventions on them: the FH publishes `energyRaw` (readings
+  without a `timeWindow`) and `.rte.enrich.energy` derives the window in flight to produce
+  `energy` (transform in flight, no registration); `weather` is published final and the
+  heat-index enrichment adds `weatherHeatIndex` beside it (additive, registered).
+- The unstructured sample is the DUKES energy-statistics PDF already under
+  `samples/data/unstructured/`, chunked into `content` rows with `sourceType=pdf`,
+  `sourceID` = document, `recordID` = page/chunk. `content` and `vectors` keep their
+  role names and their source-neutral columns (opaque string IDs, text, vector IDs,
+  provenance), because those are the internal contract that every adapter maps into, not a
+  client schema. Nothing trade- or chat-shaped survives.
+
+The dual-mode repository itself is not changed; the normalisation applies to the
+component samples extracted into this repository.
+
+### 9.3 `` `both `` becomes `` `all ``, with no alias
+
+Every caller of `` `both `` is inside this repository: the core GW, `tick/tests/api-test.q`,
+`tick/tests/e2e-test.q`, `tick/src/client.q` comments, `samples/endpoints-examples.q` and
+`tick/README.md`. There are no external callers of a reference architecture, so the rename
+is done in one commit and `` `both `` is simply removed.
+
+`` `all `` is defined so that the number of attached tiers is irrelevant:
+
+- `.kxgw.query[`all; q]` with `q` a string or parse tree evaluates `q` on **every
+  registered tier** and returns a dictionary keyed by tier name, in registration order.
+  With the core alone that is `` `rdb`hdb! ``; with intraday-writedown attached it is
+  `` `rdb`idb`hdb! ``. Callers that want "all of today" do `raze value` or pick keys.
+- `.kxgw.query[`all; tier!query]` with a dictionary evaluates each tier's own query. Keys
+  must be registered tiers (unknown keys are an error); tiers not named are omitted from
+  the result. This replaces the positional 2-list and 3-list forms, which could never
+  survive a variable tier count.
+- A tier with no live connection contributes `` `error`msg!("No available <TIER>";"") `` in
+  its slot instead of failing the whole call. This is a change from `` `both ``, which
+  returned a single error when either side was down; with a variable tier set a partial
+  answer is more useful than none, and the caller can still test each slot for `` `error ``.
+- `.kxgw.tiers[]` returns the registered tier names so a client can discover the shape
+  before asking.
+
+The tests change their expectations from `` `rdb`hdb~key res `` to
+`(key res)~.kxgw.tiers[]`, which is exactly the property we want them to assert.
+
+### 9.4 The catalog is mandatory in the core
+
+The deployment catalog moves from query-api into the core and becomes a required file,
+`config/catalog.q`, alongside `SCHEMA_DIR`. It is trusted executable configuration, like
+the schema files. The core needs only four definitions:
+
+```q
+// config/catalog.q — deployment catalog (required). One line per table in SCHEMA_DIR.
+//
+// placement    table -> tiers that may serve it. `symbol$() marks a staging table that
+//              rides the TP only (the RTE consumes it; no RDB subscription, no EOD save).
+// partitioned  tables written as date partitions by EOD or batch (must include `hdb).
+// streaming    tables the RDB subscribes to and holds in memory (must include `rdb).
+// tiers        tiers this deployment knows about. Core defines `rdb`hdb; a component
+//              appends its own (intraday-writedown adds `idb) before validation runs.
+.catalog.tiers:`rdb`hdb;
+.catalog.placement:(!) . flip (
+    (`energy;           `rdb`hdb);
+    (`weather;          `rdb`hdb);
+    (`weatherHeatIndex; `rdb`hdb));
+.catalog.partitioned:`energy`weather`weatherHeatIndex;
+.catalog.streaming:  `energy`weather`weatherHeatIndex;
+```
+
+For the dual-mode samples the same file reads:
+
+```q
+.catalog.tiers:`rdb`hdb;
+.catalog.placement:(!) . flip (
+    (`tradeRaw;    `symbol$());        / staging: FH -> TP -> RTE only
+    (`trade;       `rdb`hdb);
+    (`content;     enlist `hdb);
+    (`vectors;     enlist `hdb);
+    (`annotations; enlist `hdb));
+.catalog.partitioned:`trade`content`vectors`annotations;
+.catalog.streaming:enlist `trade;
+// Roles are component extensions. The dual-mode component requires these two keys.
+.catalog.roles:`content`vectors!`content`vectors;
+```
+
+Validation in `core/utils/catalog.q` runs in every process before it changes directory,
+and is fail-loud like `.main.loadDir`: the file exists; every key of `placement` has a
+schema in `SCHEMA_DIR` and every schema table appears in `placement`; every tier used is
+in `.catalog.tiers`; `partitioned` and `streaming` are subsets of the placement keys;
+every partitioned table includes `` `hdb `` and every streaming table includes `` `rdb ``;
+a staging table (empty tiers) is in neither list. Components register extra validators
+in `.catalog.validators` (dual-mode: `roles` has `content` and `vectors`, both
+partitioned on `hdb`). `.catalog.allowed[t;target]` is the single placement predicate,
+with `` `all `` meaning "any registered tier serves it".
+
+What the core uses it for: the RDB subscribes to `streaming` and writes down
+`streaming inter partitioned` at EOD; the HDB adds the virtual `date` column for
+`partitioned`; the GW rejects a target the table is not placed on; the RTE treats
+empty-placement tables as staging. That is the set of rules the three `tick`/`tick-x`
+variants and dual-mode currently express in four different ways.
+
+Because the file is mandatory, the core also ships `core/utils/catalog-gen.q`, which reads
+`SCHEMA_DIR` and emits a catalog placing every table on every tier, with any `*Raw` table
+marked staging, so the simplest deployment creates its catalog with one command.
+
+### 9.5 Diagrams: one per component, one composed, and a composer for custom stacks
+
+Committed artefacts stay `.drawio.png` in the sketch style, one per component plus the
+composed diagram. To make a correct diagram for an arbitrary `-c` combination without
+hand-drawing it each time, the diagram set is **generated from fragments**:
+
+- `arch/base/core.drawio` is the core diagram with **stable cell IDs** (`core.tp`,
+  `core.rdb`, `core.hdb`, `core.fh`, `core.rte`, `core.gw`, `core.tplog`, `core.hdbdisk`)
+  and a declared layout grid: the core occupies the middle band; each component has a
+  reserved zone (intraday-writedown below the RDB, query-scaling to the right of the GW,
+  batch-ingest and doc-ingest bottom-left into the HDB disk, dual-mode and gpu as
+  annotations on the HDB stack, mcp and REST adapters top-right of the GW).
+- Each component ships `components/<name>/arch/fragment.drawio`: only the cells it adds,
+  edges that reference core cell IDs, and `replaces`/`extends` attributes for core cells
+  it overrides (so the composer can relabel `core.rdb` as "RDB (writedown)" or restack
+  `core.hdb` as `HDB_0..N-1`).
+- `arch/compose.sh -c <list> [-m N] -o <name>` merges the base and the fragments, applies
+  the stack-of-N pattern from `CLAUDE.md` for scaled processes, exports with the draw.io
+  CLI already used by this repo, and writes `arch/<name>.drawio.png`. The per-component
+  and composed diagrams in the repo are themselves produced by this script, which keeps
+  every diagram's style identical.
+- `arch/compose.sh --mermaid -c <list>` prints the same topology as a Mermaid flowchart
+  for READMEs and quick review, as the dual-mode `arch/README.md` already does by hand.
+
+This requires one amendment to `CLAUDE.md`: fragment and base `.drawio` XML files are
+committed as **sources** that the composer consumes, as an exception to the
+"`.drawio.png` only" rule, and are never edited by hand after export without re-running
+the composer.
+
+## 10. Documentation site
+
+The repository hosts a documentation site that explains the core, each component, what
+it does and how it adds value to the whole, built with **mkdocs-material** from the
+markdown that already lives next to the code. The pattern is the one bmo-ai adopted in
+commit `fe8c2756` (2026-09-30): no second copy of the docs, a gitignored `docs/` tree of
+**symlinks** regenerated by a script from every `*.md` in the repository plus the images
+they embed, `mkdocs.yml` whose nav paths are simply the repository layout, and a GitLab
+Pages `pages` CI job that runs on the default branch only.
+
+What this repository adds to that pattern:
+
+- the symlink generator also links every `arch/*.drawio.png` and every
+  `components/*/arch/*.png` automatically, so no hand-maintained image list;
+- the nav has a fixed skeleton (Home, Architecture, Core, Components, Samples, Deploy,
+  Reference) and one entry per component README; `tests/test_components.py` fails when a
+  component README is missing from the nav;
+- every component README has a required **"Value to the system"** section, written for a
+  reader deciding whether to attach the component, and a **"Composed with"** section that
+  states what changes when it is combined with each other component;
+- `ARCHITECTURE.md` and `IMPLEMENTATION.md` appear under Architecture, so the site is also
+  where the design rationale lives.
+
+Local preview is `pip install -r requirements-docs.txt && ./scripts/gen-docs-symlinks.sh
+&& mkdocs serve`.

@@ -1,0 +1,42 @@
+exit=0
+  Query scaling:    [2 worker triplet(s), 1 REST adapter(s) on port 51327]
+Starting Tick Reference Architecture (core + query-scaling)...
+  Config:           [/home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/env]
+  Secondaries:      [0]
+  Schema dir:       [/home/nsansone/tick-ref-test/samples/schemas]
+  Catalog:          [/home/nsansone/tick-ref-test/config/catalog.q]
+  Scale (-m):       [2]
+
+  Started QR           [38301]
+  Started TP           [45671]
+  Started RDB          [33071]
+  Started HDB          [34147]
+  Started FH           [47667]
+  Started RTE          [39723]
+  Started GW           [49497]
+  Started RDB_0        [44165]
+  Started HDB_0        [44166]
+  Started QP_0         [44167] -> RDB_0:44165 HDB_0:44166
+  Started RDB_1        [44168]
+  Started HDB_1        [44169]
+  Started QP_1         [44170] -> RDB_1:44168 HDB_1:44169
+  Started REST_GW_0    [rp,51327] -> GW:49497
+
+Verifying processes...
+  [OK]   TP
+  [OK]   RDB
+  [OK]   HDB
+  [OK]   FH
+  [OK]   RTE
+  [OK]   GW
+  [OK]   QR
+  [OK]   RDB_0
+  [OK]   HDB_0
+  [OK]   QP_0
+  [OK]   RDB_1
+  [OK]   HDB_1
+  [OK]   QP_1
+  [OK]   REST_GW_0
+  Waiting for 2 worker(s) to register with the QR... ready.
+
+Stack started. Logs: /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/proclogs/startup.log

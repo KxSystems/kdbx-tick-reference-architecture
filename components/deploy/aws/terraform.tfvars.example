@@ -1,0 +1,80 @@
+# DRAFT — copy to terraform.tfvars and edit. All placeholders.
+
+region      = "eu-west-1"
+project     = "dual-mode"
+environment = "dev"
+
+# Networking — align with the bank's IPAM before applying.
+vpc_cidr = "10.20.0.0/16"
+az_count = 3
+
+# EKS
+cluster_version                = "1.30"
+cluster_endpoint_public_access = false
+node_instance_types            = ["r6i.2xlarge"]
+node_group_min_size            = 2
+node_group_max_size            = 6
+node_group_desired_size        = 3
+
+# FSx-for-Lustre (HDB storage)
+fsx_storage_capacity    = 1200
+fsx_deployment_type     = "PERSISTENT_2"
+fsx_per_unit_throughput = 250
+
+# DNS / TLS for the ALB ingress
+route53_zone_name   = "dual-mode.internal"
+create_route53_zone = true
+acm_certificate_arn = "" # e.g. arn:aws:acm:eu-west-1:000000000000:certificate/xxxx
+
+namespace               = "dual-mode"
+kdb_license_secret_name = "dual-mode/k4-license"
+
+# Phase 3 — Observability
+# cluster_enabled_log_types     = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
+# enable_eks_secrets_encryption = true              # KMS envelope-encrypt k8s Secrets
+# eks_log_retention_days        = 90
+# app_log_retention_days        = 30
+# enable_log_encryption         = true               # ~$1/mo CMK for CloudWatch Logs
+# enable_managed_prometheus     = false              # AMP workspace + scraper BILL WHILE IDLE
+# metrics_mode                  = "amp-scraper"       # or "kube-prometheus-stack"
+# enable_managed_grafana        = false              # needs IAM Identity Center; BILLS WHILE IDLE
+# enable_log_shipping           = true                # aws-for-fluent-bit -> CloudWatch Logs
+# enable_dcgm_exporter          = true                # GPU metrics on the gpu node group
+
+
+# Phase 4 — Backup
+# enable_backup                         = true        # EFS + FSx via AWS Backup
+# backup_daily_schedule                 = "cron(0 6 * * ? *)"
+# backup_daily_cold_storage_after_days  = 30
+# backup_daily_delete_after_days        = 90
+# backup_weekly_schedule                = "cron(0 6 ? * SUN *)"
+# backup_weekly_cold_storage_after_days = 90
+# backup_weekly_delete_after_days       = 365
+# enable_efs_backup                     = true        # EFS's own native automatic backups
+# fsx_automatic_backup_retention_days   = 7            # FSx native automatic backups; 0 disables
+# fsx_daily_backup_start_time           = "05:00"
+
+# Phase 4 — Autoscaling
+# enable_metrics_server     = true                    # prerequisite for any HPA
+# enable_cluster_autoscaler = true                     # never targets the query triplet — see autoscaling.tf
+
+# Phase 4 — VPC endpoints
+# enable_vpc_endpoints = false                          # S3 gateway + ECR/STS/SecretsManager/Logs/EKS interface; hourly charge per interface endpoint per AZ
+
+# Phase 4 — Storage extras
+# enable_gp3_storage_class     = true                   # without it, plain PVCs land on the legacy gp2 default
+# gp3_storage_class_is_default = true
+# enable_s3_lifecycle                   = true
+# s3_noncurrent_version_expiration_days = 90
+# s3_abort_incomplete_multipart_days    = 7
+# s3_transition_to_ia_days              = 30
+# s3_transition_to_glacier_days         = 90
+
+tags = {
+  CostCenter = "PLACEHOLDER"
+  Owner      = "platform-team"
+}
+
+# ECR repositories, one per image the deploy component builds (default: kdbx-tick, kdbx-tick-gpu,
+# kdbx-tick-ingest, kdbx-tick-enrich, kdbx-tick-mcp — the chart's image.repository names)
+# ecr_images = ["kdbx-tick", "kdbx-tick-gpu", "kdbx-tick-ingest", "kdbx-tick-enrich", "kdbx-tick-mcp"]

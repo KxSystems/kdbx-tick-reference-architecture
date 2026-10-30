@@ -1,0 +1,4 @@
+COMPONENTS=
+SCALE=1
+SECONDARIES=0
+ENV_FILE=/home/nsansone/tick-ref-test/tmp/core-e2e-55le8sdw/env

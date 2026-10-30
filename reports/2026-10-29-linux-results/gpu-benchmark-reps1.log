@@ -1,0 +1,41 @@
+GPU: 1 device(s) visible, gpulib version: 2.8.0-ada-cuda13.1-ndebug, free/total MB = 22451 22645
+reps=1  (min ms reported)
+
+generating data: 1000000 trades, 10000000 quotes ...
+data ready.
+
+== 1. as-of join: 1000000 trades ⋈ 10000000 quotes ==
+   CPU  aj          : 923.4602 ms
+   GPU  aj (warm)   : 44.01674 ms   (device keys pre-built)
+   GPU  aj (+prep)  : 92.80346 ms   (incl host→device transfer)
+   results match    : 1
+
+== 2. VWAP: 5000000 rows, by sym ==
+   CPU  vwap        : 59.93919 ms
+   GPU  vwap        : 23.99092 ms   (incl to/from GPU)
+   results match    : 1
+
+== 3. sort: 10000000 rows by time ==
+   CPU  xasc        : 939.2362 ms
+   GPU  xasc        : 168.7621 ms   (incl to/from GPU)
+   results match    : 1
+
+== 4. covariance: two series of 2000000 observations ==
+   CPU  cov         : 2.879335 ms
+   GPU  cov (warm)  : 0.784948 ms   (series resident)
+   GPU  cov (+xfer) : 3.514139 ms   (incl host→device transfer)
+   max abs diff      : 9.575674e-16
+
+════════════════════ summary (min ms over 1 reps) ════════════════════
+op       cpu_ms   gpu_ms   speedup_x note                                      
+-------------------------------------------------------------------------------
+aj_warm  923.4602 44.01674 20.98     "kernel only; device keys resident"       
+aj_prep  923.4602 92.80346 9.95      "incl host\342\206\222device transfer"    
+vwap     59.93919 23.99092 2.5       "incl to/from GPU transfer"               
+sort     939.2362 168.7621 5.57      "incl to/from GPU transfer"               
+cov_warm 2.879335 0.784948 3.67      "series resident; |\316\224|=9.575674e-16"
+cov_xfer 2.879335 3.514139 0.82      "incl host\342\206\222device transfer"    
+
+Reading it: speedup_x = cpu_ms % gpu_ms. aj_warm vs aj_prep shows the cost
+of host→device transfer — if (+prep) loses but (warm) wins, the workload
+needs a resident working set (many ops per upload) to pay off.

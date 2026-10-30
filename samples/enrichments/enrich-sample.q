@@ -33,3 +33,11 @@ addHeatIndex:{[data].rte.pub[`weatherHeatIndex;select time, sym, dateTime, heatI
 .log.info["heat-index - Registering heat index analytic + subscription for weather table"];
 .rte.addEnrichment[`addHeatIndex;`weather];
 .rte.addSubscription[`weather;`];
+
+// ── Raw/final transform (no registration call) ─────────────────────────────
+// energyRaw -> energy: derive the 15-minute window from the row time. The core RTE pairs every
+// <X>Raw/<X> schema pair automatically and calls .rte.enrich.<X> on each raw batch; the result
+// is published to <X> in schema column order.
+.rte.enrich.energy:{[data]
+    update timeWindow:`time$900000*(`int$`time$time) div 900000 from data
+    };

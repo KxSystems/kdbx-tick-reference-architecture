@@ -1,0 +1,322 @@
+# components/deploy/docker/docker-compose.yaml — the stack as containers, one profile per component.
+#
+#   cp components/deploy/docker/sample_env components/deploy/docker/.env     # edit RA_STACK, paths
+#   docker compose --env-file components/deploy/docker/.env -f components/deploy/docker/docker-compose.yaml \
+#       --profile query --profile mcp up -d
+#
+# RA_STACK (in .env) is the attached-component list, exactly `startup.sh -c`: every container runs
+# `run-proc.sh <PROC>`, which reuses the lifecycle library and the components' hooks, so a
+# component changes the core processes' arguments here the same way it does on bare metal (the
+# RDB's role, the GW's tiers and -ext files, the HDB's index flags). Profiles only decide which
+# ADDITIONAL containers exist, so keep them consistent with RA_STACK:
+#
+#   profile    component            RA_STACK must contain       containers
+#   intraday   intraday-writedown   intraday-writedown          idb, chained_rdb (+ the core rdb becomes writedown)
+#   query      query-scaling        query-scaling               qr, rdb_0 hdb_0 qp_0, rdb_1 hdb_1 qp_1, rest_gw_0
+#                                                               (TWO triplets are defined; RA_SCALE must equal the
+#                                                               number defined — see "Worker count" below)
+#   batch      batch-ingest         batch-ingest                batch_load (one-shot)
+#   enrich     dual-mode            dual-mode                   enrich (one-shot)
+#   ingest     doc-ingest           doc-ingest                  ingest
+#   mcp        mcp                  mcp                         mcp
+#   gpu        gpu                  gpu                         (an OVERLAY, not a profile: it changes the
+#                                                               designated HDB's image and device —
+#                                                               docker-compose.gpu.yaml, see there)
+#
+# Host networking (Linux): processes find each other on localhost with the ports from
+# samples/env/core.env and the components' fragments, unchanged from bare metal. Docker Desktop
+# needs environment-specific testing. The images are built from the repository root with the
+# Dockerfiles beside this file; `IMAGE_TAG` (default dev) selects a release.
+#
+# Worker count (query profile): Compose cannot loop, so the triplets are written out — rdb_0/hdb_0/
+# qp_0 and rdb_1/hdb_1/qp_1 — and RA_SCALE (default 2) tells the hooks how many exist (the leader
+# RDB's -hdbPort list, the GW's expectations, the QR readiness probe). The two MUST agree: to run
+# three triplets copy the rdb_1/hdb_1/qp_1 blocks as rdb_2/hdb_2/qp_2 (ports are derived from the
+# index by the hooks, nothing else changes) and set RA_SCALE=2 -> 3; to run one, set RA_SCALE=1 and
+# start only `qr rdb_0 hdb_0 qp_0 rest_gw_0` by name. With the `query` profile and dual-mode, the
+# index writer is hdb_0 (port 5041): set RELOAD_WRITER_PORT=5041 for the batch/enrich jobs.
+#
+# RESTART_POLICY (default "no") keeps failures visible in development; production wants
+# unless-stopped (the bare-metal watchdog's job). One-shot jobs never restart.
+name: kdbx-tick
+
+x-stack-env: &stack-env
+  RA_STACK: ${RA_STACK:-query-api,batch-ingest}
+  RA_SCALE: ${RA_SCALE:-2}
+  CATALOG_FILE: ${RA_CATALOG_FILE:-/opt/ra/config/catalog.q}
+  SCHEMA_DIR: ${RA_SCHEMA_DIR:-/opt/ra/samples/schemas}
+  RTE_ENRICH_FILE: ${RA_RTE_ENRICH_FILE:-/opt/ra/samples/enrichments/enrich-sample.q}
+  QUERY_TIMEOUT: ${QUERY_TIMEOUT:-30}
+  REALTIME_PERSIST: ${REALTIME_PERSIST:-1}
+  TLS_MODE: ${TLS_MODE:-0}
+  METRICS_ENABLED: ${METRICS_ENABLED:-1}
+  # dual-mode / doc-ingest / mcp embedding geometry: producer and query side must agree
+  AIU_LIB: /opt/ra/components/dual-mode/utils/ai_utilities.q
+  EMBED_MODEL: ${EMBED_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+  EMBED_DIMS: ${EMBED_DIMS:-384}
+  EMBED_METRIC: ${EMBED_METRIC:-CS}
+  EMBED_HNSW_M: "${EMBED_HNSW_M:-}"
+  EMBED_HNSW_EFC: "${EMBED_HNSW_EFC:-}"
+  EMBED_HNSW_EFSEARCH: "${EMBED_HNSW_EFSEARCH:-}"
+  VECTOR_HDB_COUNT: "${VECTOR_HDB_COUNT:-1}"
+  # gpu (effective only in the designated HDB started from the GPU overlay)
+  CUVS_ENABLE: "${CUVS_ENABLE:-1}"
+  CUVS_HDB_COUNT: "${CUVS_HDB_COUNT:-1}"
+  CAGRA_INDEX_HOME: /opt/ra/app/cagra
+
+x-q: &q
+  image: kdbx-tick:${IMAGE_TAG:-dev}
+  build:
+    context: ../../..
+    dockerfile: components/deploy/docker/core.Dockerfile
+  network_mode: host
+  restart: "${RESTART_POLICY:-no}"
+  user: "1000:1000"
+  environment: *stack-env
+  volumes:
+    - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/hdb:/opt/ra/app/hdb
+    - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/tplogs:/opt/ra/app/tplogs
+    - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/idb:/opt/ra/app/idb
+    - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/proclogs:/opt/ra/app/proclogs
+    # AIUROOT = <parent of HDB_DIR>/aiu/<procName>: one mount, isolated per process name, so the
+    # persisted HNSW/BM25 indexes survive a container recreate
+    - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/aiu:/opt/ra/app/aiu
+    - ${QLIC_HOST_DIR:-/opt/kx}/k4.lic:/opt/kx/k4.lic:ro
+
+# Liveness probe for a q process: open its port and evaluate a trivial expression. Deliberately
+# shallow (see the Helm chart's probe notes): never wire it into depends_on conditions.
+x-probe: &probe
+  interval: 30s
+  timeout: 10s
+  retries: 3
+  start_period: 30s
+
+services:
+  # ── Core ───────────────────────────────────────────────────────────────
+  tp:
+    <<: *q
+    container_name: kdbx-tp
+    command: ["run-proc.sh", "TP"]
+    healthcheck: { <<: *probe, test: ["CMD-SHELL", "echo 'h:@[hopen;`::5010;0Ni];if[null h;exit 1];@[h;\"1+1\";0Ni];exit 0' | q -q"] }
+  rdb:
+    <<: *q
+    container_name: kdbx-rdb
+    depends_on: [tp, hdb]
+    command: ["run-proc.sh", "RDB"]
+    healthcheck: { <<: *probe, test: ["CMD-SHELL", "echo 'h:@[hopen;`::5011;0Ni];if[null h;exit 1];@[h;\"1+1\";0Ni];exit 0' | q -q"] }
+  hdb:
+    <<: *q
+    container_name: kdbx-hdb
+    command: ["run-proc.sh", "HDB"]
+    healthcheck: { <<: *probe, test: ["CMD-SHELL", "echo 'h:@[hopen;`::5012;0Ni];if[null h;exit 1];@[h;\"1+1\";0Ni];exit 0' | q -q"] }
+  fh:
+    <<: *q
+    container_name: kdbx-fh
+    depends_on: [tp]
+    command: ["run-proc.sh", "FH"]
+  rte:
+    <<: *q
+    container_name: kdbx-rte
+    depends_on: [tp]
+    command: ["run-proc.sh", "RTE"]
+  gw:
+    <<: *q
+    container_name: kdbx-gw
+    depends_on: [rdb, hdb]
+    command: ["run-proc.sh", "GW"]
+    healthcheck: { <<: *probe, test: ["CMD-SHELL", "echo 'h:@[hopen;`::5013;0Ni];if[null h;exit 1];@[h;\"1+1\";0Ni];exit 0' | q -q"] }
+
+  # ── intraday-writedown ─────────────────────────────────────────────────
+  idb:
+    <<: *q
+    profiles: [intraday]
+    container_name: kdbx-idb
+    command: ["run-proc.sh", "IDB"]
+  chained_rdb:
+    <<: *q
+    profiles: [intraday]
+    container_name: kdbx-chained-rdb
+    depends_on: [tp, hdb]
+    command: ["run-proc.sh", "CHAINED_RDB"]
+
+  # ── query-scaling (RA_SCALE=2 worker triplets; add rdb_i/hdb_i/qp_i for more) ──
+  qr:
+    <<: *q
+    profiles: [query]
+    container_name: kdbx-qr
+    command: ["run-proc.sh", "QR"]
+    # Routability probe (not liveness): at least one alive vector-capable worker registered.
+    # start_period is long because a cold vector HDB builds its index first. Never make this a
+    # depends_on condition for qp_*/gw: QPs are what make a worker capable (deadlock).
+    healthcheck:
+      test: ["CMD-SHELL", "q /opt/ra/components/query-scaling/utils/wait-ready.q -port 5018 -timeout 1 < /dev/null"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 300s
+  rdb_0:
+    <<: *q
+    profiles: [query]
+    container_name: kdbx-rdb-0
+    depends_on: [tp, hdb_0]
+    command: ["run-proc.sh", "RDB_0"]
+  hdb_0:
+    <<: *q
+    profiles: [query]
+    container_name: kdbx-hdb-0
+    command: ["run-proc.sh", "HDB_0"]
+  qp_0:
+    <<: *q
+    profiles: [query]
+    container_name: kdbx-qp-0
+    depends_on: [qr, gw, rdb_0, hdb_0]
+    command: ["run-proc.sh", "QP_0"]
+  rdb_1:
+    <<: *q
+    profiles: [query]
+    container_name: kdbx-rdb-1
+    depends_on: [tp, hdb_1]
+    command: ["run-proc.sh", "RDB_1"]
+  hdb_1:
+    <<: *q
+    profiles: [query]
+    container_name: kdbx-hdb-1
+    command: ["run-proc.sh", "HDB_1"]
+  qp_1:
+    <<: *q
+    profiles: [query]
+    container_name: kdbx-qp-1
+    depends_on: [qr, gw, rdb_1, hdb_1]
+    command: ["run-proc.sh", "QP_1"]
+  rest_gw_0:
+    <<: *q
+    profiles: [query]
+    container_name: kdbx-rest-gw-0
+    depends_on: [gw]
+    command: ["run-proc.sh", "REST_GW_0"]
+
+  # ── doc-ingest ─────────────────────────────────────────────────────────
+  ingest:
+    <<: *q
+    image: kdbx-tick-ingest:${IMAGE_TAG:-dev}
+    build:
+      context: ../../..
+      dockerfile: components/deploy/docker/ingest.Dockerfile
+    profiles: [ingest]
+    container_name: kdbx-ingest
+    depends_on: [gw, hdb]
+    environment:
+      <<: *stack-env
+      INGEST_TOKENIZE: "${INGEST_TOKENIZE:-1}"
+      INGEST_PYTHON: /opt/venv/bin/python
+      HF_HOME: /opt/hf-cache
+    volumes:
+      - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/hdb:/opt/ra/app/hdb
+      - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/proclogs:/opt/ra/app/proclogs
+      - ${QLIC_HOST_DIR:-/opt/kx}/k4.lic:/opt/kx/k4.lic:ro
+      - ${HF_CACHE_ROOT:-/srv/kdbx-tick/cache/huggingface}:/opt/hf-cache:ro
+    command: ["run-proc.sh", "INGEST"]
+
+  # ── mcp ────────────────────────────────────────────────────────────────
+  mcp:
+    image: kdbx-tick-mcp:${IMAGE_TAG:-dev}
+    build:
+      context: ../../..
+      dockerfile: components/deploy/docker/mcp.Dockerfile
+    profiles: [mcp]
+    container_name: kdbx-mcp
+    network_mode: host
+    restart: "${RESTART_POLICY:-no}"
+    user: "1000:1000"
+    depends_on: [gw]
+    environment:
+      KDBX_DB_HOST: 127.0.0.1
+      KDBX_DB_PORT: "${GW_PORT:-5013}"
+      KDBX_DB_TLS: "false"
+      KDBX_MCP_HOST: ${MCP_HOST:-0.0.0.0}
+      KDBX_MCP_PORT: "${MCP_PORT:-8000}"
+      KDBX_MCP_TRANSPORT: streamable-http
+      KDBX_MCP_SERVER_NAME: ${MCP_SERVER_NAME:-KDBX_MCP_Server}
+      MCP_TOON_OUTPUT: "${MCP_TOON_OUTPUT:-1}"
+      EMBED_MODEL: ${EMBED_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+      EMBED_DIMS: "${EMBED_DIMS:-384}"
+      EMBED_QUERY_PREFIX: "${EMBED_QUERY_PREFIX:-}"
+      EMBED_DEVICE: ${EMBED_DEVICE:-cpu}
+      HF_HOME: /opt/hf-cache
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    volumes:
+      - ${HF_CACHE_ROOT:-/srv/kdbx-tick/cache/huggingface}:/opt/hf-cache:ro
+      - ${QLIC_HOST_DIR:-/opt/kx}/k4.lic:/opt/kx/k4.lic:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:${MCP_PORT:-8000}/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+
+  # ── batch-ingest (one-shot): TABLE=energy LOAD_DATE=2025.07.01 BATCH_FILE=/path.csv ──
+  batch_load:
+    image: kdbx-tick:${IMAGE_TAG:-dev}
+    profiles: [batch]
+    network_mode: host
+    user: "1000:1000"
+    depends_on: [hdb]
+    environment:
+      <<: *stack-env
+      BATCH_TABLE: ${TABLE:-}
+      BATCH_DATE: ${LOAD_DATE:-}
+      BATCH_DELIMITER: ${DELIMITER:-,}
+      BATCH_MODE: ${MODE:-append}
+      BATCH_COLMAP: ${COLMAP:-}
+      BATCH_SYM: ${SYM_VAL:-}
+      BATCH_REBUILD: ${REBUILD:-}
+      RELOAD_PORTS: "${RELOAD_PORTS:-5012}"
+      RELOAD_WRITER_PORT: ${RELOAD_WRITER_PORT-5012}
+      RELOAD_FORCE: ${RELOAD_FORCE:-}
+      RELOAD_CONCURRENCY: ${RELOAD_CONCURRENCY:-2}
+      RELOAD_STAGGER_SECS: ${RELOAD_STAGGER_SECS:-0}
+    volumes:
+      - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/hdb:/opt/ra/app/hdb
+      - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/proclogs:/opt/ra/app/proclogs
+      - ${QLIC_HOST_DIR:-/opt/kx}/k4.lic:/opt/kx/k4.lic:ro
+      - ${BATCH_FILE:-/dev/null}:/opt/ra/input.csv:ro
+    entrypoint: ["batch-entrypoint.sh"]
+
+  # ── dual-mode enrichment (one-shot): ENRICH_INPUT=/path/content.csv ENRICH_DATE=2025.07.01 ──
+  enrich:
+    image: kdbx-tick-enrich:${IMAGE_TAG:-dev}
+    build:
+      context: ../../..
+      dockerfile: components/deploy/docker/enrich.Dockerfile
+    profiles: [enrich]
+    network_mode: host
+    user: "1000:1000"
+    depends_on: [hdb]
+    environment:
+      <<: *stack-env
+      SCHEMA_DIR: /opt/ra/samples/schemas:/opt/ra/components/dual-mode/schemas
+      ENRICH_DATE: ${ENRICH_DATE:-}
+      ENRICH_INPUT_DIR: ${ENRICH_INPUT_DIR:-}
+      ENRICH_MODE: ${ENRICH_MODE:-append}
+      ENRICH_MAX_TOKENS: ${ENRICH_MAX_TOKENS:-8000}
+      ENRICH_FAKE: ${ENRICH_FAKE:-}
+      ENRICH_REUSE: ${ENRICH_REUSE:-}
+      ENRICH_EXTRA_ARGS: ${ENRICH_EXTRA_ARGS:-}
+      ENRICH_KEEP: ${ENRICH_KEEP:-}
+      ENRICH_REBUILD: ${ENRICH_REBUILD:-}
+      RELOAD_PORTS: "${RELOAD_PORTS:-5012}"
+      RELOAD_WRITER_PORT: ${RELOAD_WRITER_PORT-5012}
+      RELOAD_FORCE: ${RELOAD_FORCE:-}
+      RELOAD_CONCURRENCY: ${RELOAD_CONCURRENCY:-2}
+      RELOAD_STAGGER_SECS: ${RELOAD_STAGGER_SECS:-0}
+      HF_HOME: /opt/hf-cache
+      EMBED_DEVICE: ${EMBED_DEVICE:-cpu}
+    volumes:
+      - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/hdb:/opt/ra/app/hdb
+      - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/proclogs:/opt/ra/app/proclogs
+      - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/enrich:/opt/ra/app/enrich
+      - ${QLIC_HOST_DIR:-/opt/kx}/k4.lic:/opt/kx/k4.lic:ro
+      - ${ENRICH_INPUT:-/dev/null}:/opt/ra/input.csv:ro
+      - ${ENRICH_INPUT_DIR:-/dev/null}:/opt/ra/input-dir:ro
+      - ${HF_CACHE_ROOT:-/srv/kdbx-tick/cache/huggingface}:/opt/hf-cache:ro

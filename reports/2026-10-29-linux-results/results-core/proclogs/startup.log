@@ -1,0 +1,46 @@
+2026.10.29D17:03:37.291741995 info PID[12314] HOST[ip-10-216-208-153] TP started using command:	 q /home/nsansone/tick-ref-test/core/src/tick.q -p 48195 -schemaDir /home/nsansone/tick-ref-test/samples/schemas -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-55le8sdw/tplogs -s 0 -procName TP
+2026.10.29D17:03:37.293478716 info PID[12320] HOST[ip-10-216-208-153] HDB started using command:	 q /home/nsansone/tick-ref-test/core/src/hdb.q -p 52087 -T 60 -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-55le8sdw/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -s 0 -procName HDB
+2026.10.29D17:03:37.310183437 info PID[12323] HOST[ip-10-216-208-153] FH started using command:	 q /home/nsansone/tick-ref-test/core/src/fh.q -p 33251 -tpPort 48195 -fhDir /home/nsansone/tick-ref-test/samples/data/fh-analytics -fhTimer 1000 -s 0 -procName FH
+2026.10.29D17:03:37.313838495 info PID[12326] HOST[ip-10-216-208-153] RTE started using command:	 q /home/nsansone/tick-ref-test/core/src/rte.q -p 48493 -tpPort 48195 -schemaDir /home/nsansone/tick-ref-test/samples/schemas -enrichFile /home/nsansone/tick-ref-test/samples/enrichments/enrich-sample.q -s 0 -procName RTE
+2026.10.29D17:03:37.317080173 info PID[12329] HOST[ip-10-216-208-153] GW started using command:	 q /home/nsansone/tick-ref-test/core/src/gw.q -p 57373 -rdbPort 49549 -hdbPort 52087 -analyticsDir /home/nsansone/tick-ref-test/samples/analytics -s 0 -procName GW
+2026.10.29D17:03:38.300671126 info PID[12317] HOST[ip-10-216-208-153] RDB started using command:	 q /home/nsansone/tick-ref-test/core/src/rdb.q -p 49549 -T 60 -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-55le8sdw/tplogs -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-55le8sdw/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -tpPort 48195 -hdbPort 52087 -role leader -s 0 -procName RDB
+Processing get /energy/meta - (`symbol$())!()
+Processed get /energy/meta took 0ms - ok
+Processing get /energy/meta - (`symbol$())!()
+Processed get /energy/meta took 0ms - ok
+Processing get /weather/meta - (`symbol$())!()
+Processed get /weather/meta took 0ms - ok
+Processing get /weather/meta - (`symbol$())!()
+Processed get /weather/meta took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`BLOWER78_1)
+Processed get /energy/rdb took 0ms - ok
+Processing get /energy/hdb - `d`t1`t2`s!(2026.10.29;0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/hdb took 0ms - ok
+Processing get /weather/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /weather/rdb took 0ms - ok
+Processing get /weather/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`SanDiego)
+Processed get /weather/rdb took 0ms - ok
+Processing get /weather/hdb - `d`t1`t2`s!(2026.10.29;0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /weather/hdb took 0ms - ok
+`code`text`details!("400";"missing";,"d")
+Processing get /energy/idb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/idb took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 1ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 0ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 0ms - ok
+2026.10.29D17:03:43.855756939 info PID[12603] HOST[ip-10-216-208-153] GW started using command:	 q /home/nsansone/tick-ref-test/core/src/gw.q -p 57373 -rdbPort 49549 -hdbPort 52087 -analyticsDir /home/nsansone/tick-ref-test/samples/analytics -s 0 -procName GW
+2026.10.29D17:03:51.051652279 info PID[12704] HOST[ip-10-216-208-153] RDB started using command:	 q /home/nsansone/tick-ref-test/core/src/rdb.q -p 49549 -T 60 -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-55le8sdw/tplogs -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-55le8sdw/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -tpPort 48195 -hdbPort 52087 -role leader -s 0 -procName RDB
+2026.10.29D17:03:53.785567680 info PID[12801] HOST[ip-10-216-208-153] RTE started using command:	 q /home/nsansone/tick-ref-test/core/src/rte.q -p 48493 -tpPort 48195 -schemaDir /home/nsansone/tick-ref-test/samples/schemas -enrichFile /home/nsansone/tick-ref-test/samples/enrichments/enrich-sample.q -s 0 -procName RTE

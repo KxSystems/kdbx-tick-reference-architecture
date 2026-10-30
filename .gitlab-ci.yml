@@ -1,0 +1,18 @@
+# Documentation site (GitLab Pages). Built from every markdown file in the repository through
+# the symlinked docs/ tree (see mkdocs.yml and scripts/gen-docs-symlinks.sh). Publishes only
+# from the default branch so feature-branch pipelines never overwrite the live site.
+stages:
+  - deploy
+
+pages:
+  stage: deploy
+  image: python:3.12-slim
+  script:
+    - pip install --no-cache-dir -r requirements-docs.txt
+    - ./scripts/gen-docs-symlinks.sh
+    - mkdocs build --strict -d public
+  artifacts:
+    paths:
+      - public
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

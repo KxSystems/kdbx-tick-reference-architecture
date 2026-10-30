@@ -1,0 +1,8 @@
+# Python side of the dual-mode component: the offline embedder (scripts/embed_text.py), the
+# query embedder (scripts/embed_query.py) and the PDF chunker (scripts/chunk-pdf.py).
+#   python3 -m venv components/dual-mode/.venv && components/dual-mode/.venv/bin/pip install -r components/dual-mode/requirements.txt
+sentence-transformers>=3.0
+transformers
+numpy
+langchain-text-splitters
+pypdf

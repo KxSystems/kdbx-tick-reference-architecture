@@ -1,0 +1,14 @@
+mode     | `load
+read 2 of 2 partition(s)   raw rows: 100017
+collapsed 3 exact-duplicate row(s) to their first occurrence (positions follow the collapsed order, as in the HDB build)
+usable rows: 100014   dims: 384
+queries: 200
+loading persisted index via .cuvs.cagra.read <- /home/nsansone/tick-ref-test/tmp/cagra-stack/cagra/cagra0 (gpu 0)
+  self top-1 rate: 1   PASS
+── 2. recall@10 vs brute force ───────────────────────────
+  recall@10: 0.5385   FAIL (tune graph_degree / itopk_size / build_algo)
+  SKIP — .aiu / hnsw0 not loaded in this process (start HDB with -buildIndex 1)
+mode     | `load
+rows     | 100014
+selfTop1 | 1f
+recallAtK| 0.5385

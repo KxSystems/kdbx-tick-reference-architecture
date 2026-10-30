@@ -1,0 +1,9 @@
+2026.10.29D17:03:37.321917189 info PID[12329] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:03:37.322397701 info PID[12329] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.29D17:03:37.322440712 info PID[12329] HOST[ip-10-216-208-153] Initializing GW
+2026.10.29D17:03:38.308180326 info PID[12329] HOST[ip-10-216-208-153] Registered tier [rdb] -> localhost:49549
+2026.10.29D17:03:38.308501934 info PID[12329] HOST[ip-10-216-208-153] Registered tier [hdb] -> localhost:52087
+2026.10.29D17:03:38.308688608 info PID[12329] HOST[ip-10-216-208-153] Initializing REST server
+2026.10.29D17:03:38.326943957 info PID[12329] HOST[ip-10-216-208-153] Loading Analytics from [/home/nsansone/tick-ref-test/samples/analytics]: `energy-analytics.q`weather-analytics.q
+2026.10.29D17:03:38.328984636 info PID[12329] HOST[ip-10-216-208-153] Registering endpoints:	["/energy/rdb","/energy/idb","/energy/hdb","/energy/meta","/weather/rdb","/weather/idb","/weather/hdb","/weather/meta"]
+2026.10.29D17:03:38.329317274 info PID[12329] HOST[ip-10-216-208-153] GW successfully initialized on port [57373] with tiers [rdb hdb]

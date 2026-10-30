@@ -1,0 +1,41 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dual-mode
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  rules:
+    {{- if (and .Values.components.queryScaling.enabled .Values.restGw.enabled) }}
+    - host: {{ .Values.ingress.restGw.host | quote }}
+      http:
+        paths:
+          - path: {{ .Values.ingress.restGw.path }}
+            pathType: {{ .Values.ingress.restGw.pathType }}
+            backend:
+              service:
+                name: rest-gw
+                port:
+                  number: {{ .Values.restGw.service.port }}
+    {{- end }}
+    {{- if (and .Values.components.mcp.enabled .Values.mcp.enabled) }}
+    - host: {{ .Values.ingress.mcp.host | quote }}
+      http:
+        paths:
+          - path: {{ .Values.ingress.mcp.path }}
+            pathType: {{ .Values.ingress.mcp.pathType }}
+            backend:
+              service:
+                name: mcp
+                port:
+                  number: {{ .Values.mcp.service.port }}
+    {{- end }}
+{{- end }}

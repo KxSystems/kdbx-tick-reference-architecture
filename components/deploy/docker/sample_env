@@ -1,0 +1,42 @@
+# components/deploy/docker/sample_env — Compose environment (cp to components/deploy/docker/.env).
+#
+# Compose interpolates ${VAR} in docker-compose.yaml from the shell and from --env-file; the
+# values below are the deployment-level knobs. Everything else (ports, logging) comes from
+# samples/env/core.env and the components' fragments inside the container.
+
+# The attached components, exactly as `startup.sh -c` (comma list). Keep the profiles you start
+# consistent with it (see the table at the top of docker-compose.yaml).
+RA_STACK=query-api,batch-ingest
+# Worker triplets for the `query` profile. docker-compose.yaml defines exactly two (rdb_0/hdb_0/qp_0,
+# rdb_1/hdb_1/qp_1); RA_SCALE must equal the number defined — add rdb_2/... blocks for more (see
+# "Worker count" in docker-compose.yaml). With `query` + dual-mode the index writer is hdb_0: set
+# RELOAD_WRITER_PORT=5041 (default 5012 = the core HDB) for the batch/enrich one-shot jobs.
+RA_SCALE=2
+IMAGE_TAG=dev
+RESTART_POLICY=no
+
+# Host directories bind-mounted into every q container (must exist, writable by uid 1000)
+RA_DATA_ROOT=/srv/kdbx-tick/app
+# Directory holding the KDB-X licence file (k4.lic, or an on-demand kc.lic)
+QLIC_HOST_DIR=/opt/kx
+# Hugging Face cache with the embedding model pre-staged (dual-mode prestage-models.sh)
+HF_CACHE_ROOT=/srv/kdbx-tick/cache/huggingface
+
+# Embedding geometry (dual-mode, doc-ingest, mcp, enrich must agree)
+EMBED_MODEL=sentence-transformers/all-MiniLM-L6-v2
+EMBED_DIMS=384
+EMBED_METRIC=CS
+EMBED_QUERY_PREFIX=
+VECTOR_HDB_COUNT=1
+INGEST_TOKENIZE=1
+
+# MCP server (profile mcp)
+MCP_HOST=0.0.0.0
+MCP_PORT=8000
+
+# gpu overlay (docker-compose.gpu.yaml): which card, and the CAGRA build knobs (0 = cuVS default)
+CUVS_GPU_ID=0
+KDBX_GPU_ID=0
+CUVS_INDEX_NAME=cagra0
+CUVS_BUILD_ALGO=IVF_PQ
+CUVS_OMP_THREADS=8

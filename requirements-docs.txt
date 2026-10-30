@@ -1,0 +1,6 @@
+# Documentation site toolchain (see ARCHITECTURE.md §10).
+#   pip install -r requirements-docs.txt
+#   ./scripts/gen-docs-symlinks.sh
+#   mkdocs serve      # live preview at http://127.0.0.1:8000
+#   mkdocs build      # static site into ./site
+mkdocs-material>=9.5

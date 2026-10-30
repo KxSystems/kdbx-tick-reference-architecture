@@ -96,8 +96,14 @@ GW (`gw.q`): replace the hard-coded `.kxgw.targets` pairs with a **tier registry
 .kxgw.query:{[target;query] .kxgw.dispatch[target;query]};
 ```
 
-`` `both `` stays as an alias of `` `all `` for one release. The reconnect timer iterates
-`.kxgw.tiers`. REST bootstrap (`.rest:use`kx.rest`, analytics load, `.rest.register`) moves
+`` `both `` is removed, not aliased (ARCHITECTURE §9.3). `` `all `` with an atom query
+fans out to every registered tier; with a `tier!query` dictionary it evaluates each named
+tier (unknown keys are an error, unnamed tiers are omitted); a tier with no live handle
+contributes its own `` `error`msg `` entry rather than failing the call. Add
+`.kxgw.tiers[]` as a public niladic returning the tier names. Update in the same commit:
+`core/tests/api-test.q` (`expected~`all` → `(key res)~.kxgw.tiers[]`), `e2e-test.q`,
+`client.q` comments, `samples/endpoints-examples.q`, `core/README.md`. The reconnect
+timer iterates `.kxgw.tiers`. REST bootstrap (`.rest:use`kx.rest`, analytics load, `.rest.register`) moves
 behind `if[not `noRest in key CLI_ARGS; ...]` so query-scaling can turn it off when
 REST_GWs take over.
 
@@ -131,14 +137,55 @@ running process. tick's `restart.sh`/`shutdown.sh` already use the portable
 `pgrep -f` + `ps -o args=` idiom; keep that and port dual-mode's additions onto it, not
 the other way round.
 
-### 1.4 RTE: support both conventions
+### 1.4 RTE: support both conventions (decided, ARCHITECTURE §9.2)
 
 Keep `T/src/rte.q` as the base (registration API). Add the raw/final default from
 `DM/dual-mode/src/rte.q` as a function `.rte.autoPairRaw[]` that, for every `<X>Raw`
 whose `<X>` exists in the loaded schemas, registers an enrichment that calls
-`.rte.enrich.<X>` (identity when undefined) and publishes to `<X>`; call it after
-`-enrichFile` is loaded. RDB EOD must skip `*Raw` tables (dual-mode achieves this via
-`.catalog.streaming`; the core does it by name pattern when no catalog is loaded).
+`.rte.enrich.<X>` (identity when undefined) and publishes to `<X>`, and subscribes to
+`<X>Raw`; call it after `-enrichFile` is loaded. The RTE must therefore load schemas
+(dual-mode's RTE does; tick's does not). Raw tables are excluded from RDB subscription and
+EOD through the catalog (empty placement = staging), never by name matching in the RDB.
+Port dual-mode's column-major publish (`value flip`) and the `(::)` "drop this batch"
+return convention into `.rte.pub`.
+
+Core samples demonstrate both conventions (ARCHITECTURE §9.2): `samples/schemas` gains
+`energyRaw` (energy without `timeWindow`), the FH publishes `energyRaw`, and
+`samples/enrichments/enrich-sample.q` defines `.rte.enrich.energy` (derive `timeWindow`
+from `time`) beside the existing registered heat-index enrichment. `config/catalog.q`
+marks `energyRaw` as staging. `samples/data/fh-analytics/` holds the FH publisher in the
+`.fh.upsert.*` form.
+
+### 1.8 Mandatory deployment catalog (decided, ARCHITECTURE §9.4)
+
+New `core/utils/catalog.q`, loaded by `core/utils/main.q` before any `cd`, from
+`CATALOG_FILE` (default `$RA_HOME/config/catalog.q`). Required definitions:
+`.catalog.tiers`, `.catalog.placement`, `.catalog.partitioned`, `.catalog.streaming`.
+Validation (all fatal with a message naming the offending table):
+
+1. file exists and defines the four names;
+2. `key .catalog.placement` equals the set of tables defined by the `.q` files in
+   `SCHEMA_DIR` (load them into a throwaway namespace to compare; the TP already loads
+   them, other processes load them for this check only);
+3. every tier in `raze value .catalog.placement` is in `.catalog.tiers`;
+4. `partitioned` and `streaming` are subsets of the placement keys; each partitioned
+   table has `` `hdb ``; each streaming table has `` `rdb ``; a table with empty placement
+   (staging) is in neither;
+5. every function in `.catalog.validators` returns `1b` (components register theirs from
+   their `-ext` files, which load **before** validation runs, so main.q must defer
+   validation to a `.catalog.validate[]` call made after extensions load; order: catalog
+   file → extensions → validate).
+
+Provide `.catalog.allowed[t;target]` (`` `all `` means "any registered tier"),
+`.catalog.staging[]`, `.catalog.roles` (`()!()` default; dual-mode requires
+`` `content`vectors ``). Consumers in the core: RDB subscription list and EOD table list
+(`streaming inter partitioned`, keeping `.rdb.i.eodTables`), HDB virtual `date` column,
+GW target check, RTE staging detection. `core/utils/catalog-gen.q -schemaDir D` prints a
+catalog with every table on every tier and `*Raw` tables as staging. Ship
+`config/catalog.q` for the tick samples (energy, weather, weatherHeatIndex) and, when
+the dual-mode component lands, `components/dual-mode/config/catalog.q` for its samples;
+the launcher points `CATALOG_FILE` at the composed one. Tests: `tests/test_catalog.py`
+(port from `DM/tests/test_catalog.py`) with cases for each validation rule.
 
 ### 1.5 Launcher library (new `core/scripts/lib/launch.sh`)
 
@@ -196,6 +243,7 @@ Files and their transformation:
 | `src/idb.q` | `TX/src/idb.q` | Path fixes only (`RA_CORE` main.q). Add `.metrics.collectors[`idb]` (partitions loaded, last reload time). |
 | `src/tp-ext.q` | `TX/src/u.q` 12–16, 23, 67–78 | `shedSubs`, `.u.regShed`, `.u.broadcastWatermark` using `.u.broadcast`; register `.u.hooks.pc[`shed]:{shedSubs::shedSubs except x}`. |
 | `src/gw-ext.q` | `TX/src/gw.q` diff | `.kxgw.addTier[`idb;"IDB_";CLI_ARGS`idbPort;...]`; nothing else (the `all` fan-out already iterates tiers). |
+| `src/catalog-ext.q` | new | `.catalog.tiers,:`idb`; validator: every streaming table is also placed on `idb` (the IDB serves exactly the flushed streaming tables). Loaded by every process via `RA_EXT_ALL`. |
 | `component.env` | `samples/sample_env` | `IDB_DIR`, `IDB_PORT`, `CHAINED_RDB_PORT`, `FLUSH_INTV_MIN`. |
 | `scripts/hooks.sh` | `TX/scripts/startup.sh`, `restart.sh` | `component_pre_core` starts IDB; `component_core_args RDB` adds `-role writedown -idbDir -idbPort -flushIntvMin -ext src/rdb-writedown.q`; `component_core_args TP` adds `-ext src/tp-ext.q`; `component_core_args GW` adds `-idbPort $IDB_PORT -ext src/gw-ext.q` and rewrites `-rdbPort` to `$CHAINED_RDB_PORT`; `component_start` launches CHAINED_RDB; restart names `IDB`, `CHAINED_RDB`. |
 | `tests/` | `TX/tests/*` | Diff against core tests is 2–22 lines; keep only the delta (idb tier, `all` shape, IDB reload after flush, watermark shedding, restart of RDB mid-day does not re-flush). |
@@ -244,8 +292,8 @@ ARCHITECTURE §7).
 | `src/api.q` | `DM/dual-mode/src/api.q` | Path fix; **apply D2** (`isCol` single-bare-column case in `.api.qsqlCheck`); split the search functions (`.api.searchVec`, `.api.searchTokens`, `.api.listIndexes`, `.api.cuvsIndexName`, result schemas) out into the dual-mode component's `src/api-search-ext.q`; make `.api.validateTarget` consult `.kxgw.targets` so added targets validate. |
 | `src/api-cmp.q` | `DM/dual-mode/src/api-cmp.q` | **Apply D3** by loading it from `gw-ext.q`; add `compareWindows` to the required-API check in tests. |
 | `src/gw-ext.q` | `DM/dual-mode/src/gw.q` 83–95 | Load schemas via `.main.loadDir`, load `api.q` and `api-cmp.q`, call `.api.init[]`. |
-| `utils/catalog.q`, `config/catalog.q` | `DM/dual-mode/utils/catalog.q`, `DM/config/catalog.q` | Core `main.q` loads `catalog.q` only when `CATALOG_FILE` is set; `.catalog.allowed` falls back to "every table on every tier" when no catalog. RDB subscription/EOD honour `.catalog.streaming` when present. |
-| `tests/` | `DM/dual-mode/tests/qsql-security-test.q` (add the two D2 ALLOW cases), `DM/tests/test_catalog.py`, structured subset of `api-test.q` | |
+| (catalog) | `DM/dual-mode/utils/catalog.q`, `DM/config/catalog.q` | Already in the core (Phase 1.8). `api.q` reads `.catalog.allowed`, `.catalog.partitioned`; its own `.api.partitionedTables` becomes a view on the catalog. |
+| `tests/` | `DM/dual-mode/tests/qsql-security-test.q` (add the two D2 ALLOW cases), structured subset of `api-test.q` | |
 | `README.md` | `DM/docs/api.md`, `DM/docs/source-contracts.md` "Configuration" | |
 
 Acceptance: works with the core sync GW and with query-scaling's GW; the security suite
@@ -277,7 +325,8 @@ after reload, on macOS and Linux.
 | `src/qp-ext.q`, `src/qr-ext.q` | `DM/dual-mode/src/qp.q` 100–230, `qr.q` capability lines | Only when query-scaling is present: `.qr.targetRequires[`searchVec`searchTokens]:`vectorCapable`; `wait-ready.q` predicate override. |
 | `scripts/enrich.sh`, `enrich-batch.sh`, `prestage-models.sh`, `embed_text.py`, `embed_query.py`, `src/enrich-load.q` | same names | Path fixes; `enrich-load.q` uses `hdbwrite.q` from batch-ingest. |
 | `scripts/hooks.sh` | `DM/dual-mode/scripts/startup.sh` 185–246 | `component_hdb_flags i`: `-buildIndex 1` for `i < VECTOR_HDB_COUNT`, `-vectorWriter 1` for `i=0` or `INDEX_PER_HDB=1`, `AIUROOT` symlink creation for readers, `-ext src/hdb-ext.q`. With the core alone, `i=0` only. |
-| `samples/schemas/` | `DM/samples/schemas/sample-schemas.q` content/vectors/annotations | Add as `samples/schemas/dual-mode-schemas.q`, loaded only when the component is attached (the launcher composes `SCHEMA_DIR` from core + component schema dirs, or the component's env points `SCHEMA_DIR` at a composed directory). |
+| `samples/schemas/` | `DM/samples/schemas/sample-schemas.q` content/vectors only | Add as `samples/schemas/dual-mode-schemas.q` with **`content` and `vectors` only** (ARCHITECTURE §9.2: `annotations` dropped, no trade/chat shapes), loaded only when the component is attached (the launcher composes `SCHEMA_DIR` from core + component schema dirs). The sample corpus is the DUKES PDF under `samples/data/unstructured/`, chunked by a small `scripts/chunk-pdf.py` (pypdf) into a `content` CSV for `batch-load.sh`; `sample-generators.q`/`gen-sample-data.q` lose their trade/content generators and keep only what the energy/weather samples need. Replace `annotation-analytics.q`/`content-analytics.q`/`trade-analytics.q` with `content-analytics.q` over the energy document corpus. |
+| `config/catalog.q`, `src/catalog-ext.q` | `DM/config/catalog.q` | Component catalog for its samples (ARCHITECTURE §9.4 second example); `catalog-ext.q` registers the validator requiring `.catalog.roles[`content`vectors]`, both partitioned on `hdb`. Replace every `.catalog.contentTable`/`.catalog.vectorTable` read in the extracted code with `.catalog.roles`content` / `.catalog.roles`vectors` (also in the MCP server's `kdbx_search_content.py` and `kdbx_schemas.py`). |
 | `pyproject.toml`, `uv.lock` | `DM/` root | Component-local Python project. |
 | `component.env` | `DM/samples/sample_env` vector section | `AIU_LIB`, `EMBED_*`, `VECTOR_HDB_COUNT`, `INDEX_PER_HDB`, `RELOAD_*`, `XDG_CACHE_HOME`. |
 | `tests/` | `DM/dual-mode/tests/vector-search.q`, `hnsw-verify.q`, `recall-eval.q`, `vbench/`, `DM/tests/test_embed_text.py`, search subset of `api-test.q`, HNSW/BM25 checks from `run_e2e.py` (real MiniLM embeddings via `E2E_MODEL`) | Fix the vbench `selftest.q` k-clamp minor. |
@@ -335,8 +384,22 @@ out of scope.
 - Top-level `README.md`: what the core is, the component list with one line each, the
   composition examples, the matrix, a pointer to the dual-mode repository as the fully
   composed example.
-- One `arch/<component>.drawio.png` per component in the sketch style from `CLAUDE.md`;
-  `arch/composed.drawio.png` is the dual-mode diagram redrawn.
+- Diagram composer (ARCHITECTURE §9.5). `arch/base/core.drawio` with stable cell IDs
+  (`core.tp`, `core.rdb`, `core.hdb`, `core.fh`, `core.rte`, `core.gw`, `core.tplog`,
+  `core.hdbdisk`) and reserved layout zones per component; each component's
+  `arch/fragment.drawio` holding only its added cells, edges to core IDs, and
+  `replaces="core.rdb" label="RDB (writedown)"` / `stack="core.hdb"` attributes;
+  `arch/compose.sh -c <list> [-m N] -o <name>` (bash + a small Python XML merger: insert
+  fragment cells, rewrite edge sources/targets to core IDs, apply relabels, expand
+  `stack` cells with the back-boxes/mask/front pattern, then export with
+  `/Applications/draw.io.app/Contents/MacOS/draw.io -x -f png -e`); `--mermaid` emits a
+  flowchart. Regenerate every committed PNG through the composer so styles match.
+  Amend `CLAUDE.md`: `.drawio` base and fragment files are committed sources consumed by
+  the composer (the only exception to the PNG-only rule); the diagram style rules apply to
+  fragments. Start the base from the existing `arch/tick.drawio.png` XML.
+- One `arch/<component>.drawio.png` per component and `arch/composed.drawio.png`
+  (`-c all -m 2`), all produced by the composer; the composed one replaces the hand-drawn
+  dual-mode diagram.
 - Carry the generic parts of bmo-ai's design documentation (via dual-mode's docs and the
   comparison report) into `core/README.md` and the component READMEs: error contract,
   reconnection table, runbook, DR drill, capacity method, multi-tenancy staging. Fix the
@@ -344,6 +407,42 @@ out of scope.
 - Add `NOTICE.md` for the Apache-2.0 MCP upstream when `mcp` lands.
 
 ---
+
+## Phase 11: documentation site (mkdocs)
+
+Template: bmo-ai commit `fe8c2756823f7fb023c77b237960d3c4198588ac` (read-only reference;
+files `mkdocs.yml`, `requirements-docs.txt`, `scripts/gen-docs-symlinks.sh`,
+`.gitlab-ci.yml` `pages` job, `.gitignore` entries for `/docs/ /site/ /public/`).
+
+1. `requirements-docs.txt`: `mkdocs-material>=9.5`.
+2. `scripts/gen-docs-symlinks.sh`: prune `.git .venv node_modules docs site public app`,
+   symlink every `*.md` under `docs/<same path>` with a relative link, and (unlike the
+   template's hand list) symlink every `*.png` under `arch/` and `components/*/arch/`
+   plus any image referenced by a markdown file (`grep -oE '\]\([^)]+\.(png|svg|jpg)\)'`).
+   Print the symlink count. Must work with BSD and GNU `find`/`ln`.
+3. `mkdocs.yml`: material theme, same features/palette/extensions as the template, plus
+   `pymdownx.superfences` custom fence for Mermaid so `arch/compose.sh --mermaid` output
+   renders. Nav skeleton:
+   - Home: `README.md`
+   - Architecture: `ARCHITECTURE.md`, `IMPLEMENTATION.md`
+   - Core: `core/README.md`
+   - Components: one entry per `components/<name>/README.md` in dependency order
+   - Samples: `samples/README.md`
+   - Deploy: `components/deploy/README.md`
+   - Reference: `CLAUDE.md` (diagram style and working rules)
+4. `.gitlab-ci.yml`: `pages` job as in the template (python:3.12-slim, install, generate,
+   `mkdocs build -d public`, artifacts `public`, default branch only). The repository's
+   GitLab remote is `kxdev/csi/delivery/x-starter`; a GitHub Pages workflow for the
+   `backup` remote is optional and not part of this phase.
+5. `.gitignore`: add `/docs/`, `/site/`, `/public/`.
+6. Component README skeleton (`components/_template/README.md`) gains the required
+   sections **Value to the system** and **Composed with**; `tests/test_components.py`
+   checks both exist and that the README is listed in `mkdocs.yml` nav.
+7. Verify locally: `pip install -r requirements-docs.txt`, generate, `mkdocs build
+   --strict` (strict fails on broken links, which also catches the dangling references
+   the comparison report counted).
+
+Can start as soon as Phase 1 has a `core/README.md`; grows one nav entry per component.
 
 ## Known defects to fix during extraction (do not copy them)
 
@@ -391,7 +490,289 @@ assistant's memory as `dual-mode-proposed-patches`).
 | 7 dual-mode | 5, 6 | large; proves capability model with and without 4 |
 | 8 doc-ingest, gpu, mcp | 7 | medium each; gpu needs hardware |
 | 9 deploy | 3–8 | medium |
-| 10 docs/diagrams | all | medium, ongoing |
+| 10 docs/diagrams | all | medium, ongoing (the composer can be built right after Phase 1, since it only needs the base diagram) |
 
 Phases 3 and 4 are independent of each other and can proceed in parallel once Phase 2
 lands; so can 5 and 6.
+
+## Decision log
+
+| Date | Decision | Where recorded |
+| --- | --- | --- |
+| 2026-10-22 | query-api stays separate from dual-mode; MCP attaches to either | ARCHITECTURE §9.1 |
+| 2026-10-22 | RTE keeps the registration API as primitive with raw/final as a built-in default | ARCHITECTURE §9.2, Phase 1.4 |
+| 2026-10-22 | `` `both `` removed; `` `all `` is tier-count independent (atom or dict query, per-tier error slots) | ARCHITECTURE §9.3, Phase 1.2 |
+| 2026-10-22 | Catalog is mandatory and lives in the core; `catalog-gen.q` produces the default | ARCHITECTURE §9.4, Phase 1.8 |
+| 2026-10-22 | Diagrams per component + composed, all generated from fragments by `arch/compose.sh` | ARCHITECTURE §9.5, Phase 10 |
+| 2026-10-22 | Sample schemas normalised: `annotations` dropped, no trade/chat shapes; energy/weather + DUKES PDF corpus | ARCHITECTURE §9.2, Phases 1.4 and 7 |
+| 2026-10-22 | mkdocs-material documentation site with symlink generation, GitLab Pages job | ARCHITECTURE §10, Phase 11 |
+| 2026-10-22 | Implementation phases approved to start | this file |
+| 2026-10-30 | `.api.searchVec`/`searchTokens` parameter defaults become configurable: permissive (table→vectors role, index→hnsw0) or strict (reference behaviour, omission rejected); chosen per deployment, surfaced by the requirements-interview skill | this file, components/dual-mode README |
+| 2026-10-30 | Keep QR/QP (query-scaling) as the readable reference gateway; a differential run against `di.torq.proc.gateway` is wanted for a holistic view (dev-time only) | reports/2026-10-28-torqx-alignment.md §6 step 6 |
+| 2026-10-30 | Dependency footprint: only modules shipped with the KDB-X installation (`kx.*`), plus `kx.gpu`/`kx.cuvs` where a component needs them; no Data Intellect `di.*` runtime modules, no module lock file | alignment §3 (steps 3 and 5 dropped) |
+| 2026-10-30 | Unit tests on `kx.test` with a thin runner wrapper (exit code, timeout, report) | alignment §6 step 2 |
+| 2026-10-30 | Manifest stays `component.q` (q data), extended with version/core-min/modules fields | alignment §7 item 4 |
+| 2026-10-30 | Discovery stays static ports; `discovery` recorded as an optional future component (TorQ's implementation a candidate) | ARCHITECTURE component inventory |
+| 2026-10-30 | Audit `components/dual-mode/utils/ai_utilities.q` against `kx.ai` 1.0.0 before anything else builds on it | alignment §7 item 6 |
+| 2026-10-30 | CLAUDE.md trimmed: diagram style moves to the `kdb-arch-style` skill / `arch/STYLE.md` | CLAUDE.md |
+| 2026-10-30 | Data Intellect Modularisation Plan and `torqx-wdb` interop not pursued; `terraform validate` deferred | this file |
+| 2026-10-30 | Requirements-interview skill ("grill me" pattern) to precede construction, starting with the dual-mode search dependencies; later every component | .claude/skills/ |
+
+## Progress log
+
+### 2026-10-30 — decisions taken; six-step path started (usage-capped session)
+
+Decisions recorded in the decision log (10 rows dated 2026-10-30). Work launched, each agent
+checkpointing into `reports/2026-10-30-*.md` so a hard stop loses nothing:
+- CAGRA on the L4 with the user-installed `kx.cuvs` (gpu harness, validate, bench, recall vs HNSW).
+- Operator attach validation of every component + `OPERATIONS.md`.
+- `.api.searchVec` strict/permissive mode + requirements-interview skill for the dual-mode search deps.
+- `ai_utilities.q` audit vs `kx.ai` 1.0.0 (report + cut list; no rewrite yet).
+- Path step 1 (version the contract: `core/VERSION`, `.comp.version/.comp.core/.comp.modules`, contract
+  tests, launcher check) and step 2 (`kx.test` runner + GitLab CI unit/contract jobs).
+- Deferred to the next session: `.hooks` generalised to every `.z.*` event with phases; `RA_APP`
+  app-outside-repo layout; gateway differential vs `di.torq.proc.gateway`; discovery component.
+- **Attach validation landed** (`reports/2026-10-30-attach-validation.md`): 11 compositions started the
+  operator's way; defects fixed: `-c all` resolved `components/README.md` as a component (launcher
+  now iterates directories with a `component.q`), enrich.sh default output polluted the checkout,
+  startup/shutdown/restart/monitor output ordering and repeated hook lines, README gaps (doc-ingest
+  insert keys, dual-mode pipeline `-e`/venv python). New top-level `OPERATIONS.md` in the docs nav.
+  **Measured caveat**: intraday-writedown + query-scaling double counts via `all` after the first flush
+  (replicas are followers, not chained) — ARCHITECTURE §7 row corrected; chained replicas remain future.
+  Harnesses after fixes all green (core 55, iw 56, qs 69, qa 59, bi 53, dm 66, di 69, gpu 50, mcp 45, unit 8).
+- **CAGRA proven on the L4** (`reports/2026-10-30-cagra.md`): `kx.cuvs` loads (licence feature present);
+  gpu harness 61/61 plain and 66/66 scaled on Linux with 0 SKIPs (macOS 50/50 + 2 SKIPs unchanged).
+  IVF_PQ build of 100k 384-d vectors 2.85 s incl. persist (179 MB artifact, 516 MiB VRAM); bench
+  23k QPS batched, recall@10 0.52→0.80 with itopk 128→512, nn_descent 0.87; GW cagra0 vs hnsw0 top-1
+  agreement 1.0, real-embedding overlap 0.97. Defects fixed: only the designated HDB listed the CAGRA
+  index (router-dependent `.api.listIndexes`), float promotion in the q normalise fallback, and
+  `cuvs-validate.q` had never run (non-short-circuit `and`, mixed-list string, sampling and
+  partition-order bugs). Test gap closed: the routed path waits for the QP's 5 s capability tick.
+- **`ai_utilities.q` audit** (`reports/2026-10-30-ai-utilities-audit.md`): Tick-X uses 10 of the
+  library's 353 definitions (one hnsw index, one table, no WAL/partitions/options), yet the
+  transitive closure is 53% of the file, so trimming does not pay; the HNSW graph is plain q data
+  (`set`/`get`, `-8!` round-trip verified) and `.ai.hnsw.put` appends synchronously; the "local
+  efSearch patch" the reference warns about is upstream 1.2.9 (all three copies byte-identical).
+  **Recommendation: option (c)** — delete the 6,485 vendored lines and add a ~300-line Tick-X-owned
+  `components/dual-mode/src/hdb-index.q` (`.hdb.index.build/append/persist/load/setEfSearch/search`)
+  over `kx.ai`, keeping the `.hdb.aiu.*` names, the `aiu/<procName>` root and the writer/reader
+  protocol; 3–4 days incl. Linux reruns; parity proven by the existing suites plus a one-off
+  recall-overlap comparison (>=0.95 expected). **Awaiting Nick's go-ahead before implementation.**
+- **`SEARCH_PARAM_MODE` + interview skill landed** (`reports/2026-10-30-searchvec-interview.md`):
+  `permissive` (default; table→vectors role, index→hnsw0) | `strict` (reference messages), read once into
+  `.api.searchParamMode`, discoverable via `.api.searchConfig[]`; dual-mode harness 73/73 default,
+  73/73 `--strict`, 76/76 scaled; mcp 51/51; the three oracle skips are now mode-aware checks; MCP tools
+  already pass table and index so they are strict-safe. Project skill `.claude/skills/tickx-interview/`
+  ("grill me" procedure, 12-question dual-mode search tree with defaults → settings, build-brief
+  template); pointers in components/README.md and CLAUDE.md. Open: a `kdbx_search_config` MCP tool;
+  one index set per vectors role (multi-corpus needs an hdb-ext extension).
+- **HALTED at 97% usage (2026-10-30 evening).** Contract/unit agent stopped mid Step 2
+  (`reports/2026-10-30-contract-unit.md` is its checkpoint). Landed and verified: `core/VERSION` 1.0.0,
+  `.comp.version/.comp.core/.comp.modules` in all 10 manifests, `tests/test_components.py` 10/10 (semver,
+  core-major match, `kx.*`-only modules), launcher `ra_check_component_contract` (core-major mismatch and
+  missing `kx.*` module refuse to start; `RA_SKIP_MODULE_CHECK=1` bypass) with the negative check
+  transcript in the report. **Unverified**: core and query-api harnesses after the launcher edit (were
+  running when stopped). **Not done**: `tests/unit/run-unit.q` exists as a skeleton only — no suites,
+  no `tests/unit/README.md`, no `.gitlab-ci.yml` unit/contract jobs. No q processes left; tree parses.
+**Halt protocol** (usage cap at ~92% when this started): if a session ends abruptly, resume by
+reading this entry, `reports/2026-10-30-*.md` (agents write them incrementally), `git status`, then
+rerun `python3 core/tests/run_e2e.py` and the harness of every component whose files changed;
+kill any leftover q with `pgrep -fl procName`.
+
+### 2026-10-29 — Phase 8+9 verified (macOS + Linux + GPU), reviewed and hardened; oracle passes
+
+Reports: `reports/2026-10-29-{macos-regression,phase8-9-review,linux-gpu,oracle,oracle-fixes}.md`.
+
+- **Regression after the launcher change**: core 55/55, intraday 56/56, query-scaling 69/69,
+  query-api 59/59 plain+scaled, batch-ingest 53/53, dual-mode 66/66 + 69/69 (real MiniLM), unit 8/8,
+  ruff clean on in-scope Python, docs strict. Unused `pandas` dropped from dual-mode requirements.
+- **Independent review of doc-ingest/gpu/mcp/deploy** — 13 findings fixed, three high: deploy
+  `run-proc.sh` died under `set -e` before exec'ing q whenever a component lacked `core_args`/`core_env`
+  (every default compose stack); `mcp.sh` word-split the server env (a `"query: "` prefix killed the
+  start); three Helm overlays were still the reference chart's and rendered no GPU HDB/MCP/workers.
+  Medium: Helm sub-switches removed (`components.<n>.enabled` is the one gate), GPU writer never loaded
+  an artifact it had not built, ingest GW handle leak, `populate-data.sh` rewritten, compose worker
+  count documented. Terraform now provisions one ECR repo per built image (`var.ecr_images`;
+  `terraform validate` NOT run — no terraform locally; HCL parse-checked). Launcher contract now says
+  `core_env` values must not contain whitespace.
+- **Linux (EC2 L4) at full parity** once the host volume was grown to 193 GB: all harnesses equal the
+  macOS counts with real embeddings and the pykx tokenizer; mcp 45/45 + 51/51. **GPU proven** with
+  kx.gpu 2.8: aj 21x warm, sort 5.6x, VWAP 2.5x, CPU==GPU. Fix: `gpu-benchmark.q` was written against
+  a dead pre-release API and silently fell back to CPU everywhere (same defect in the reference, left
+  untouched); the e2e check that should have caught it could never pass (`like` pattern) — both fixed,
+  gpu 51/51 Linux (1 SKIP: CAGRA) / 50/50 macOS (2 SKIPs). **kx.cuvs** downloads anonymously from the KX
+  portal (zip at `~/tick-ref-test/tmp/l64-cuvs.zip` on the host) but installing/loading a downloaded
+  native module was refused by the permission classifier — Nick to run the 4 steps in
+  `reports/2026-10-29-linux-gpu.md` (unzip to `~/.kx/mod/kx/cuvs`, `install_deps.sh`, load, rerun gpu).
+- **Oracle (verification plan item 4)**: `tests/oracle/` carries the reference suites with path/schema
+  edits only (`run_oracle.py --with-mcp`). Against the composed stack `-c dual-mode,query-scaling,
+  intraday-writedown,query-api,batch-ingest,doc-ingest,mcp -m 2`: api-test 68/68 (+4 deliberate skips),
+  ingest 19/19, security ALL PASS, e2e 135/135 (+11 deliberate skips), rest 10/10 (+2). Reference
+  defects D1,D2,D3,D4,D6,D7 all PASS on Tick-X. Fixes it drove: intraday-writedown now hands `-idbPort`
+  to QP_i (intraday+query-scaling composes; ARCHITECTURE §7 row updated); D7 via new `core/utils/rest.q`
+  (`.restgw.requireDate`, 500→400 rewrite because kx.rest has no 4xx helper) used by every HDB `d`
+  route; `shutdown.sh` no longer kills processes its topology cannot resolve (other stacks in the same
+  checkout); `samples/analytics/content-analytics.q` adds `/content/{hdb,meta}` when dual-mode is
+  attached; `.api.searchVec` defaults (table→vectors role, index→hnsw0; the reference rejected omission)
+  documented in the dual-mode README — **a deliberate API change for Nick to confirm**.
+- **Linux rerun after the fixes** (`reports/2026-10-29-linux-rerun.md`): core 55/55, intraday 56/56,
+  query-scaling 69/69, dual-mode 66/66 real, oracle 68/68 / 19/19 / ALL PASS / 135/135 / 10/10, unit
+  8/8 — identical to macOS, no file changed.
+- Open: kx.cuvs install (above); `terraform validate`; Nick's decisions from the alignment report §7;
+  confirm the `.api.searchVec` defaults; `tick/`/`tick-x/` deletion.
+
+### 2026-10-28 — Linux parity, Phase 8+9 built and verified on macOS, TorqX alignment study
+
+- Linux parity for phases 0–7 recorded in the 10-26 entry below (all green; dual-mode in fake mode).
+- **Phase 8 + 9 built** by a subagent (full report: `reports/2026-10-28-phase8-9.md`):
+  `components/doc-ingest` (ingest.q carried with `.catalog.roles`, hdbwrite.q, `.hdb.refresh` + `-T`
+  disarm, writer via `.hdb.capability`vectorWriter`, pykx tokenizer; reference bug fixed in
+  `createCollection`; INGEST_PORT default 5020 to avoid QR_PORT), `components/gpu` (hdb-cuvs.q carried
+  as `hdb-gpu-ext.q` behind trapped gates, `cuvsCapable`, `searchVecGpu` target, D9 applied, cuvs tests
+  + cpu-vs-gpu + vbench carried), `components/mcp` (server moved whole; search tools registered only
+  when `.api.searchVec` exists; `both`→`all`; client suite rewritten for the sample schema),
+  `components/deploy` (Dockerfiles + `run-proc.sh` foreground launcher, compose with per-component
+  profiles and a gpu overlay, Helm chart `kdbx-tick` with component gates, ArgoCD app, Terraform).
+  Core/shared edits: launcher hook `comp_<n>_core_env PROC` (per-process env such as
+  `LD_LIBRARY_PATH`/OMP for the gpu HDB) in `core/scripts/lib/launch.sh`; dual-mode extension points
+  `.hdb.searchBackends`, `.hdb.indexSources`, `.api.validateSearchParams`, `includeDuplicates`;
+  `tests/test_components.py` prunes `.venv`/`node_modules`/`__pycache__`.
+- **Verified on macOS**: doc-ingest 69/69 and 71/71 scaled (real pykx+transformers tokenizer);
+  gpu 50/50 and 52/52 scaled (2 SKIPs each: no kx.cuvs/GPU on macOS); mcp 45/45 and 51/51
+  `--with-dual-mode` (real MiniLM both sides); unit tests 8/8; `docker compose config` for every
+  profile; `helm lint` 0 failed and `helm template` for every overlay; diagrams; mkdocs strict.
+- **Verification gaps at session end** (see the report's resume checklist): core harness after the
+  `launch_q` edit; regression of the six existing component harnesses; Linux reruns (host disk full,
+  python 3.14 there, no kx.cuvs); kx.gpu proof on the L4; oracle suites (verification plan item 4);
+  deploy `run-proc.sh` execution; known defects listed in the report (populate-data.sh pod names,
+  compose `query` profile hardcodes two triplets, Helm sub-switch semantics, diagram crowding).
+- **Alignment study** (`reports/2026-10-28-torqx-alignment.md`): Tick-X vs TorQ/kdbx-modules/TorqX;
+  verdict ~40% of q code duplicates TorQ (router/workers, writedown, loader), ~60% new (catalog,
+  component contract, metrics, capabilities, dual-mode, harness); five-layer coexistence model;
+  six-step path (version the contract, kx.test + CI, `.timer`/`.hooks` module swaps, app-outside-repo,
+  `torqx-wdb` interop component, gateway differential). Decisions open for Nick are listed in its §7.
+- Housekeeping pending: drop unused `pandas` from `components/dual-mode/requirements.txt`.
+
+### 2026-10-26 (later) — Phases 4–7 landed; 7 verified with real embeddings
+
+- **Phase 4 verified**: `components/query-scaling/tests/run_e2e.py` = 69/69 after the core harness
+  gained a single port pool (`--port VAR`, `--port-range N`; component wrappers use it).
+- **Phase 5 done**: `components/query-api/` (api.q with D2 bare-column allowlisting via
+  `.api.allCols`, string filters cast by `.api.castFilters`, `compareWindows` uses `value` not
+  `eval`; api-cmp.q; gw-ext.q loads the schemas before api.q and checks only the tables it added;
+  qsql security suite). Harness 59/59 plain and 59/59 with query-scaling `-m 2`.
+- **Phase 6 done**: `components/batch-ingest/` (batch.q with `.batch.cellParsers` extension point,
+  refuses non-partitioned tables; `utils/hdbwrite.q` shared splay primitives; `batch-load.sh`,
+  `reload-hdb.sh` writer-first with bounded waves, `reload-hdb-helper.q`). Harness 53/53.
+- **Core changes for 7**: `.main.loadDir` and `catalog-gen.q` accept colon-separated directory
+  lists (a component appends its schema dir to `SCHEMA_DIR`); gw.q gained `.kxgw.handlers` +
+  `.kxgw.addTarget[target;handler]`, consulted first by `.kxgw.dispatch`, so a component can add a
+  target without replacing dispatch. Core harness still 55/55.
+- **Phase 7 done**: `components/dual-mode/` — `schemas/dual-mode-schemas.q` (`content`, `vectors`
+  only), `src/catalog-ext.q` (roles, hdb-only, partitioned, validator), `src/hdb-ext.q` (index
+  block carried from DM hdb.q 13–441 minus the cuVS gates; `indexVectors`; capabilities through
+  `.hdb.capabilities`; refresh via `.hdb.hooks.afterLoad`; **D5 reader retry**; `.hdb.search` /
+  `.hdb.searchTokens` moved here from qp.q so the core's synchronous GW serves them), `src/gw-ext.q`
+  (`.api.searchVec/searchTokens/listIndexes`, `.api.heavyCols`, `.kxgw.addTarget` for both
+  targets), `src/qp-ext.q`, `src/qr-ext.q`, `src/batch-ext.q`, `src/enrich-load.q` (uses
+  batch-ingest's hdbwrite.q), `scripts/{hooks,enrich,prestage-models}.sh`, `scripts/chunk-pdf.py`
+  (pypdf, sentence-aware packing), vendored `utils/ai_utilities.q`, `scripts/embed_{text,query}.py`
+  (defaults now `sentence-transformers/all-MiniLM-L6-v2`, 384 dims, no prefixes, env-driven;
+  `embed_query.py --query-file`), `requirements.txt` (+ `.venv`, gitignored), README, fragment.
+  Not carried: `enrich-batch.sh`, vbench/recall tooling, `annotations`, trade/chat generators.
+  Harness `components/dual-mode/tests/run_e2e.py` (real MiniLM when `.venv` exists, else `--fake`):
+  66/66 plain, 69/69 with query-scaling `-m 2` and `VECTOR_HDB_COUNT=2` (reader loads the
+  writer's shared index and becomes capable; search routes only to capable workers).
+- Diagrams regenerated (`./arch/compose.sh --all 2`): dual-mode fragment relabels/resizes the HDB,
+  adds the index store, the enrichment pipeline and the search-API box under `.api`.
+- Lessons: `sv` is a q keyword (do not use it as a variable); `"1"~getenv`X` is always false
+  (atom vs list — use `"1"=first getenv`X`); a one-shot q tool logs to its own `PROCESS_LOG_DIR`
+  file once `.log.initFile` runs, so tests must read `BATCH_*.log`, not the tee'd console; chunked
+  CSV cells span lines, so count rows from the producer's summary, not `read0`; passing document
+  text on a shell command line breaks on quotes — hand files to Python instead.
+- **Linux rerun (2026-10-28, EC2 `10.216.208.153`)**: core 55/55, intraday-writedown 56/56,
+  query-scaling 69/69, query-api 59/59 plain and scaled, batch-ingest 53/53, dual-mode 62/62 and
+  65/65 scaled in `--fake` embedding mode (the host disk is full with other users' data, so no
+  torch venv; the 4 model-dependent checks are the difference from the macOS 66/69), contract tests
+  OK. Two portability fixes: `embed_text.py`'s `--fake`/`--reuse-embeddings` paths are now
+  stdlib-only (the module-level numpy/pandas imports crashed the advertised fallback on a bare
+  Python), and the dual-mode/query-scaling suites honour `TMPDIR` for their work dirs. Real-embedding
+  dual-mode on Linux still pending until space is freed (needs ~3 GB).
+- Not yet: Phase 8 (doc-ingest, gpu, mcp), Phase 9 deploy; `tick/`/`tick-x/` deletion awaits the
+  parity decision.
+
+### 2026-10-26 — resumed; Phases 3, 4, 10, 11 landed
+
+- **Phase 3 verified**: `components/intraday-writedown/tests/run_e2e.py` = 56/56 on macOS (test
+  predicates fixed: `asc` of procNames, re-measured baseline before the IDB restart).
+- **Phase 10 done**: `arch/compose.py` + `arch/compose.sh` (fragment format in the module docstring),
+  `arch/base/core.drawio` (stable ids), fragments for intraday-writedown and query-scaling,
+  generated `arch/{core,intraday-writedown,query-scaling,composed}.drawio.png`. CLAUDE.md amended
+  (composed sources are the one exception to the PNG-only rule). Zones: intraday left of RDB and
+  right of HDB (x<400, 880..1050), query-scaling column at x>=1110 and QR below the GW.
+- **Phase 11 done**: `mkdocs build --strict` passes (symlink generator links every relatively
+  referenced file; `samples/README.md` added; nav lists both components).
+- **Phase 4 built**: `components/query-scaling/` — qr.q (generic `caps` + `.qr.targetRequires`,
+  D1 applied), qp.q (peers as data from `-<tier>Port`, `all` fan-out via `.db.execAsync` with a
+  flat pending dictionary, `.qp.handlers` extension point, D8 applied, trapped `.z.ps`),
+  gw-ext.q (deferred-sync dispatch, REQUESTS, callback/cancel/timeout, `.kxgw.inflight`),
+  tp-ext.q (leader failover), rest-gw.q (tagged errors, `-p rp,PORT`), utils/{wait-ready,
+  add-hdb-peer}.q, scripts/{hooks,scale}.sh (helpers namespaced `comp_query_scaling_i_*`),
+  tests/{e2e-test.q,slow-client.q,run_e2e.py}, README, fragment. Manual smoke on ephemeral ports
+  passed: fan-out, dictionary form, per-tier errors, -T timeout as error, 4 concurrent slow
+  queries -> 1 BUSY with MAX_QUEUE_DEPTH=1, worker death -> GW timeout -> relaunch with zero
+  in-flight, scale up/down with leader EOD list widening, scoped shutdown of 14 processes.
+  **Harness `components/query-scaling/tests/run_e2e.py` first run failed at startup (likely raced
+  the helper rename) — rerun pending.** Core harness still 55/55 with the gw.q `(),key query` fix.
+- Lessons: q dictionaries cannot have an atom key (`` `a!x `` is 'type) so no "atom key" case
+  exists; `keys` is a q keyword (use another local name); a dictionary of result dictionaries
+  collapses into a table and later amends fail with 'mismatch (keep flat dictionaries keyed by a
+  composite symbol); `@[f;(a;b);..]` applies a dyadic f to one argument — use `.[f;(a;b);..]`.
+
+### 2026-10-22 — session paused mid-Phase 10 (resume here)
+
+Done, all uncommitted on branch `core-functionality-improvements` (the user commits):
+
+- **Phase 0 + 1 (core)**: `core/` built from `tick/` with `RA_HOME`/`RA_CORE` path resolution,
+  `-ext`/`RA_EXT_<PROC>` and `-extAll`/`RA_EXT_ALL` extension stages, `.hooks.pc` chain,
+  protected timer, logging/tls/metrics backports, mandatory catalog (`core/utils/catalog.q`,
+  `config/catalog.q`, `catalog-gen.q`), tier registry + `all` (no `both`), RDB roles/hooks,
+  HDB hooks/capabilities/`-T` disarm, FH `.fh.upsert.*` publishers, RTE with both
+  conventions (`.rte.autoPairRaw`), scripts (`lib/launch.sh`, startup/shutdown/restart/
+  monitor/rotate-logs/fh-timer/makeCerts, topology record, portable), `core/README.md`.
+  Samples: `energyRaw`→`energy` raw/final demo, no `date` column on partitioned tables,
+  `samples/env/core.env`, `fh-analytics/publish-synthetic.q`, `fh-analytics-csv/`.
+  Tests: `core/tests/{api,rest,e2e}-test.q`, `core/tests/run_e2e.py` (`--suite`, `--env`, `-c`).
+  **Verified 55/55 on macOS and 55/55 on the Linux host** (`~/tick-ref-test` rsync copy).
+- **Phase 2**: `components/_template/` (component.q, component.env, hooks.sh, README skeleton),
+  `components/README.md`, `tests/test_components.py` (6 tests pass).
+- **Phase 3 (intraday-writedown)**: `components/intraday-writedown/` complete
+  (component.q/.env, hooks.sh, src/{catalog-ext,tp-ext,gw-ext,rdb-writedown,rdb-chained,idb}.q,
+  tests/{e2e-test.q,run_e2e.py}, README.md). Manual smoke on ephemeral ports passed end to
+  end (flush, disjoint tiers, chained restart re-registers, EOD 65=65, staging cleared,
+  8 processes shut down). **The component harness `components/intraday-writedown/tests/run_e2e.py`
+  has NOT yet been run** (it was about to start when the session paused; ~3 min).
+- **Phase 11 (mkdocs)**: `mkdocs.yml`, `requirements-docs.txt`, `scripts/gen-docs-symlinks.sh`,
+  `.gitlab-ci.yml` pages job, `.gitignore` entries. `mkdocs build --strict` (venv at
+  `/tmp/mkdocs-venv`, may be gone) fails only on the missing `arch/core.drawio.png`.
+- `tick/` and `tick-x/` are untouched and still runnable (shared `samples/schemas` gained
+  `energyRaw` and lost `date` on energy; their tests were not re-run after that).
+
+In flight when paused:
+
+- **Phase 10 composer**: `arch/compose.py` was being written (rejected/unsaved — nothing on
+  disk). Design: base `arch/base/core.drawio` = the XML embedded in `arch/tick.drawio.png`
+  (zTXt chunk, zlib; cell ids fh/tp/rte/tplog/rdb/hdb/hdb-disk/gw/e-*), fragments at
+  `components/<c>/arch/fragment.drawio` with new cells plus base-cell modifications via
+  attributes `relabel/restyle/move/resize/remove/stack`, `{m}` scale substitution, stack-of-N
+  expansion per CLAUDE.md, `--mermaid` output, export via
+  `/Applications/draw.io.app/Contents/MacOS/draw.io -x -f png -e -o out.png in.drawio`.
+  Planned base layout (wider than tick): FH(450,80) TP(470,240) RTE(640,240) tplog(350,251)
+  RDB(460,440) HDB(700,441) disk(771,476) GW(550,660); intraday zone IDB(250,440),
+  CHAINED_RDB(880,440); remove e-rdb-hdb and e-gw-rdb, add rdb→idb "flush", idb→hdb "EOD
+  merge", tp→crdb "pub", gw→crdb "rdb", gw→idb "idb", relabel rdb "RDB (writedown)".
+  Outputs needed: `arch/core.drawio.png`, `arch/intraday-writedown.drawio.png`,
+  `arch/composed.drawio.png`; then `mkdocs build --strict` passes; amend CLAUDE.md PNG-only rule.
+
+Next after that: Phase 4 query-scaling, 5 query-api, 6 batch-ingest, 7 dual-mode, 8, 9; delete
+`tick/`/`tick-x/` once `core + intraday-writedown` is accepted as tick-x parity.

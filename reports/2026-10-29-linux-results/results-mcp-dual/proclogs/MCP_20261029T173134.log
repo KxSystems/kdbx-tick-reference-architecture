@@ -1,0 +1,99 @@
+2026-10-29 17:31:35,145 - mcp_server.server - INFO - KDBConfig: self.db_config=KDBConfig(host='127.0.0.1', port=43897, username='', password=SecretStr(''), tls=False, timeout=1, retry=2, embedding_csv_path='src/mcp_server/utils/embeddings.csv', metric='CS', k=5)
+2026-10-29 17:31:35,145 - mcp_server.server - INFO - ServerConfig: self.mcp_config=ServerConfig(server_name='KDBX_MCP_Server', log_level='INFO', transport='streamable-http', port=38139, host='127.0.0.1')
+2026-10-29 17:31:35,150 - mcp_server.server - INFO - KDB-X MCP port availability check: SUCCESS - 127.0.0.1:38139 is available
+2026-10-29 17:31:38,347 - mcp_server.server - INFO - KDB-X connectivity check with 'tls=False': SUCCESS - 127.0.0.1:43897 is accessible. You are running KDB-X version: 5.0.20260501
+2026-10-29 17:31:38,347 - mcp_server.server - WARNING - KDB-X SQL interface check: NOT LOADED - kdbx_run_sql_query tool will be unavailable. Load via .s.init[] if needed.
+2026-10-29 17:31:38,347 - mcp_server.server - INFO - KDBX API layer check: SUCCESS - .api.query is available (looks like a GW process)
+2026-10-29 17:31:38,347 - mcp_server.server - INFO - KDBX search API check: SUCCESS - .api.searchVec is available (dual-mode attached); search tools will be registered
+2026-10-29 17:31:38,347 - mcp_server.server - WARNING - KDB-X AI Libs check: NOT LOADED - AI-powered tools (similarity_search, hybrid_search) will be disabled.
+2026-10-29 17:31:38,347 - mcp_server.server - WARNING - To enable AI tools, load the KDB-X AI libraries by running: .ai:use`kx.ai in your KDB-X Session and then restart the MCP server
+2026-10-29 17:31:38,348 - mcp_server.tools - INFO - ('==============================', 'Starting tool registration process', '==============================')
+2026-10-29 17:31:38,348 - mcp_server.tools - INFO - Discovered tool modules: ['kdbx_hybrid_search', 'kdbx_list_indexes', 'kdbx_meta', 'kdbx_query', 'kdbx_run_q_sql_query', 'kdbx_run_sql_query', 'kdbx_search', 'kdbx_search_content', 'kdbx_search_tokens', 'kdbx_sim_search']
+2026-10-29 17:31:38,348 - mcp_server.tools - INFO - Processing module: kdbx_hybrid_search
+2026-10-29 17:31:38,351 - mcp_server.tools - INFO - Registered tool: 'kdbx_hybrid_search' from module 'kdbx_hybrid_search'
+2026-10-29 17:31:38,351 - mcp_server.tools - INFO - Processing module: kdbx_list_indexes
+2026-10-29 17:31:38,352 - mcp_server.tools - INFO - Registered tool: 'kdbx_list_indexes' from module 'kdbx_list_indexes'
+2026-10-29 17:31:38,352 - mcp_server.tools - INFO - Processing module: kdbx_meta
+2026-10-29 17:31:38,353 - mcp_server.tools - INFO - Registered tool: 'kdbx_meta' from module 'kdbx_meta'
+2026-10-29 17:31:38,353 - mcp_server.tools - INFO - Processing module: kdbx_query
+2026-10-29 17:31:38,355 - mcp_server.tools - INFO - Registered tool: 'kdbx_query' from module 'kdbx_query'
+2026-10-29 17:31:38,355 - mcp_server.tools - INFO - Processing module: kdbx_run_q_sql_query
+2026-10-29 17:31:38,356 - mcp_server.tools - INFO - Registered tool: 'kdbx_run_q_sql_query' from module 'kdbx_run_q_sql_query'
+2026-10-29 17:31:38,356 - mcp_server.tools - INFO - Processing module: kdbx_run_sql_query
+2026-10-29 17:31:38,357 - mcp_server.tools - INFO - Registered tool: 'kdbx_run_sql_query' from module 'kdbx_run_sql_query'
+2026-10-29 17:31:38,357 - mcp_server.tools - INFO - Processing module: kdbx_search
+2026-10-29 17:31:38,358 - mcp_server.tools - INFO - Registered tool: 'kdbx_search' from module 'kdbx_search'
+2026-10-29 17:31:38,359 - mcp_server.tools - INFO - Processing module: kdbx_search_content
+2026-10-29 17:31:38,360 - mcp_server.tools - INFO - Registered tool: 'kdbx_search_content' from module 'kdbx_search_content'
+2026-10-29 17:31:38,361 - mcp_server.tools - INFO - Processing module: kdbx_search_tokens
+2026-10-29 17:31:38,362 - mcp_server.tools - INFO - Registered tool: 'kdbx_search_tokens' from module 'kdbx_search_tokens'
+2026-10-29 17:31:38,362 - mcp_server.tools - INFO - Processing module: kdbx_sim_search
+2026-10-29 17:31:38,363 - mcp_server.tools.kdbx_sim_search - INFO - AI Libs not available - skipping...
+2026-10-29 17:31:38,363 - mcp_server.tools - WARNING - Module 'kdbx_sim_search' returned no tools
+2026-10-29 17:31:38,363 - mcp_server.tools - INFO - ('==============================', 'Tools registration summary', '==============================')
+2026-10-29 17:31:38,363 - mcp_server.tools - INFO - Successfully registered: 9 tools
+2026-10-29 17:31:38,363 - mcp_server.tools - INFO - Failed modules: 0 - []
+2026-10-29 17:31:38,363 - mcp_server.tools - INFO - Skipped modules: 1 - ['kdbx_sim_search']
+2026-10-29 17:31:38,363 - mcp_server.tools - INFO - Registered tools: ['kdbx_hybrid_search', 'kdbx_list_indexes', 'kdbx_meta', 'kdbx_query', 'kdbx_run_q_sql_query', 'kdbx_run_sql_query', 'kdbx_search', 'kdbx_search_content', 'kdbx_search_tokens']
+2026-10-29 17:31:38,363 - mcp_server.tools - INFO - ============================================================
+2026-10-29 17:31:38,363 - mcp_server.server - INFO - Successfully registered 9 tools
+2026-10-29 17:31:38,363 - mcp_server.prompts - INFO - ('==============================', 'Starting prompt registration process', '==============================')
+2026-10-29 17:31:38,364 - mcp_server.prompts - INFO - Discovered prompt modules: ['kdbx_table_analysis']
+2026-10-29 17:31:38,364 - mcp_server.prompts - INFO - Processing module: kdbx_table_analysis
+2026-10-29 17:31:38,365 - mcp_server.prompts - INFO - Registered prompt: 'kdbx_table_analysis' from module 'kdbx_table_analysis'
+2026-10-29 17:31:38,365 - mcp_server.prompts - INFO - ('==============================', 'Prompt registration summary', '==============================')
+2026-10-29 17:31:38,365 - mcp_server.prompts - INFO - Successfully registered: 1 prompts
+2026-10-29 17:31:38,365 - mcp_server.prompts - INFO - Failed modules: 0 - []
+2026-10-29 17:31:38,365 - mcp_server.prompts - INFO - Skipped modules: 0 - []
+2026-10-29 17:31:38,365 - mcp_server.prompts - INFO - Registered prompts: ['kdbx_table_analysis']
+2026-10-29 17:31:38,365 - mcp_server.prompts - INFO - ============================================================
+2026-10-29 17:31:38,365 - mcp_server.server - INFO - Successfully registered 1 prompts
+2026-10-29 17:31:38,365 - mcp_server.resources - INFO - ('==============================', 'Starting resource registration process', '==============================')
+2026-10-29 17:31:38,365 - mcp_server.resources - INFO - Discovered resource modules: ['kdbx_analytics_guidance', 'kdbx_database_tables', 'kdbx_query_guidance', 'kdbx_schemas', 'kdbx_sql_query_guidance']
+2026-10-29 17:31:38,365 - mcp_server.resources - INFO - Processing module: kdbx_analytics_guidance
+2026-10-29 17:31:38,365 - mcp_server.resources - INFO - Registered resource: 'file://guidance/kdbx-content-analytics' from module 'kdbx_analytics_guidance'
+2026-10-29 17:31:38,365 - mcp_server.resources - INFO - Processing module: kdbx_database_tables
+2026-10-29 17:31:38,366 - mcp_server.resources - INFO - Registered resource: 'kdbx://tables' from module 'kdbx_database_tables'
+2026-10-29 17:31:38,366 - mcp_server.resources - INFO - Processing module: kdbx_query_guidance
+2026-10-29 17:31:38,366 - mcp_server.resources - INFO - Registered resource: 'file://guidance/kdbx-queries' from module 'kdbx_query_guidance'
+2026-10-29 17:31:38,366 - mcp_server.resources - INFO - Processing module: kdbx_schemas
+2026-10-29 17:31:38,367 - mcp_server.resources - INFO - Registered resource: 'kdbx://schemas' from module 'kdbx_schemas'
+2026-10-29 17:31:38,367 - mcp_server.resources - INFO - Processing module: kdbx_sql_query_guidance
+2026-10-29 17:31:38,367 - mcp_server.resources - INFO - Registered resource: 'file://guidance/kdbx-sql-queries' from module 'kdbx_sql_query_guidance'
+2026-10-29 17:31:38,367 - mcp_server.resources - INFO - ('==============================', 'Resource registration summary', '==============================')
+2026-10-29 17:31:38,367 - mcp_server.resources - INFO - Successfully registered: 5 resources
+2026-10-29 17:31:38,367 - mcp_server.resources - INFO - Failed modules: 0 - []
+2026-10-29 17:31:38,367 - mcp_server.resources - INFO - Skipped modules: 0 - []
+2026-10-29 17:31:38,367 - mcp_server.resources - INFO - Registered resources: ['file://guidance/kdbx-content-analytics', 'kdbx://tables', 'file://guidance/kdbx-queries', 'kdbx://schemas', 'file://guidance/kdbx-sql-queries']
+2026-10-29 17:31:38,367 - mcp_server.resources - INFO - ============================================================
+2026-10-29 17:31:38,367 - mcp_server.server - INFO - Successfully registered 5 resources
+2026-10-29 17:31:38,368 - mcp_server.server - INFO - Health routes registered: /health (liveness), /ready + /healthz (readiness: gateway reachable AND embedder resident), /metrics
+2026-10-29 17:31:41,814 - mcp_server.utils.embeddings - INFO - Loading SentenceTransformer (KDBX shared): sentence-transformers/all-MiniLM-L6-v2 kwargs={'trust_remote_code': True, 'truncate_dim': 384, 'device': 'cpu'}
+2026-10-29 17:31:41,821 - sentence_transformers.base.model - INFO - Loading SentenceTransformer model from sentence-transformers/all-MiniLM-L6-v2.
+Loading weights:   0%|          | 0/103 [00:00<?, ?it/s]Loading weights: 100%|██████████| 103/103 [00:00<00:00, 5963.74it/s]
+2026-10-29 17:31:41,945 - mcp_server.utils.embeddings - INFO - Loading AutoTokenizer (KDBX shared): sentence-transformers/all-MiniLM-L6-v2
+2026-10-29 17:31:41,975 - mcp_server.utils.embeddings - INFO - Preloaded KDBX shared dense model + tokenizer
+2026-10-29 17:31:41,975 - mcp_server.server - INFO - Starting KDBX_MCP_Server MCP Server with streamable-http transport
+INFO:     Started server process [39577]
+INFO:     Waiting for application startup.
+2026-10-29 17:31:41,981 - mcp.server.streamable_http_manager - INFO - StreamableHTTP session manager started
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:38139 (Press CTRL+C to quit)
+INFO:     127.0.0.1:34586 - "GET /health HTTP/1.1" 200 OK
+2026-10-29 17:31:42,411 - mcp.server.streamable_http_manager - INFO - Created new transport with session ID: d35415ad29f1457bb42ba142bbacc6c5
+INFO:     127.0.0.1:34602 - "POST /mcp HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34608 - "POST /mcp HTTP/1.1" 202 Accepted
+INFO:     127.0.0.1:34620 - "GET /mcp HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34634 - "POST /mcp HTTP/1.1" 200 OK
+2026-10-29 17:31:42,420 - mcp.server.lowlevel.server - INFO - Processing request of type ListToolsRequest
+INFO:     127.0.0.1:34648 - "POST /mcp HTTP/1.1" 200 OK
+2026-10-29 17:31:42,424 - mcp.server.lowlevel.server - INFO - Processing request of type ListPromptsRequest
+INFO:     127.0.0.1:34650 - "POST /mcp HTTP/1.1" 200 OK
+2026-10-29 17:31:42,427 - mcp.server.lowlevel.server - INFO - Processing request of type ListResourcesRequest
+2026-10-29 17:31:42,429 - mcp.server.streamable_http - INFO - Terminating session: d35415ad29f1457bb42ba142bbacc6c5
+INFO:     127.0.0.1:34658 - "DELETE /mcp HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+2026-10-29 17:31:43,687 - mcp.server.streamable_http_manager - INFO - StreamableHTTP session manager shutting down
+INFO:     Application shutdown complete.
+INFO:     Finished server process [39577]

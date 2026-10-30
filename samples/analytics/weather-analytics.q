@@ -32,10 +32,12 @@ weatherIdbQuery:{[t1;t2;s]
 weatherIdbREST:{weatherIdbQuery . value x[`arg]};
 
 // ── HDB query ───────────────────────────────────────────────────────────
+// kx.rest hands a malformed `d` literal over as a null date; .restgw.requireDate turns that
+// into a 400 instead of a 200 [] (core/utils/rest.q).
 // HDB partitions expose the partition key as virtual column `date`.
 
 weatherHdbQuery:{[d;t1;t2;s]
-    w:((=;`date;d);(within;`time;(t1;t2)));
+    w:((=;`date;.restgw.requireDate d);(within;`time;(t1;t2)));
     if[not null s; w:w,enlist (=;`sym;enlist s)];
     .restgw.query[`hdb; (?;`weather;w;0b;())]
  };

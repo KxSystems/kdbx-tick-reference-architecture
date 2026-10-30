@@ -1,0 +1,30 @@
+exit=0
+  Dual mode:        [model sentence-transformers/all-MiniLM-L6-v2, 384 dims, metric CS]
+  Doc ingest:       [INGEST on 36853, tokenize=1]
+Starting Tick Reference Architecture (core + query-api batch-ingest dual-mode doc-ingest)...
+  Config:           [/home/nsansone/tick-ref-test/tmp/core-e2e-90t7wsb0/env]
+  Secondaries:      [0]
+  Schema dir:       [/home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas]
+  Catalog:          [/home/nsansone/tick-ref-test/config/catalog.q]
+  Scale (-m):       [1]
+
+  Started TP           [33787]
+  Started RDB          [46057]
+  Started HDB          [46915]
+  Started FH           [51987]
+  Started RTE          [40829]
+  Started GW           [43381]
+  Started INGEST       [36853] -> GW:43381 HDB:46915
+
+Verifying processes...
+  [OK]   TP
+  [OK]   RDB
+  [OK]   HDB
+  [OK]   FH
+  [OK]   RTE
+  [OK]   GW
+  [OK]   INGEST
+  Waiting for a vector-capable HDB... ready.
+  Waiting for INGEST to answer .rag.ping... ready.
+
+Stack started. Logs: /home/nsansone/tick-ref-test/tmp/core-e2e-90t7wsb0/proclogs/startup.log

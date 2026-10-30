@@ -1,0 +1,417 @@
+# components/deploy/k8s/helm/kdbx-tick/values.yaml — the stack on Kubernetes, one block per component.
+#
+# The core (TP, RDB, HDB, FH, RTE, GW) is always rendered. Every component is behind
+# components.<name>.enabled — the ONE on/off switch per component, exactly the `startup.sh -c`
+# list expressed as values. The detailed blocks below (tripletCount/vectorHdbCount, cuvs,
+# ingest, mcp, restGw, batchLoad, enrichJob, ingestCron, intradayWritedown) are that
+# component's settings and take effect only when it is enabled; they carry no second `enabled`
+# of their own. The `enabled` keys that remain are optional pieces WITHIN a component: restGw
+# (REST adapters, query-scaling), enrichJob / batchLoad / ingestCron (one-shot and scheduled
+# jobs), and the per-feature probes/gpu/autoscaling toggles.
+# Dependencies are not resolved for you: dual-mode needs query-api + batch-ingest, gpu and
+# doc-ingest need dual-mode, mcp needs query-api (the chart fails the render otherwise).
+components:
+  intradayWritedown:
+    enabled: false
+  queryScaling:
+    enabled: false
+  queryApi:
+    enabled: true
+  batchIngest:
+    enabled: true
+  dualMode:
+    enabled: false
+  gpu:
+    enabled: false
+  docIngest:
+    enabled: false
+  mcp:
+    enabled: false
+
+# Trusted files baked into the images (or mounted at the same paths): the deployment catalog and
+# the schema directory. The dual-mode schemas are appended automatically when that component is
+# enabled (SCHEMA_DIR is a colon-separated list).
+qConfig:
+  catalogFile: /opt/ra/config/catalog.q
+  schemaDir: /opt/ra/samples/schemas
+  rteEnrichFile: /opt/ra/samples/enrichments/enrich-sample.q
+  analyticsDir: /opt/ra/samples/analytics
+  fhAnalyticsDir: /opt/ra/samples/data/fh-analytics
+  fhTimerMs: 60000
+  queryTimeoutSecs: 30
+
+image:                                # every q process (components/deploy/docker/core.Dockerfile)
+  repository: kdbx-tick
+  tag: dev
+  pullPolicy: IfNotPresent
+mcpImage:                             # components/deploy/docker/mcp.Dockerfile
+  repository: kdbx-tick-mcp
+  tag: dev
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+clusterDomain: cluster.local
+license:
+  secretName: kdbx-tick-license       # kubectl create secret generic ... --from-file=k4.lic
+securityContext:
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+
+# Embedding geometry shared by dual-mode (HDB indexes), doc-ingest, the enrichment job and the
+# MCP server: producer and query side must agree. The default is the small CPU-friendly model
+# the components ship with; change every field together.
+embed:
+  model: sentence-transformers/all-MiniLM-L6-v2
+  dims: 384
+  metric: CS
+  queryPrefix: ""
+  passagePrefix: ""
+
+# ── intraday-writedown ───────────────────────────────────────────────────
+intradayWritedown:
+  flushIntervalMin: 5
+  storage:                            # IDB_DIR: int-partitions shared by RDB (writer), IDB and CHAINED_RDB (readers)
+    hostPath: /var/lib/kdbx-tick/idb
+    create: true
+    claimName: kdbx-tick-idb
+    storageClassName: efs-sc
+    accessModes: [ReadWriteMany]
+    size: 20Gi
+
+# ── query-scaling ────────────────────────────────────────────────────────
+tripletCount: 2                       # worker triplets (rdb-replica / hdb-replica / qp)
+queryScaling:
+  reqTimeoutSecs: 45                  # GW -reqTimeout
+  maxQueueDepth: 100                  # QR MAX_QUEUE_DEPTH
+restGw:                               # REST adapters (query-scaling)
+  enabled: true
+  replicas: 1
+  service:
+    type: NodePort                    # ClusterIP when fronting with ingress
+    port: 5019
+    nodePort: 30519
+
+# ── dual-mode ────────────────────────────────────────────────────────────
+vectorHdbCount: 1                     # with queryScaling: the first N worker HDBs hold the indexes (HDB_0 writes)
+searchReadyTimeoutSeconds: 600
+hnsw:
+  m: ""
+  efConstruction: ""
+  efSearch: ""
+enrichJob:                            # one-shot Job (components/deploy/docker/enrich.Dockerfile)
+  enabled: false
+  image:
+    repository: kdbx-tick-enrich
+    tag: dev
+    pullPolicy: IfNotPresent
+  hostPathFile: ""                    # ENRICH_INPUT source, single CSV
+  date: ""                            # ENRICH_DATE
+  hostPathDir: ""                     # ENRICH_INPUT_DIR source
+  mode: append
+  maxTokens: 8000
+  fake: false
+  reuse: false
+  extraArgs: ""
+  keep: false
+  rebuild: false
+  scratch:
+    create: true
+    claimName: kdbx-tick-enrich-scratch
+    storageClassName: efs-sc
+    accessModes: [ReadWriteMany]
+    size: 20Gi
+  gpu:
+    enabled: false
+    count: 1
+    runtimeClassName: nvidia
+    nodeSelector: {}
+    tolerations: []
+  hfCache:
+    mode: emptyDir
+    sizeLimit: 6Gi
+    hostPath: /srv/kdbx-tick/cache/huggingface
+    claimName: kdbx-tick-hf-cache
+  reload:
+    force: false
+    concurrency: 2
+    staggerSecs: 0
+
+# ── gpu ──────────────────────────────────────────────────────────────────
+cuvs:                                 # settings of the gpu component (components.gpu.enabled is the switch)
+  hdbCount: 1                         # with queryScaling: how many vector worker HDBs are designated (one GPU each)
+  image:                              # components/deploy/docker/gpu.Dockerfile
+    repository: kdbx-tick-gpu
+    tag: dev
+  indexHome: /opt/ra/app/cagra
+  storage:
+    hostPath: /var/lib/kdbx-tick/cagra
+    create: true
+    claimName: kdbx-tick-cagra
+    storageClassName: efs-sc
+    accessModes: [ReadWriteMany]
+    size: 10Gi
+  gpuCount: 1
+  libPath: /opt/kx/cuvs-libs          # CUVS_LIB_PATH (a directory; injected into the HDB's q only)
+  runtimeClassName: nvidia
+  nodeSelector: {}
+  tolerations: []
+  gpuId: "0"
+  indexName: cagra0
+  buildAlgo: IVF_PQ
+  insBatch: "250000"
+  graphDegree: "0"
+  intGraphDegree: "0"
+  nnDescentNiter: "0"
+  ompThreads: "8"
+  ompPlaces: cores
+  ompProcBind: spread
+
+# ── doc-ingest ───────────────────────────────────────────────────────────
+ingest:                               # settings of the doc-ingest component (components.docIngest.enabled is the switch)
+  replicas: 1
+  port: 5020
+  image:                              # components/deploy/docker/ingest.Dockerfile
+    repository: kdbx-tick-ingest
+    tag: dev
+    pullPolicy: IfNotPresent
+  tokenize: true                      # INGEST_TOKENIZE — false = dense-only
+  service:
+    type: ClusterIP
+  networkPolicy:
+    enabled: true
+    ingestorNamespace: nv-ingest
+  nodeSelector: {}
+  tolerations: []
+
+# ── mcp ──────────────────────────────────────────────────────────────────
+mcp:                                  # settings of the mcp component (components.mcp.enabled is the switch)
+  toonOutput: true
+  hfCache:
+    mode: emptyDir
+    sizeLimit: 6Gi
+    hostPath: /srv/kdbx-tick/cache/huggingface
+    create: true
+    claimName: kdbx-tick-hf-cache
+    storageClassName: efs-sc
+    accessModes: [ReadWriteMany]
+    size: 6Gi
+  env: {}                             # extra/override env for the MCP container
+  strategy:
+    maxUnavailable: 1
+    maxSurge: 1
+  gpu:
+    enabled: false
+    count: 1
+    exclusive: false
+    runtimeClassName: nvidia
+    nodeSelector: {}
+    tolerations: []
+  service:
+    type: NodePort
+    port: 8000
+    nodePort: 30800
+  probes:
+    enabled: true
+    startup:
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 60
+    liveness:
+      periodSeconds: 15
+      timeoutSeconds: 5
+      failureThreshold: 4
+    readiness:
+      periodSeconds: 10
+      timeoutSeconds: 3
+      failureThreshold: 3
+
+# ── batch-ingest ─────────────────────────────────────────────────────────
+batchLoad:                            # one-shot Job
+  enabled: false
+  table: ""                           # TABLE (required)
+  date: ""                            # LOAD_DATE (required)
+  mode: append                        # append | overwrite
+  delimiter: ","
+  colMap: ""
+  symVal: ""
+  rebuild: false
+  hostPathFile: ""
+  reload:
+    force: false
+    concurrency: 2
+    staggerSecs: 0
+ingestCron:                           # nightly: fetch a CSV, batch-load it, (dual-mode) enrich it, refresh the HDBs
+  enabled: false
+  schedule: "30 2 * * *"
+  timeZone: Etc/UTC
+  startingDeadlineSeconds: 3600
+  activeDeadlineSeconds: 21600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  table: content
+  mode: append
+  delimiter: ","
+  colMap: ""
+  symVal: ""
+  epochUnit: ""
+  rebuild: false
+  source:
+    mode: s3
+    awsCliImage: public.ecr.aws/aws-cli/aws-cli:latest
+    bucket: ""                        # REQUIRED when enabled with source.mode=s3 (the render fails otherwise)
+    prefix: content
+    filenamePattern: "content_{DATE}.csv"
+    filenameDateFormat: "%Y%m%d"
+    dateOffset: "yesterday"
+    workSizeLimit: 20Gi
+  enrich:
+    enabled: true                     # requires components.dualMode.enabled
+    gpu:
+      enabled: false
+      count: 1
+      runtimeClassName: nvidia
+      nodeSelector: {}
+      tolerations: []
+
+# ── Storage ──────────────────────────────────────────────────────────────
+storage:
+  mode: hostPath                      # hostPath (single node) | pvc (RWX class, multi-node)
+  tplogs:
+    hostPath: /var/lib/kdbx-tick/tplogs
+    create: true
+    claimName: kdbx-tick-tplogs
+    storageClassName: efs-sc
+    accessModes: [ReadWriteMany]
+    size: 5Gi
+  hdb:
+    hostPath: /var/lib/kdbx-tick/hdb
+    create: true
+    claimName: kdbx-tick-hdb
+    storageClassName: efs-sc          # fsx-sc recommended for HDB read latency
+    accessModes: [ReadWriteMany]
+    size: 50Gi
+
+# ── Edge, observability, hardening ───────────────────────────────────────
+ingress:
+  enabled: false
+  className: alb
+  annotations: {}
+  restGw:
+    host: ""
+    path: /
+    pathType: Prefix
+  mcp:
+    host: ""
+    path: /
+    pathType: Prefix
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+observability:
+  metrics:
+    enabled: true
+    prefix: kdbx_
+    annotations: true
+  logging:
+    stdout: true
+    file: false
+  probes:
+    enabled: true
+    liveness:
+      periodSeconds: 15
+      timeoutSeconds: 5
+      failureThreshold: 4
+    readiness:
+      enabled: true
+      periodSeconds: 10
+      timeoutSeconds: 3
+      failureThreshold: 3
+    startup:
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 30
+    overrides:
+      hdb:
+        startup:
+          failureThreshold: 120
+      hdb-replica:
+        startup:
+          failureThreshold: 120
+      rdb:
+        startup:
+          failureThreshold: 90
+      rdb-replica:
+        startup:
+          failureThreshold: 90
+  podMonitors:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    labels: {}
+  prometheusRule:
+    enabled: false
+    labels: {}
+    searchNotRoutableFor: 20m
+    refreshStaleSeconds: 93600
+    heapGapBytes: 8589934592
+  grafanaDashboards:
+    enabled: false
+    sidecarLabel: grafana_dashboard
+    sidecarLabelValue: "1"
+  runbookUrl: https://example.com/your-org/kdbx-tick/blob/main/components/deploy/README.md
+tls:
+  mesh:
+    enabled: false
+    mode: "2"                         # TLS_MODE: 1 mixed, 2 TLS-only
+    host: ""                          # leave empty on k8s (per-pod DNS names)
+    secretName: kdbx-tick-mesh-tls
+    mountPath: /opt/ra/tls
+    certificate:
+      create: false
+      duration: 2160h
+      renewBefore: 360h
+      keyAlgorithm: ECDSA
+      keySize: 256
+      issuerRef:
+        name: kdbx-tick-ca
+        kind: ClusterIssuer
+        group: cert-manager.io
+      extraDnsNames: []
+gracefulShutdown:
+  terminationGracePeriodSeconds: 60
+autoscaling:
+  restGw:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 8
+    targetCPUUtilizationPercentage: 70
+    behavior: {}
+  mcp:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
+    scaleUpStabilizationSeconds: 300
+    scaleDownStabilizationSeconds: 900
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+topologySpread:
+  enabled: false
+  topologyKey: topology.kubernetes.io/zone
+  maxSkew: 1
+  whenUnsatisfiable: ScheduleAnyway
+networkPolicy:
+  enabled: false
+  monitoringNamespaces: [monitoring, kube-system]
+  ingressControllerNamespaces: [kube-system]
+  restGwAllowedCidrs: []
+  mcpAllowedCidrs: []
+  egress:
+    enabled: false
+    allowedCidrs: []
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

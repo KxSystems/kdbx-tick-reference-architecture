@@ -1,0 +1,12 @@
+2026.10.28D20:15:03.321558284 info PID[79685] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.28D20:15:03.321970571 info PID[79685] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/intraday-writedown/src/catalog-ext.q]
+2026.10.28D20:15:03.322153084 info PID[79685] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb idb, 3 streaming, 3 partitioned, 1 staging
+2026.10.28D20:15:03.322188375 info PID[79685] HOST[ip-10-216-208-153] Initializing RDB
+2026.10.28D20:15:03.322234406 info PID[79685] HOST[ip-10-216-208-153] RDB role [chained]
+2026.10.28D20:15:03.322726845 info PID[79685] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/intraday-writedown/src/rdb-chained.q]
+2026.10.28D20:15:03.322941238 info PID[79685] HOST[ip-10-216-208-153] Chained (query) role | sheds to the writedown watermark at :/home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/idb/.watermark
+2026.10.28D20:15:03.325529934 info PID[79685] HOST[ip-10-216-208-153] Connected to TP at port [56421]
+2026.10.28D20:15:03.326281357 info PID[79685] HOST[ip-10-216-208-153] RDB successfully initialized on port [60925] HDB location [/home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/hdb]
+2026.10.28D20:15:05.307509887 info PID[79685] HOST[ip-10-216-208-153] Running .u.end for 2026.10.28
+2026.10.28D20:15:05.307552467 info PID[79685] HOST[ip-10-216-208-153] EOD (chained): clearing memory — writedown is owned by the writedown RDB
+2026.10.28D20:15:10.525079319 warn PID[79685] HOST[ip-10-216-208-153] Lost connection to TP

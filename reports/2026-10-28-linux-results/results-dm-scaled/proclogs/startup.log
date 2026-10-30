@@ -1,0 +1,30 @@
+2026.10.28D20:22:09.171339138 info PID[89616] HOST[ip-10-216-208-153] QR started using command:	 q /home/nsansone/tick-ref-test/components/query-scaling/src/qr.q -p 45995 -s 0 -procName QR
+2026.10.28D20:22:09.282150909 info PID[89627] HOST[ip-10-216-208-153] TP started using command:	 q /home/nsansone/tick-ref-test/core/src/tick.q -p 37735 -schemaDir /home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-2zoocknw/tplogs -s 0 -procName TP
+2026.10.28D20:22:09.294383459 info PID[89641] HOST[ip-10-216-208-153] HDB started using command:	 q /home/nsansone/tick-ref-test/core/src/hdb.q -p 36885 -T 60 -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2zoocknw/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas -s 0 -procName HDB
+2026.10.28D20:22:09.304039982 info PID[89648] HOST[ip-10-216-208-153] FH started using command:	 q /home/nsansone/tick-ref-test/core/src/fh.q -p 39393 -tpPort 37735 -fhDir /home/nsansone/tick-ref-test/samples/data/fh-analytics -fhTimer 1000 -s 0 -procName FH
+2026.10.28D20:22:09.310147762 info PID[89660] HOST[ip-10-216-208-153] RTE started using command:	 q /home/nsansone/tick-ref-test/core/src/rte.q -p 54729 -tpPort 37735 -schemaDir /home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas -enrichFile /home/nsansone/tick-ref-test/samples/enrichments/enrich-sample.q -s 0 -procName RTE
+2026.10.28D20:22:09.321565067 info PID[89669] HOST[ip-10-216-208-153] GW started using command:	 q /home/nsansone/tick-ref-test/core/src/gw.q -p 60323 -rdbPort 40037 -hdbPort 36885 -analyticsDir /home/nsansone/tick-ref-test/samples/analytics -noRest 1 -s 0 -qrPort 45995 -reqTimeout 90 -procName GW
+2026.10.28D20:22:09.337341331 info PID[89693] HOST[ip-10-216-208-153] HDB_0 started using command:	 q /home/nsansone/tick-ref-test/core/src/hdb.q -p 42960 -T 60 -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2zoocknw/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas -s 0 -buildIndex 1 -vectorWriter 1 -procName HDB_0
+2026.10.28D20:22:09.345832873 info PID[89706] HOST[ip-10-216-208-153] QP_0 started using command:	 q /home/nsansone/tick-ref-test/components/query-scaling/src/qp.q -p 42961 -T 60 -qrPort 45995 -gwPort 60323 -rdbPort 42959 -hdbPort 42960 -s 0 -procName QP_0
+2026.10.28D20:22:09.369434857 info PID[89732] HOST[ip-10-216-208-153] HDB_1 started using command:	 q /home/nsansone/tick-ref-test/core/src/hdb.q -p 42963 -T 60 -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2zoocknw/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas -s 0 -buildIndex 1 -procName HDB_1
+2026.10.28D20:22:09.374609680 info PID[89743] HOST[ip-10-216-208-153] QP_1 started using command:	 q /home/nsansone/tick-ref-test/components/query-scaling/src/qp.q -p 42964 -T 60 -qrPort 45995 -gwPort 60323 -rdbPort 42962 -hdbPort 42963 -s 0 -procName QP_1
+2026.10.28D20:22:09.401549254 info PID[89764] HOST[ip-10-216-208-153] REST_GW_0 started using command:	 q /home/nsansone/tick-ref-test/components/query-scaling/src/rest-gw.q -p rp,55257 -gwPort 60323 -analyticsDir /home/nsansone/tick-ref-test/samples/analytics -s 0 -procName REST_GW_0
+
+  ai_utilities.q loaded – KDB.AI-style API over KDB-X AI libs
+  Namespace: .aiu   |   Data root: :/home/nsansone/tick-ref-test/tmp/core-e2e-2zoocknw/aiu/HDB_0
+  Quick start:
+    .aiu.quickCreate[`docs; 384; `CS]
+    .aiu.quickInsert[`docs; til 100; {384?1e} each til 100]
+    .aiu.quickSearch[`docs; 384?1e; 5]
+
+
+  ai_utilities.q loaded – KDB.AI-style API over KDB-X AI libs
+  Namespace: .aiu   |   Data root: :/home/nsansone/tick-ref-test/tmp/core-e2e-2zoocknw/aiu/HDB_1
+  Quick start:
+    .aiu.quickCreate[`docs; 384; `CS]
+    .aiu.quickInsert[`docs; til 100; {384?1e} each til 100]
+    .aiu.quickSearch[`docs; 384?1e; 5]
+
+2026.10.28D20:22:10.292223628 info PID[89634] HOST[ip-10-216-208-153] RDB started using command:	 q /home/nsansone/tick-ref-test/core/src/rdb.q -p 40037 -T 60 -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-2zoocknw/tplogs -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2zoocknw/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas -tpPort 37735 -hdbPort 36885 42960 42963 -role leader -s 0 -procName RDB
+2026.10.28D20:22:10.335146159 info PID[89686] HOST[ip-10-216-208-153] RDB_0 started using command:	 q /home/nsansone/tick-ref-test/core/src/rdb.q -p 42959 -T 60 -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-2zoocknw/tplogs -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2zoocknw/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas -tpPort 37735 -hdbPort 42960 -role follower -s 0 -procName RDB_0
+2026.10.28D20:22:10.362924978 info PID[89723] HOST[ip-10-216-208-153] RDB_1 started using command:	 q /home/nsansone/tick-ref-test/core/src/rdb.q -p 42962 -T 60 -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-2zoocknw/tplogs -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-2zoocknw/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas -tpPort 37735 -hdbPort 42963 -role follower -s 0 -procName RDB_1

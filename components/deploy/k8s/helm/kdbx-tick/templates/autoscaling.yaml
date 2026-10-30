@@ -1,0 +1,87 @@
+{{/*
+── HorizontalPodAutoscalers ──────────────────────────────────────────────────
+ONLY rest-gw and mcp are autoscaled, and that is a design constraint rather
+than an omission.
+
+The query triplet MUST NOT be HPA-driven. QP_i is bound to RDB_i and HDB_i by
+the triplet contract, so scaling QP without its paired databases breaks the
+pairing, and CPU on a QP is a poor proxy for the capacity decision anyway — a
+QP is mostly waiting on its DBs. Worse, a vector HDB pays a full HNSW + BM25
+build on every new replica, so an autoscaler reacting to a load spike would add
+pods that consume CPU and RAM for minutes before serving anything, deepening the
+spike it was meant to relieve. Triplet scaling stays a deliberate operator
+action (`helm upgrade --set tripletCount=N`), driven by QR queue depth.
+See CONTAINERIZATION.md §8.
+
+rest-gw and mcp are safe because both are stateless adapters: rest-gw holds
+nothing but a sync handle to GW, and mcp holds a pykx handle plus a
+read-only model cache.
+
+Requires metrics-server in the cluster (aws/autoscaling.tf installs it).
+Without it these objects exist but report `<unknown>` targets and never scale —
+silently, which is the usual way an HPA disappoints.
+*/}}
+{{- if and (and .Values.components.queryScaling.enabled .Values.restGw.enabled) .Values.autoscaling.restGw.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: rest-gw
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: rest-gw
+  minReplicas: {{ .Values.autoscaling.restGw.minReplicas }}
+  maxReplicas: {{ .Values.autoscaling.restGw.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.restGw.targetCPUUtilizationPercentage }}
+  {{- with .Values.autoscaling.restGw.behavior }}
+  behavior:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- if and .Values.components.mcp.enabled .Values.autoscaling.mcp.enabled }}
+{{- if .Values.mcp.gpu.enabled }}
+{{- if .Values.mcp.gpu.exclusive }}
+{{- fail "autoscaling.mcp.enabled with mcp.gpu.enabled+exclusive cannot work: nvidia.com/gpu is a limits-only, non-overcommittable extended resource, so every replica beyond the first stays Pending. Enable device-plugin time-slicing and set mcp.gpu.exclusive=false, or leave the MCP at one replica." }}
+{{- end }}
+{{- end }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: mcp
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: mcp
+  minReplicas: {{ .Values.autoscaling.mcp.minReplicas }}
+  maxReplicas: {{ .Values.autoscaling.mcp.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.mcp.targetCPUUtilizationPercentage }}
+  behavior:
+    scaleUp:
+      # A new MCP pod loads ~2.5GB of nemotron weights before it can serve, so
+      # scaling up fast just queues cold pods. stabilizationWindow keeps the
+      # autoscaler from stacking replicas while the previous one is still
+      # warming — and the model load is why scaleDown is deliberately slow too:
+      # discarding a warm pod is expensive to undo.
+      stabilizationWindowSeconds: {{ .Values.autoscaling.mcp.scaleUpStabilizationSeconds }}
+    scaleDown:
+      stabilizationWindowSeconds: {{ .Values.autoscaling.mcp.scaleDownStabilizationSeconds }}
+{{- end }}

@@ -1,0 +1,177 @@
+{{/*
+── NetworkPolicies ───────────────────────────────────────────────────────────
+Namespace-wide default-deny plus the narrow allows the stack actually needs.
+OFF by default: a NetworkPolicy is only enforced if the CNI implements it, and
+on a CNI that does not (or a cluster where it is not enabled) these objects
+apply cleanly and protect nothing — which is worse than not having them, because
+they read as protection. Turn this on only where you have confirmed enforcement.
+EKS with the VPC CNI needs `ENABLE_NETWORK_POLICY=true` on the aws-node addon.
+
+TWO WAYS THIS BITES IF YOU ENABLE IT CARELESSLY:
+
+1. A default-deny-ingress silently kills METRICS SCRAPING, because Prometheus
+   lives in another namespace. The `allow-monitoring` policy below exists for
+   exactly that, and its namespace has to match wherever your collector runs
+   (kube-system for the AWS-managed AMP scraper, monitoring for
+   kube-prometheus-stack). Get it wrong and every target goes down at once,
+   which looks like a cluster outage rather than a policy mistake.
+
+2. Egress policy is a separate opt-in and defaults off, because this stack's
+   egress is broader than it looks: DNS, S3 and ECR for the ingest Jobs, AMP
+   remote_write, Secrets Manager via External Secrets, and the STS endpoint for
+   every IRSA token exchange. A default-deny-egress without all of those
+   produces failures that surface minutes later and nowhere near the cause.
+*/}}
+{{- if .Values.networkPolicy.enabled }}
+# Baseline: deny all ingress to every pod in the namespace, then add back.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dual-mode-default-deny-ingress
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# The stack is a mesh of q-IPC peers — GW→QR→QP→RDB/HDB, RDB→TP, MCP→GW — all
+# within this namespace. Allowing intra-namespace wholesale is deliberate:
+# enumerating each hop would be a second copy of the topology to keep in sync
+# with query.yaml, and it would not gain much, since a hostile pod inside this
+# namespace has already lost you the game.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dual-mode-allow-intra-namespace
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+---
+# Metrics scraping and kubelet probes. Probes come from the node, not a pod, so
+# they are NOT covered by a namespaceSelector — but they are also exempt from
+# NetworkPolicy on every CNI worth using, since the kubelet talks to the pod IP
+# directly on the node. The namespaces here are for the metrics collector.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dual-mode-allow-monitoring
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range $ns := .Values.networkPolicy.monitoringNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $ns }}
+        {{- end }}
+{{- if (and .Values.components.queryScaling.enabled .Values.restGw.enabled) }}
+---
+# REST_GW is reached through the ingress controller (ALB target-type: ip means
+# the ALB talks to the pod IP directly, from outside the cluster — hence the
+# ipBlock rather than a namespaceSelector on the controller).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dual-mode-allow-rest-gw
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  podSelector: { matchLabels: { app: rest-gw } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range $cidr := .Values.networkPolicy.restGwAllowedCidrs }}
+        - ipBlock: { cidr: {{ $cidr | quote }} }
+        {{- end }}
+        {{- range $ns := .Values.networkPolicy.ingressControllerNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $ns }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 5017
+{{- end }}
+{{- if (and .Values.components.mcp.enabled .Values.mcp.enabled) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dual-mode-allow-mcp
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  podSelector: { matchLabels: { app: mcp } }
+  policyTypes: [Ingress]
+  ingress:
+    # Built as an explicit list, THEN toYaml'd — never a bare `from:` with a
+    # possibly-empty range underneath. A k8s NetworkPolicy `from` that renders
+    # as `null`/absent means "match ALL sources" (the opposite of deny-all);
+    # only an explicit `from: []` denies. Deliberately NO
+    # ingressControllerNamespaces entry (unlike rest-gw below) — an in-cluster
+    # ingress-controller pod is never a legitimate source for MCP traffic
+    # (AgentCore reaches in over PrivateLink/VPC peering, from an IP outside
+    # the cluster's pod network, which only an ipBlock can match). That
+    # namespaceSelector previously let anything in the listed namespaces
+    # (kube-system by default) reach MCP even with mcpAllowedCidrs left
+    # empty — silently breaking the "empty = deny-all" invariant this file's
+    # own comment above, and K8S_TODO.md D11, both document as the design.
+    {{- $mcpPeers := list }}
+    {{- range $cidr := .Values.networkPolicy.mcpAllowedCidrs }}
+    {{- $mcpPeers = append $mcpPeers (dict "ipBlock" (dict "cidr" $cidr)) }}
+    {{- end }}
+    - from:
+        {{- toYaml $mcpPeers | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 8000
+{{- end }}
+{{- if .Values.networkPolicy.egress.enabled }}
+{{- if not .Values.networkPolicy.egress.allowedCidrs }}
+{{- fail "networkPolicy.egress.enabled is true but networkPolicy.egress.allowedCidrs is empty — this renders WITHOUT failing (the AWS-API egress `to:` block below is just skipped), producing a release that deploys cleanly and then fails S3/ECR pulls, every IRSA STS exchange, and Secrets Manager access, which reads exactly like an unrelated outage. Set allowedCidrs before enabling egress." }}
+{{- end }}
+---
+# Egress allowlist. See the header note — this is the policy most likely to
+# cause a delayed, confusing failure, so every entry below is load-bearing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dual-mode-egress
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    # Intra-namespace q-IPC mesh.
+    - to:
+        - podSelector: {}
+    # DNS. Without this nothing resolves and every peer dial fails at once.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    {{- with .Values.networkPolicy.egress.allowedCidrs }}
+    # AWS API surface reached over VPC endpoints or NAT: S3 + ECR (image layers
+    # and the ingest Jobs' source CSVs), STS (every IRSA token exchange),
+    # Secrets Manager (External Secrets), AMP remote_write, CloudWatch Logs.
+    - to:
+        {{- range $cidr := . }}
+        - ipBlock: { cidr: {{ $cidr | quote }} }
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: 443 }
+    {{- end }}
+{{- end }}
+{{- end }}

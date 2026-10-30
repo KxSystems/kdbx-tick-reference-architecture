@@ -1,0 +1,7 @@
+2026.10.29D17:30:25.805775377 info PID[37984] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:30:25.808370779 info PID[37984] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.29D17:30:25.808428400 info PID[37984] HOST[ip-10-216-208-153] Initializing RDB
+2026.10.29D17:30:25.808478411 info PID[37984] HOST[ip-10-216-208-153] RDB role [leader]
+2026.10.29D17:30:25.810063869 info PID[37984] HOST[ip-10-216-208-153] Connected to TP at port [53589]
+2026.10.29D17:30:25.816810959 info PID[37984] HOST[ip-10-216-208-153] RDB successfully initialized on port [43769] HDB location [/home/nsansone/tick-ref-test/tmp/core-e2e-uii1qsvy/hdb]
+2026.10.29D17:31:04.534872359 warn PID[37984] HOST[ip-10-216-208-153] Lost connection to TP

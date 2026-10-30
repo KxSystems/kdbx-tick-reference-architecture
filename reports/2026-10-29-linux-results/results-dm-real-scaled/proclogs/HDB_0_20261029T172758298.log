@@ -1,0 +1,38 @@
+2026.10.29D17:27:58.303441141 info PID[32717] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:27:58.303997164 info PID[32717] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/catalog-ext.q]
+2026.10.29D17:27:58.304212659 info PID[32717] HOST[ip-10-216-208-153] Deployment catalog valid: 6 table(s), tiers rdb hdb, 3 streaming, 5 partitioned, 1 staging
+2026.10.29D17:27:58.304251930 info PID[32717] HOST[ip-10-216-208-153] Initializing HDB
+2026.10.29D17:27:58.304380803 info PID[32717] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
+2026.10.29D17:27:58.304673790 info PID[32717] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/components/dual-mode/schemas]: ,`dual-mode-schemas.q
+2026.10.29D17:27:58.305176892 info PID[32717] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/hdb-ext.q]
+2026.10.29D17:27:58.420092277 info PID[32717] HOST[ip-10-216-208-153] Loaded ai_utilities from [/home/nsansone/tick-ref-test/components/dual-mode/utils/ai_utilities.q]
+2026.10.29D17:27:58.420188880 info PID[32717] HOST[ip-10-216-208-153] No persisted vectors index on disk; building
+2026.10.29D17:27:58.425026704 info PID[32717] HOST[ip-10-216-208-153] No vectors rows yet — index empty but ready
+2026.10.29D17:27:58.425097826 info PID[32717] HOST[ip-10-216-208-153] No persisted BM25 index found
+2026.10.29D17:27:58.425117606 info PID[32717] HOST[ip-10-216-208-153] Persisted BM25 index missing or stale; rebuilding
+2026.10.29D17:27:58.425143387 info PID[32717] HOST[ip-10-216-208-153] No indexable vectors.tokens rows yet
+2026.10.29D17:27:58.426448798 info PID[32717] HOST[ip-10-216-208-153] HDB successfully initialized. Loaded tables [`content`energy`vectors`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-fuo7v7cn/hdb]
+2026.10.29D17:28:02.684481348 info PID[32717] HOST[ip-10-216-208-153] Query timeout disarmed (was 60 s) at the request of handle 8
+2026.10.29D17:28:02.684667282 info PID[32717] HOST[ip-10-216-208-153] Reloading HDB from disk (mode=incr)
+2026.10.29D17:28:02.684880277 info PID[32717] HOST[ip-10-216-208-153] No indexable vectors.tokens rows yet
+2026.10.29D17:28:02.686217609 info PID[32717] HOST[ip-10-216-208-153] HDB reloaded (mode=incr). Tables [`content`energy`vectors`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-fuo7v7cn/hdb]
+2026.10.29D17:28:02.686363432 info PID[32717] HOST[ip-10-216-208-153] Query timeout restored to 60 s
+2026.10.29D17:28:08.705306178 info PID[32717] HOST[ip-10-216-208-153] Query timeout disarmed (was 60 s) at the request of handle 8
+2026.10.29D17:28:08.705439011 info PID[32717] HOST[ip-10-216-208-153] Reloading HDB from disk (mode=incr)
+2026.10.29D17:28:08.718498531 info PID[32717] HOST[ip-10-216-208-153] Incremental HNSW insert: 17 rows (total indexed 17)
+2026.10.29D17:28:08.719317901 info PID[32717] HOST[ip-10-216-208-153] Built vectors BM25 index: 17 rows k=1.25 b=0.75
+2026.10.29D17:28:08.721341289 info PID[32717] HOST[ip-10-216-208-153] Persisted BM25 index: 17 rows
+2026.10.29D17:28:08.722289011 info PID[32717] HOST[ip-10-216-208-153] HDB reloaded (mode=incr). Tables [`content`energy`vectors`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-fuo7v7cn/hdb]
+2026.10.29D17:28:08.722438245 info PID[32717] HOST[ip-10-216-208-153] Query timeout restored to 60 s
+2026.10.29D17:28:21.832758057 info PID[32717] HOST[ip-10-216-208-153] Query timeout disarmed (was 60 s) at the request of handle 8
+2026.10.29D17:28:21.832905150 info PID[32717] HOST[ip-10-216-208-153] Reloading HDB from disk (mode=incr)
+2026.10.29D17:28:21.833448733 info PID[32717] HOST[ip-10-216-208-153] No new indexable vectors.tokens rows
+2026.10.29D17:28:21.834541329 info PID[32717] HOST[ip-10-216-208-153] HDB reloaded (mode=incr). Tables [`content`energy`vectors`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-fuo7v7cn/hdb]
+2026.10.29D17:28:21.834699112 info PID[32717] HOST[ip-10-216-208-153] Query timeout restored to 60 s
+2026.10.29D17:28:27.748877499 info PID[32717] HOST[ip-10-216-208-153] Query timeout disarmed (was 60 s) at the request of handle 8
+2026.10.29D17:28:27.749034303 info PID[32717] HOST[ip-10-216-208-153] Reloading HDB from disk (mode=incr)
+2026.10.29D17:28:27.761960789 info PID[32717] HOST[ip-10-216-208-153] Incremental HNSW insert: 12 rows (total indexed 29)
+2026.10.29D17:28:27.762991353 info PID[32717] HOST[ip-10-216-208-153] Appended to vectors BM25 index: 12 new rows (total 29)
+2026.10.29D17:28:27.764996381 info PID[32717] HOST[ip-10-216-208-153] Persisted BM25 index: 29 rows
+2026.10.29D17:28:27.766071176 info PID[32717] HOST[ip-10-216-208-153] HDB reloaded (mode=incr). Tables [`content`energy`vectors`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-fuo7v7cn/hdb]
+2026.10.29D17:28:27.766219190 info PID[32717] HOST[ip-10-216-208-153] Query timeout restored to 60 s

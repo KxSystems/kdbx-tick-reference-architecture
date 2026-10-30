@@ -1,0 +1,99 @@
+# Example overlay for a multi-node EKS cluster — the STORAGE AND INGRESS shape.
+#   helm install kdbx-tick components/deploy/k8s/helm/kdbx-tick -n kdbx-tick --create-namespace \
+#     -f components/deploy/k8s/helm/kdbx-tick/values-eks.yaml
+# Everything not set here inherits values.yaml. The image repositories below are the ECR
+# repositories components/deploy/aws/ecr.tf creates (var.ecr_images; URLs in the
+# ecr_repository_urls output) — one per image the deploy component builds.
+#
+# This file deliberately stops at "runs correctly on multiple nodes". The
+# operability posture — probes, alerting, disruption budgets, AZ spread,
+# autoscaling, NetworkPolicy, the scheduled ingest CronJob — is a SECOND
+# overlay, so the two concerns can be adopted independently:
+#     -f values-eks.yaml -f values-prod.yaml
+# See values-prod.yaml, and note its platform prerequisites (metrics-server,
+# prometheus-operator CRDs, cert-manager) — each fails quietly if absent.
+
+image:
+  repository: 000000000000.dkr.ecr.eu-west-1.amazonaws.com/kdbx-tick   # <-- your ECR
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+mcpImage:
+  repository: 000000000000.dkr.ecr.eu-west-1.amazonaws.com/kdbx-tick-mcp
+  tag: "1.0.0"
+
+# The dual-mode query stack (the shape the reference ran): REST adapters, triplets, indexes.
+components:
+  queryApi:
+    enabled: true
+  batchIngest:
+    enabled: true
+  queryScaling:
+    enabled: true
+  dualMode:
+    enabled: true
+  # docIngest:
+  #   enabled: true                 # the .rag.* listener — point its image at ECR when you enable it
+  # mcp:
+  #   enabled: true
+
+ingest:
+  image:
+    repository: 000000000000.dkr.ecr.eu-west-1.amazonaws.com/kdbx-tick-ingest   # <-- your ECR
+    tag: "1.0.0"
+  # networkPolicy:
+  #   ingestorNamespace: <the AIQ nv-ingest namespace>
+
+# cuVS (GPU HDB) and the enrich Job/CronJob each ship a SEPARATE image from
+# the main app one — neither is retargeted by inheriting image.repository
+# above. Left at the values.yaml default (kdbx-tick-gpu:dev / kdbx-tick-enrich:dev)
+# this is an ImagePullBackOff on first sync for any release that enables
+# either (values-prod.yaml turns on ingestCron's enrich step with GPU by
+# default — see its own comment).
+cuvs:
+  image:
+    repository: 000000000000.dkr.ecr.eu-west-1.amazonaws.com/kdbx-tick-gpu   # <-- your ECR
+    tag: "1.0.0"
+enrichJob:
+  image:
+    repository: 000000000000.dkr.ecr.eu-west-1.amazonaws.com/kdbx-tick-enrich   # <-- your ECR
+    tag: "1.0.0"
+
+# Shared storage → RWX PVCs. Requires the EFS/FSx CSI driver + StorageClasses.
+storage:
+  mode: pvc
+  tplogs:
+    storageClassName: efs-sc
+    size: 5Gi
+  hdb:
+    storageClassName: fsx-sc          # FSx-for-Lustre for HDB read latency
+    size: 200Gi
+
+# Front rest-gw + mcp with an ALB instead of NodePorts.
+restGw:
+  service:
+    type: ClusterIP
+
+mcp:
+  hfCache:
+    mode: pvc
+    storageClassName: efs-sc
+    size: 6Gi
+  service:
+    type: ClusterIP
+
+ingress:
+  enabled: true
+  className: alb
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internal
+    alb.ingress.kubernetes.io/target-type: ip
+    # alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:eu-west-1:...:certificate/...
+    # alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+  restGw:
+    host: rest.dual-mode.internal
+  mcp:
+    host: mcp.dual-mode.internal
+
+resources:
+  requests: { cpu: "1", memory: 2Gi }
+  limits:   { cpu: "2", memory: 4Gi }

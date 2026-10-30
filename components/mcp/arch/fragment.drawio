@@ -1,0 +1,30 @@
+<mxfile host="app.diagrams.net" agent="fragment">
+  <diagram name="mcp" id="mcp-fragment">
+    <mxGraphModel>
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <!-- The Python MCP server beside the gateway -->
+        <mxCell id="mcp-srv" parent="1" style="shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#DAEAF7;strokeColor=#5B9BD5;fontFamily=Verdana;fontSize=13;" value="MCP server&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(Python, pykx) kdbx_query / kdbx_meta / q-SQL&lt;br&gt;search tools when .api.searchVec exists&lt;br&gt;embeds query text locally&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="90" width="250" x="20" y="880" as="geometry" />
+        </mxCell>
+        <mxCell id="mcp-e-srv-gw" edge="1" parent="1" source="mcp-srv" target="gw" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="520" y="925" /><mxPoint x="520" y="700" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="mcp-e-srv-gw-lbl" connectable="0" parent="mcp-e-srv-gw" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=11;labelBackgroundColor=#FFFFFF;" value=".api.* over q-IPC" vertex="1">
+          <mxGeometry relative="1" x="-0.4" as="geometry"><mxPoint as="offset" y="-10" /></mxGeometry>
+        </mxCell>
+        <!-- LLM clients -->
+        <mxCell id="mcp-llm" parent="1" style="shape=cloud;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontFamily=Verdana;fontSize=12;" value="LLM clients&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;Claude Desktop, agents, NIM bridge&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="80" width="160" x="40" y="1020" as="geometry" />
+        </mxCell>
+        <mxCell id="mcp-e-llm-srv" edge="1" parent="1" source="mcp-llm" target="mcp-srv" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#D6B656;strokeWidth=2;endArrow=block;endFill=1;startArrow=block;startFill=1;html=1;exitX=0.5;exitY=0;entryX=0.3;entryY=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="mcp-e-llm-srv-lbl" connectable="0" parent="mcp-e-llm-srv" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=11;labelBackgroundColor=#FFFFFF;" value="MCP (streamable HTTP)" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" x="60" /></mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

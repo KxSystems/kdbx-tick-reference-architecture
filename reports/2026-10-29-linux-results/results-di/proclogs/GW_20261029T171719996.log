@@ -1,0 +1,22 @@
+2026.10.29D17:17:20.002459340 info PID[24567] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:17:20.003132305 info PID[24567] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/catalog-ext.q]
+2026.10.29D17:17:20.003450403 info PID[24567] HOST[ip-10-216-208-153] Deployment catalog valid: 6 table(s), tiers rdb hdb, 3 streaming, 5 partitioned, 1 staging
+2026.10.29D17:17:20.003509944 info PID[24567] HOST[ip-10-216-208-153] Initializing GW
+2026.10.29D17:17:20.969989561 info PID[24567] HOST[ip-10-216-208-153] Registered tier [rdb] -> localhost:46057
+2026.10.29D17:17:20.970271307 info PID[24567] HOST[ip-10-216-208-153] Registered tier [hdb] -> localhost:46915
+2026.10.29D17:17:20.970405191 info PID[24567] HOST[ip-10-216-208-153] Initializing REST server
+2026.10.29D17:17:20.987707927 info PID[24567] HOST[ip-10-216-208-153] Loading Analytics from [/home/nsansone/tick-ref-test/samples/analytics]: `energy-analytics.q`weather-analytics.q
+2026.10.29D17:17:20.988459195 info PID[24567] HOST[ip-10-216-208-153] Registering endpoints:	["/energy/rdb","/energy/idb","/energy/hdb","/energy/meta","/weather/rdb","/weather/idb","/weather/hdb","/weather/meta"]
+2026.10.29D17:17:20.988769623 info PID[24567] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/query-api/src/gw-ext.q]
+2026.10.29D17:17:20.988939116 info PID[24567] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
+2026.10.29D17:17:20.989116201 info PID[24567] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/components/dual-mode/schemas]: ,`dual-mode-schemas.q
+2026.10.29D17:17:20.992243774 info PID[24567] HOST[ip-10-216-208-153] API layer initialised. Tables: `energyRaw`energy`weather`weatherHeatIndex`content`vectors; partitioned: `energy`weather`weatherHeatIndex`content`vectors
+2026.10.29D17:17:20.992272525 info PID[24567] HOST[ip-10-216-208-153] Query API installed: .api.query .api.qsql .api.meta .api.compareWindows
+2026.10.29D17:17:20.992300346 info PID[24567] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/gw-ext.q]
+2026.10.29D17:17:20.992781567 info PID[24567] HOST[ip-10-216-208-153] Dual-mode search API installed: .api.searchVec .api.searchTokens .api.listIndexes
+2026.10.29D17:17:20.992857969 info PID[24567] HOST[ip-10-216-208-153] GW successfully initialized on port [43381] with tiers [rdb hdb]
+2026.10.29D17:17:22.660553791 info PID[24567] HOST[ip-10-216-208-153] searchVec: table=vectors index=hnsw0 query=[]
+2026.10.29D17:17:22.687384762 info PID[24567] HOST[ip-10-216-208-153] searchVec: table=vectors index=hnsw0 query=[]
+2026.10.29D17:17:23.586943793 info PID[24567] HOST[ip-10-216-208-153] searchVec: table=vectors index=hnsw0 query=[]
+2026.10.29D17:17:24.709424841 warn PID[24567] HOST[ip-10-216-208-153] Lost connection to DB process:	 `proc`alive!(`RDB_1;1b)
+2026.10.29D17:17:24.734761777 warn PID[24567] HOST[ip-10-216-208-153] Lost connection to DB process:	 `proc`alive!(`HDB_1;1b)

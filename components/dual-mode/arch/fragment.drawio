@@ -1,0 +1,50 @@
+<mxfile host="app.diagrams.net" agent="fragment">
+  <diagram name="dual-mode" id="dm-fragment">
+    <mxGraphModel>
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <!-- The HDB now also holds the text indexes: relabel it and add the on-disk index store -->
+        <mxCell id="hdb" relabel="HDB&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;+ content/vectors&lt;br&gt;HNSW + BM25 in RAM&lt;/font&gt;&lt;/div&gt;" resize="100,80" />
+        <mxCell id="dm-aiu" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;fillColor=#E1D5E7;strokeColor=#9673A6;fontFamily=Verdana;fontSize=12;" value="aiu/&lt;procName&gt;&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;persisted indexes&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="55" width="120" x="585" y="335" as="geometry" />
+        </mxCell>
+        <mxCell id="dm-e-hdb-aiu" edge="1" parent="1" source="hdb" target="dm-aiu" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#9673A6;strokeWidth=2;endArrow=block;endFill=1;startArrow=block;startFill=1;html=1;exitX=0.15;exitY=0;entryX=0.5;entryY=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="dm-e-hdb-aiu-lbl" connectable="0" parent="dm-e-hdb-aiu" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=11;labelBackgroundColor=#FFFFFF;" value="persist / load" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" x="-30" /></mxGeometry>
+        </mxCell>
+        <!-- Offline embedding pipeline feeding the vectors partitions -->
+        <mxCell id="dm-docs" parent="1" style="shape=mxgraph.basic.document;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontFamily=Verdana;fontSize=12;" value="PDFs / text&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;chunk-pdf.py&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="60" width="90" x="1080" y="30" as="geometry" />
+        </mxCell>
+        <mxCell id="dm-embed" parent="1" style="shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E1D5E7;strokeColor=#9673A6;fontFamily=Verdana;fontSize=13;" value="ENRICH&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;embed_text.py (sentence-transformers) → vectors CSV + map&lt;br&gt;enrich-load.q → vectors partition, content.vectorID&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="90" width="250" x="1080" y="120" as="geometry" />
+        </mxCell>
+        <mxCell id="dm-e-docs-embed" edge="1" parent="1" source="dm-docs" target="dm-embed" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#9673A6;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=1;entryX=0.2;entryY=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="dm-e-docs-loader" edge="1" parent="1" source="dm-docs" target="bi-loader" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=1;endArrow=block;endFill=1;html=1;dashed=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="dm-e-docs-loader-lbl" connectable="0" parent="dm-e-docs-loader" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=11;fontStyle=2;labelBackgroundColor=#FFFFFF;" value="content rows" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" y="-10" /></mxGeometry>
+        </mxCell>
+        <mxCell id="dm-e-embed-disk" edge="1" parent="1" source="dm-embed" target="hdb-disk" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#9673A6;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=1;entryX=0.8;entryY=0;">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1205" y="350" /><mxPoint x="830" y="350" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="dm-e-embed-disk-lbl" connectable="0" parent="dm-e-embed-disk" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=11;labelBackgroundColor=#FFFFFF;" value="vectors partition + association" vertex="1">
+          <mxGeometry relative="1" x="0.1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <!-- Search API is a layer on the query-api box -->
+        <mxCell id="dm-search" parent="1" style="shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E1D5E7;strokeColor=#9673A6;fontFamily=Verdana;fontSize=12;align=left;spacingLeft=8;" value="&lt;b&gt;search API&lt;/b&gt; (in the GW)&lt;div&gt;.api.searchVec — dense, HNSW&lt;/div&gt;&lt;div&gt;.api.searchTokens — BM25&lt;/div&gt;&lt;div&gt;.api.listIndexes&lt;/div&gt;&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;targets searchVec/searchTokens → vector-capable HDB&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="110" width="260" x="560" y="900" as="geometry" />
+        </mxCell>
+        <mxCell id="dm-e-search-api" edge="1" parent="1" source="dm-search" target="qa-api" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#9673A6;strokeWidth=1;endArrow=block;endFill=1;html=1;dashed=1;exitX=0.5;exitY=0;entryX=0.5;entryY=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

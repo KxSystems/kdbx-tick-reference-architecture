@@ -1,0 +1,201 @@
+# Phase 3 (operability) + Phase 4 (productionisation) hardening layer.
+#
+# This is an OVERLAY, not a standalone values file. It carries only the
+# operability posture and assumes the EKS shape underneath it, so apply both,
+# in this order:
+#
+#   helm upgrade --install kdbx-tick components/deploy/k8s/helm/kdbx-tick -n kdbx-tick --create-namespace \
+#     -f components/deploy/k8s/helm/kdbx-tick/values-eks.yaml \
+#     -f components/deploy/k8s/helm/kdbx-tick/values-prod.yaml
+#
+# This overlay assumes the components values-eks.yaml enables (query-api, batch-ingest,
+# query-scaling, dual-mode); the GPU blocks below are scheduling hints that apply only when
+# components.gpu.enabled / mcp.gpu.enabled are turned on as well.
+#
+# PLATFORM PREREQUISITES — each of these is provisioned by components/deploy/aws/
+# and every one of them fails QUIETLY if it is missing, so check before blaming
+# the chart:
+#   * metrics-server                → without it the HPAs read <unknown> and never scale
+#   * prometheus-operator CRDs      → without them podMonitors/prometheusRule FAIL the install
+#   * cert-manager + an Issuer      → without them a Certificate never becomes a Secret and
+#                                     the pods hang on a missing volume
+#   * EFS + FSx CSI drivers         → without them the RWX PVCs stay Pending
+#   * VPC CNI with ENABLE_NETWORK_POLICY=true → without it NetworkPolicies apply and
+#                                     enforce NOTHING, which reads as protection
+#
+# Read the comments in values.yaml for each block before overriding further —
+# several of these numbers are load-bearing rather than taste.
+
+# ── Capacity ─────────────────────────────────────────────────────────────────
+# vectorHdbCount >= 2 is the point worth arguing about. A PodDisruptionBudget
+# counts pods, not capability: with a single vector-capable ordinal, draining
+# that one pod satisfies the budget and still takes ALL vector search down,
+# because the surviving replicas are data-only. Two capable ordinals is what
+# keeps search available through a rolling node drain — at the cost of a second
+# full in-RAM copy of the index.
+tripletCount: 3
+vectorHdbCount: 2
+
+# ── Observability ────────────────────────────────────────────────────────────
+observability:
+  metrics:
+    enabled: true
+    annotations: true
+  logging:
+    stdout: true
+    # Still true: keep the logfile until Fluent Bit is confirmed shipping and
+    # searchable. Flip to false afterwards and the proclogs volume goes away
+    # along with the midnight rollover path.
+    file: true
+  probes:
+    enabled: true
+  podMonitors:
+    enabled: true
+    # kube-prometheus-stack's default serviceMonitorSelector matches on its own
+    # release label; without this the monitors exist and are never selected —
+    # targets simply never appear, with no error anywhere.
+    labels:
+      release: kube-prometheus-stack
+  prometheusRule:
+    enabled: true
+    labels:
+      release: kube-prometheus-stack
+    # Raise both of these for the real corpus. searchNotRoutableFor must exceed
+    # a cold index build or every rollout pages someone, and heapGapBytes must
+    # be scaled to a ~150GB HDB footprint — the 8GiB default is sized for the
+    # app/hdb sample subset and would fire constantly in production.
+    searchNotRoutableFor: 30m
+    heapGapBytes: 34359738368       # 32GiB
+  grafanaDashboards:
+    enabled: true
+  runbookUrl: https://example.com/your-org/kdbx-tick/blob/main/components/deploy/README.md
+
+# ── Availability ─────────────────────────────────────────────────────────────
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+# Safe here only because values-eks.yaml sets storage.mode: pvc. Under hostPath
+# every pod must land on the one node holding the data, so a spread constraint
+# could only make pods unschedulable.
+topologySpread:
+  enabled: true
+  whenUnsatisfiable: ScheduleAnyway
+
+gracefulShutdown:
+  # TP owns the tplog and the RDB leader owns the EOD writedown, so a SIGKILL at
+  # the 30s default can cost the tail of the log or a partial partition.
+  terminationGracePeriodSeconds: 120
+
+# ── Autoscaling ──────────────────────────────────────────────────────────────
+# Edges only. The triplet is never autoscaled — see templates/autoscaling.yaml.
+autoscaling:
+  restGw:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 8
+  mcp:
+    # Leave OFF until the GPU story is settled. With mcp.gpu.enabled and an
+    # exclusive device the chart refuses to render an HPA at all (correctly: every
+    # replica past the first would sit Pending on a non-overcommittable
+    # nvidia.com/gpu). Turn this on once either the MCP runs CPU-only, or the
+    # device plugin is time-slicing and mcp.gpu.exclusive is false.
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 4
+
+restGw:
+  # Floor for the HPA, and >1 is also what earns rest-gw a PodDisruptionBudget.
+  replicas: 2
+  service:
+    type: ClusterIP
+
+# ── Network policy ───────────────────────────────────────────────────────────
+networkPolicy:
+  enabled: true
+  monitoringNamespaces: [monitoring, kube-system]
+  ingressControllerNamespaces: [kube-system]
+  # FILL THESE IN. Both default empty, which under default-deny means "reject
+  # everything" — the safe failure, but it will look like the service is down.
+  # restGwAllowedCidrs: the ALB subnets (target-type: ip means the ALB reaches
+  # pod IPs directly from outside the cluster).
+  # mcpAllowedCidrs: the AgentCore VPC-endpoint subnets ONLY — MCP must be
+  # reachable from nothing else (CONTAINERIZATION.md §14.3).
+  restGwAllowedCidrs: []
+  mcpAllowedCidrs: []
+  egress:
+    # Turn on only with the full AWS API surface enumerated — DNS, S3, ECR, STS
+    # for every IRSA exchange, Secrets Manager, AMP remote_write. An incomplete
+    # allowlist fails minutes later and nowhere near the cause.
+    enabled: false
+    allowedCidrs: []
+
+# gpu component scheduling (effective only with components.gpu.enabled: true)
+cuvs:
+  nodeSelector:
+    workload: gpu-nim
+  tolerations:
+    - key: nvidia.com/gpu
+      value: "true"
+      operator: Equal
+      effect: NoSchedule
+  # EKS GPU AMIs make nvidia the default containerd runtime, so the k3s-specific
+  # `nvidia` RuntimeClass does not exist there and naming it fails the pod.
+  runtimeClassName: ""
+
+mcp:
+  gpu:
+    enabled: false
+    nodeSelector:
+      workload: gpu-nim
+    tolerations:
+      - key: nvidia.com/gpu
+        value: "true"
+        operator: Equal
+        effect: NoSchedule
+    runtimeClassName: ""
+
+tls:
+  mesh:
+    enabled: false
+    # host MUST stay empty on k8s. core/utils/tls.q pins every tcps:// target to TLS_HOST
+    # when it is set, which is right for bare metal (one host, one SAN) and cannot work
+    # across pods, where each peer has its own DNS name.
+    host: ""
+    certificate:
+      create: false
+      issuerRef:
+        name: kdbx-tick-aws-pca       # aws/tls.tf: cluster_issuer_name = "<name>-aws-pca"
+        kind: ClusterIssuer
+
+# ── Scheduled ingest ─────────────────────────────────────────────────────────
+ingestCron:
+  enabled: true
+  schedule: "30 2 * * *"
+  table: content
+  epochUnit: ms
+  source:
+    mode: s3
+    bucket: ""                      # <-- Terraform's s3_buckets.source output
+    prefix: content
+  enrich:
+    enabled: true
+    gpu:
+      enabled: true
+      nodeSelector:
+        workload: gpu-nim
+      tolerations:
+        - key: nvidia.com/gpu
+          value: "true"
+          operator: Equal
+          effect: NoSchedule
+
+serviceAccount:
+  create: true
+  annotations: {}
+    # <-- Terraform's data_seed_role_arn output; required for ingestCron's S3 pull
+    # eks.amazonaws.com/role-arn: arn:aws:iam::000000000000:role/<name>-data-seed
+
+resources:
+  requests: { cpu: "2", memory: 8Gi }
+  limits:   { cpu: "4", memory: 16Gi }

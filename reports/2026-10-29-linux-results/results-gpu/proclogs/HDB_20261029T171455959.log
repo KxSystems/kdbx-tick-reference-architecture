@@ -1,0 +1,29 @@
+2026.10.29D17:14:55.965125854 info PID[19534] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:14:55.965817900 info PID[19534] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/catalog-ext.q]
+2026.10.29D17:14:55.966164129 info PID[19534] HOST[ip-10-216-208-153] Deployment catalog valid: 6 table(s), tiers rdb hdb, 3 streaming, 5 partitioned, 1 staging
+2026.10.29D17:14:55.966230821 info PID[19534] HOST[ip-10-216-208-153] Initializing HDB
+2026.10.29D17:14:55.966413185 info PID[19534] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
+2026.10.29D17:14:55.966734013 info PID[19534] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/components/dual-mode/schemas]: ,`dual-mode-schemas.q
+2026.10.29D17:14:55.967501781 info PID[19534] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/hdb-ext.q]
+2026.10.29D17:14:56.050884997 info PID[19534] HOST[ip-10-216-208-153] Loaded ai_utilities from [/home/nsansone/tick-ref-test/components/dual-mode/utils/ai_utilities.q]
+2026.10.29D17:14:56.051000820 info PID[19534] HOST[ip-10-216-208-153] No persisted vectors index on disk; building
+2026.10.29D17:14:56.055739365 info PID[19534] HOST[ip-10-216-208-153] No vectors rows yet — index empty but ready
+2026.10.29D17:14:56.055811597 info PID[19534] HOST[ip-10-216-208-153] No persisted BM25 index found
+2026.10.29D17:14:56.055832307 info PID[19534] HOST[ip-10-216-208-153] Persisted BM25 index missing or stale; rebuilding
+2026.10.29D17:14:56.055857648 info PID[19534] HOST[ip-10-216-208-153] No indexable vectors.tokens rows yet
+2026.10.29D17:14:56.056385030 info PID[19534] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/gpu/src/hdb-gpu-ext.q]
+2026.10.29D17:14:56.056970815 error PID[19534] HOST[ip-10-216-208-153] gpu: kx.cuvs module unavailable (notfound: kx.cuvs) — cagra0 unavailable on this HDB; hnsw0/bm25 unaffected. Needs the kx.cuvs module under $QHOME/mod/kx and libcuvs.so on this process's LD_LIBRARY_PATH (CUVS_LIB_PATH; see components/gpu/README.md)
+2026.10.29D17:14:56.058055091 info PID[19534] HOST[ip-10-216-208-153] gpu: CAGRA extension — kx.cuvs unavailable — cagra0 not served (hnsw0/bm25 unaffected)
+2026.10.29D17:14:56.058847910 info PID[19534] HOST[ip-10-216-208-153] HDB successfully initialized. Loaded tables [`content`energy`vectors`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-u7j530vf/hdb]
+2026.10.29D17:14:59.118539681 info PID[19534] HOST[ip-10-216-208-153] Query timeout disarmed (was 60 s) at the request of handle 9
+2026.10.29D17:14:59.118716815 info PID[19534] HOST[ip-10-216-208-153] Reloading HDB from disk (mode=incr)
+2026.10.29D17:14:59.118916280 info PID[19534] HOST[ip-10-216-208-153] No indexable vectors.tokens rows yet
+2026.10.29D17:14:59.120251750 info PID[19534] HOST[ip-10-216-208-153] HDB reloaded (mode=incr). Tables [`content`energy`vectors`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-u7j530vf/hdb]
+2026.10.29D17:14:59.120383022 info PID[19534] HOST[ip-10-216-208-153] Query timeout restored to 60 s
+2026.10.29D17:14:59.520174088 info PID[19534] HOST[ip-10-216-208-153] Query timeout disarmed (was 60 s) at the request of handle 9
+2026.10.29D17:14:59.520314761 info PID[19534] HOST[ip-10-216-208-153] Reloading HDB from disk (mode=incr)
+2026.10.29D17:14:59.533294943 info PID[19534] HOST[ip-10-216-208-153] Incremental HNSW insert: 17 rows (total indexed 17)
+2026.10.29D17:14:59.534126772 info PID[19534] HOST[ip-10-216-208-153] Built vectors BM25 index: 17 rows k=1.25 b=0.75
+2026.10.29D17:14:59.536039815 info PID[19534] HOST[ip-10-216-208-153] Persisted BM25 index: 17 rows
+2026.10.29D17:14:59.537044008 info PID[19534] HOST[ip-10-216-208-153] HDB reloaded (mode=incr). Tables [`content`energy`vectors`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-u7j530vf/hdb]
+2026.10.29D17:14:59.537207921 info PID[19534] HOST[ip-10-216-208-153] Query timeout restored to 60 s

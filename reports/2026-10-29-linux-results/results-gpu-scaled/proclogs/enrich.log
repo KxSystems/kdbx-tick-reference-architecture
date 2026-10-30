@@ -1,0 +1,1 @@
+2026.10.29D17:17:11.143662552 info PID[23666] HOST[ip-10-216-208-153] ENRICH_LOAD started using command:	 q /home/nsansone/tick-ref-test/components/dual-mode/src/enrich-load.q -file /tmp/gpu-e2e.5492Jt/vec-2025.07.01.csv -date 2025.07.01 -mode append -procName ENRICH_LOAD

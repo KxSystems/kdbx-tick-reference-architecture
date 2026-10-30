@@ -1,0 +1,74 @@
+# components/deploy/docker/docker-compose.gpu.yaml — the gpu component as a Compose OVERLAY.
+#
+# A profile adds containers; the gpu component instead changes an EXISTING one — the designated
+# vector HDB runs from the GPU image (kx.cuvs + libcuvs + kx.gpu) with the device reserved — so it
+# is an override file rather than a profile:
+#
+#   RA_STACK=query-api,batch-ingest,dual-mode,gpu            # in .env: the component must be attached
+#   docker compose --env-file components/deploy/docker/.env \
+#     -f components/deploy/docker/docker-compose.yaml -f components/deploy/docker/docker-compose.gpu.yaml up -d
+#
+# Without query-scaling the core `hdb` is the designated server; with the `query` profile it is
+# worker `hdb_0` (CUVS_HDB_COUNT widens the designation) — uncomment the matching block. The gpu
+# hook (comp_gpu_core_args/core_env, applied by run-proc.sh) adds -cuvsServe 1 and scopes
+# LD_LIBRARY_PATH=$CUVS_LIB_PATH (/opt/kx/cuvs-libs in the image) and the OMP pinning to that
+# q process only; CAGRA_INDEX_HOME is mounted so the graph is built once.
+services:
+  hdb:
+    image: kdbx-tick-gpu:${IMAGE_TAG:-dev}
+    build:
+      context: ../../..
+      dockerfile: components/deploy/docker/gpu.Dockerfile
+    environment:
+      CUVS_ENABLE: "1"
+      CAGRA_INDEX_HOME: /opt/ra/app/cagra
+      CUVS_GPU_ID: "${CUVS_GPU_ID:-0}"
+      CUVS_INDEX_NAME: "${CUVS_INDEX_NAME:-cagra0}"
+      CUVS_BUILD_ALGO: "${CUVS_BUILD_ALGO:-IVF_PQ}"
+      CUVS_INS_BATCH: "${CUVS_INS_BATCH:-250000}"
+      CUVS_GRAPH_DEGREE: "${CUVS_GRAPH_DEGREE:-0}"
+      CUVS_INT_GRAPH_DEGREE: "${CUVS_INT_GRAPH_DEGREE:-0}"
+      CUVS_NN_DESCENT_NITER: "${CUVS_NN_DESCENT_NITER:-0}"
+      CUVS_OMP_THREADS: "${CUVS_OMP_THREADS:-8}"
+      CUVS_OMP_PLACES: "${CUVS_OMP_PLACES:-cores}"
+      CUVS_OMP_PROC_BIND: "${CUVS_OMP_PROC_BIND:-spread}"
+    volumes:
+      - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/hdb:/opt/ra/app/hdb
+      - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/tplogs:/opt/ra/app/tplogs
+      - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/idb:/opt/ra/app/idb
+      - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/proclogs:/opt/ra/app/proclogs
+      - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/aiu:/opt/ra/app/aiu
+      - ${RA_DATA_ROOT:-/srv/kdbx-tick/app}/cagra:/opt/ra/app/cagra
+      - ${QLIC_HOST_DIR:-/opt/kx}/k4.lic:/opt/kx/k4.lic:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${KDBX_GPU_ID:-0}"]
+              capabilities: [gpu]
+  # With the `query` profile the designated server is worker HDB_0 instead of the core HDB:
+  # hdb_0:
+  #   image: kdbx-tick-gpu:${IMAGE_TAG:-dev}
+  #   (same environment / volumes / deploy block as hdb above)
+  # The MCP server and the enrichment job can share the card for query/corpus embedding:
+  mcp:
+    environment:
+      EMBED_DEVICE: cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${KDBX_MCP_GPU_ID:-0}"]
+              capabilities: [gpu]
+  enrich:
+    environment:
+      EMBED_DEVICE: cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${KDBX_ENRICH_GPU_ID:-0}"]
+              capabilities: [gpu]

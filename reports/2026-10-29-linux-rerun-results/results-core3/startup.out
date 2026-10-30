@@ -1,0 +1,23 @@
+exit=0
+Starting Tick Reference Architecture (core)...
+  Config:           [/home/nsansone/tick-ref-test/tmp/core-e2e-8ha23atz/env]
+  Secondaries:      [0]
+  Schema dir:       [/home/nsansone/tick-ref-test/samples/schemas]
+  Catalog:          [/home/nsansone/tick-ref-test/config/catalog.q]
+
+  Started TP           [40205]
+  Started RDB          [44239]
+  Started HDB          [41355]
+  Started FH           [33071]
+  Started RTE          [59697]
+  Started GW           [34877]
+
+Verifying processes...
+  [OK]   TP
+  [OK]   RDB
+  [OK]   HDB
+  [OK]   FH
+  [OK]   RTE
+  [OK]   GW
+
+Stack started. Logs: /home/nsansone/tick-ref-test/tmp/core-e2e-8ha23atz/proclogs/startup.log

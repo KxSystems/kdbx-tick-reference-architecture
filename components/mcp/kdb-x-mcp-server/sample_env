@@ -1,0 +1,45 @@
+# ── KDB-X MCP server config ──────────────────────────────────────────────
+# Only needed when running the server by hand. The lifecycle wrapper
+# (components/mcp/scripts/mcp.sh) derives every variable below from the stack's
+# composed environment (GW_PORT, MCP_*, EMBED_*), so an attached component needs
+# no .env here. To run `uv run mcp-server` directly: cp sample_env .env; edit.
+
+export KDBX_DB_HOST=127.0.0.1
+export KDBX_DB_PORT=5013        # the gateway: $GW_PORT in samples/env/core.env
+export KDBX_DB_USERNAME=
+export KDBX_DB_PASSWORD=
+export KDBX_DB_TLS=false
+export KDBX_DB_TIMEOUT=5
+export KDBX_DB_RETRY=2
+
+# ── MCP server (HTTP transport) ─────────────────────────────────────────
+export KDBX_MCP_HOST=127.0.0.1
+export KDBX_MCP_PORT=8000
+export KDBX_MCP_TRANSPORT=streamable-http
+export KDBX_MCP_LOG_LEVEL=INFO
+export KDBX_MCP_SERVER_NAME=KDBX_MCP_Server
+
+# ── TLS (when the gateway runs TLS_MODE>0) ──────────────────────────────
+export TLS_HOST=localhost
+# export SSL_CERT_FILE=/path/to/certs/server-cert.pem
+# export SSL_KEY_FILE=/path/to/certs/server-private-key.pem
+# export SSL_CA_CERT_FILE=/path/to/certs/ca-cert.pem
+
+# ── Tool output format ────────────────────────────────────────────────────
+# Data tools return TOON (compact CSV-like text) by default to fit an LLM context
+# window. Set to 0 for pretty JSON if a client parses tool results as JSON.
+export MCP_TOON_OUTPUT=1
+
+# ── Round-trip timing (debug) ─────────────────────────────────────────────
+export MCP_TOOL_ROUND_TRIP_DEBUG=0
+
+# ── Query-side embedding: MUST match the dual-mode component (producer side) ──
+export EMBED_MODEL=sentence-transformers/all-MiniLM-L6-v2
+export EMBED_DIMS=384
+export EMBED_QUERY_PREFIX=
+# cpu | cuda (unset = auto)
+export EMBED_DEVICE=cpu
+# Offline model loading (weights cached by components/dual-mode/scripts/prestage-models.sh)
+export HF_HUB_OFFLINE=1
+export TRANSFORMERS_OFFLINE=1
+# export XDG_CACHE_HOME=/srv/cache     # when $HOME is ephemeral

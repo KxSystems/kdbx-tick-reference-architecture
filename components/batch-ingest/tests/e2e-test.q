@@ -1,0 +1,109 @@
+// End-to-end test — core + batch-ingest
+//
+// Covers:
+//   Phase 1  — load the sample energy CSV (column mapping, constant sym, dropped source column,
+//              time backfilled) into an old partition; visible through the GW hdb tier without
+//              a restart (reload-hdb.sh); .hdb.lastRefresh set
+//   Phase 2  — append doubles the rows; overwrite replaces them; a second table loaded for the
+//              same date; .Q.chk-filled stubs do not break queries on other tables
+//   Phase 3  — rejections: bad date, unknown table, staging (non-partitioned) table, missing
+//              file, wrong delimiter, missing sym; --skip-reload leaves the HDB view stale
+//              until reload-hdb.sh runs
+//   Phase 4  — the batch partition survives the realtime end of day (different date)
+//
+// Usage: q components/batch-ingest/tests/e2e-test.q -gwPort P -tpPort P -fhPort P -rtePort P -procName e2e [-envFile ...]
+// Reads HDB_DIR from the environment.
+
+.ra.i.core:$[count c:getenv`RA_CORE; c; $[count h:getenv`RA_HOME; h; first system"pwd"],"/core"];
+system"l ",.ra.i.core,"/utils/main.q";
+
+GW_PORT:"I"$first CLI_ARGS[`gwPort];
+TP_PORT:"I"$first CLI_ARGS[`tpPort];
+FH_PORT:"I"$first CLI_ARGS[`fhPort];
+HDB_DIR:getenv`HDB_DIR;
+envArg:$[`envFile in key CLI_ARGS; " -e ",first CLI_ARGS`envFile; ""];
+BI:.ra.home,"/components/batch-ingest";
+CSV:.ra.home,"/samples/data/structured/KwhConsumptionBlower78_1.csv";
+WCSV:.ra.home,"/samples/data/structured/weather_data.csv";
+D:2022.01.01;
+csvRows:-1+count read0 hsym `$CSV;
+
+.t.pass:0; .t.fail:0;
+.t.check:{[name;pred;val]
+    ok:1b~@[pred; val; {0b}];
+    $[ok; [.log.info["[PASS] ",name]; .t.pass+:1; -1 "PASS ",name];
+          [.log.error["[FAIL] ",name," — got: ",-3!val]; .t.fail+:1; -1 "FAIL ",name," — got: ",-3!val]];
+ };
+.t.section:{.log.info["=== ",x," ==="]; -1 "=== ",x," ==="};
+.t.sh:{[cmd] r:@[{(0;system x," 2>&1")}; cmd; {(1;enlist x)}]; r};          / (exitFlag;outputLines)
+.t.load:{[extra] .t.sh "env ",BI,"/scripts/batch-load.sh ",extra,envArg};
+.t.q:{[target;query] gwh (`.kxgw.query; target; query)};
+.t.hdbCount:{[t;d] .t.q[`hdb; "count select from ",string[t]," where date=",string d]};
+.t.waitFor:{[pred;secs] i:0; while[(i<secs*2) and not 1b~@[pred;::;{0b}]; system "sleep 0.5"; i+:1]; i<secs*2};
+// system signals on a non-zero exit, so a FAILED command yields the error branch
+ok:{[r] 0=first r};
+
+gwh:@[hopen; `$"::",string GW_PORT; {.log.error["Cannot connect to GW"]; exit 1}];
+tph:@[hopen; `$"::",string TP_PORT; {.log.error["Cannot connect to TP"]; exit 1}];
+fhh:@[hopen; `$"::",string FH_PORT; {.log.error["Cannot connect to FH"]; exit 1}];
+originalTimer:fhh "system\"t\"";
+fhh "\\t 1000";
+.t.check["RDB has data within 15s"; {x}; .t.waitFor[{0<.t.q[`rdb;"count energy"]}; 15]];
+
+// ── Phase 1: first load ──────────────────────────────────────────────────
+.t.section "Phase 1: load the energy CSV into an old partition";
+r:.t.load["-f ",CSV," -t energy -d ",string[D]," -C TxnTime:timeWindow,Consumption:consumption -s BLOWER78_1"];
+.t.check["batch-load.sh exits 0"; ok; r];
+// The loader logs to its own file ($PROCESS_LOG_DIR/BATCH_<ts>.log, LOG_FILE default); the console
+// lines batch-load.sh tees into batch.log stop once that file is open
+.t.loaderLogs:{[] d:getenv`PROCESS_LOG_DIR; raze {read0 hsym `$x} each (d,"/"),/: string (key hsym `$d) where (string key hsym `$d) like "BATCH_*.log"};
+.t.check["loader reported the row count"; {any x like ("*rows=?",string[csvRows],"]*")}; .t.loaderLogs[]];
+.t.check["partition directory written"; {not ()~x}; key hsym `$HDB_DIR,"/",string[D],"/energy"];
+.t.check["hdb tier sees the partition without a restart"; {x=csvRows}; .t.hdbCount[`energy;D]];
+.t.check["sym constant applied"; {all `BLOWER78_1=x}; distinct (.t.q[`hdb; "select sym from energy where date=",string D])`sym];
+.t.check["timeWindow mapped and typed as time"; {-19h=type x}; first (.t.q[`hdb; "select timeWindow from energy where date=",string D])`timeWindow];
+.t.check["time column backfilled (no nulls)"; {not any null x}; (.t.q[`hdb; "select time from energy where date=",string D])`time];
+.t.check["partition sorted by sym with p# attribute on disk"; {`p=x}; attr get hsym `$HDB_DIR,"/",string[D],"/energy/sym"];
+.t.check["HDB recorded the refresh"; {not null x}; (hopen `$"::",string "I"$getenv`HDB_PORT) ".hdb.lastRefresh"];
+
+// ── Phase 2: append, overwrite, second table ─────────────────────────────
+.t.section "Phase 2: append, overwrite, second table";
+r:.t.load["-f ",CSV," -t energy -d ",string[D]," -C TxnTime:timeWindow,Consumption:consumption -s BLOWER78_1"];
+.t.check["append load exits 0"; ok; r];
+.t.check["append doubled the rows"; {x=2*csvRows}; .t.hdbCount[`energy;D]];
+r:.t.load["-f ",CSV," -t energy -d ",string[D]," -C TxnTime:timeWindow,Consumption:consumption -s BLOWER78_1 -m overwrite"];
+.t.check["overwrite load exits 0"; ok; r];
+.t.check["overwrite replaced the partition"; {x=csvRows}; .t.hdbCount[`energy;D]];
+.t.check["queries on another table for that date still work (stub filled by .Q.chk)"; {0=x}; .t.hdbCount[`weather;D]];
+.t.check["energy rows for that date query through the sample REST endpoint"; {x~enlist "200"};
+    system "curl -s -o /dev/null -w '%{http_code}' 'http://localhost:",string[GW_PORT],"/energy/hdb?d=",string[D],"'"];
+
+// ── Phase 3: rejections ──────────────────────────────────────────────────
+.t.section "Phase 3: rejections and --skip-reload";
+.t.check["bad date rejected"; {not ok x}; .t.load["-f ",CSV," -t energy -d 2022-01-01 -s X"]];
+.t.check["unknown table rejected"; {not ok x}; .t.load["-f ",CSV," -t nosuch -d ",string[D]," -s X"]];
+.t.check["staging table (not partitioned) rejected"; {not ok x}; .t.load["-f ",CSV," -t energyRaw -d ",string[D]," -s X"]];
+.t.check["missing file rejected"; {not ok x}; .t.load["-f /nonexistent.csv -t energy -d ",string[D]," -s X"]];
+.t.check["wrong delimiter rejected before writing garbage"; {not ok x}; .t.load["-f ",CSV," -t energy -d ",string[D+1]," -D ';' -s X"]];
+.t.check["no sym column and no -sym rejected"; {not ok x}; .t.load["-f ",CSV," -t energy -d ",string[D+1]," -C TxnTime:timeWindow,Consumption:consumption"]];
+.t.check["nothing written for the rejected date"; {()~x}; key hsym `$HDB_DIR,"/",string[D+1],"/energy"];
+r:.t.load["-f ",CSV," -t energy -d ",string[D+2]," -C TxnTime:timeWindow,Consumption:consumption -s BLOWER78_1 --skip-reload"];
+.t.check["--skip-reload load exits 0"; ok; r];
+.t.check["HDB view is stale until reloaded"; {0=x}; .t.hdbCount[`energy;D+2]];
+r:.t.sh "env ",BI,"/scripts/reload-hdb.sh",envArg;
+.t.check["reload-hdb.sh exits 0"; ok; r];
+.t.check["HDB sees the partition after reload-hdb.sh"; {x=csvRows}; .t.hdbCount[`energy;D+2]];
+
+// ── Phase 4: EOD leaves the batch partition alone ────────────────────────
+.t.section "Phase 4: end of day with a batch partition present";
+fhh "system\"t 0\";neg[TP_H][];TP_H \"::\""; system "sleep 0.5";
+closing:.t.q[`rdb; "count energy"];
+tph ".u.endofday[]"; system "sleep 3";
+.t.check["today's partition written by EOD"; {x=closing}; .t.hdbCount[`energy;.z.d]];
+.t.check["batch partition intact after EOD"; {x=csvRows}; .t.hdbCount[`energy;D]];
+.t.check["both dates visible in one hdb query"; {all (D;.z.d) in x}; distinct (.t.q[`hdb; "select date from energy"])`date];
+
+fhh (system;"t ",string originalTimer);
+.t.section "Summary";
+-1 "RESULT pass=",string[.t.pass]," fail=",string .t.fail;
+exit $[.t.fail>0; 1; 0];

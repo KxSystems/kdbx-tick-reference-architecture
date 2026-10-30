@@ -1,0 +1,48 @@
+exit=0
+  Dual mode:        [model sentence-transformers/all-MiniLM-L6-v2, 384 dims, metric CS]
+  Doc ingest:       [INGEST on 52767, tokenize=1]
+  Query scaling:    [2 worker triplet(s), 1 REST adapter(s) on port 40235]
+Starting Tick Reference Architecture (core + query-api batch-ingest dual-mode doc-ingest query-scaling)...
+  Config:           [/home/nsansone/tick-ref-test/tmp/core-e2e-5kutacqq/env]
+  Secondaries:      [0]
+  Schema dir:       [/home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas]
+  Catalog:          [/home/nsansone/tick-ref-test/config/catalog.q]
+  Scale (-m):       [2]
+
+  Started QR           [50619]
+  Started TP           [53263]
+  Started RDB          [44841]
+  Started HDB          [59105]
+  Started FH           [40075]
+  Started RTE          [52255]
+  Started GW           [42671]
+  Started INGEST       [52767] -> GW:42671 HDB:59105,34702,34705
+  Started RDB_0        [34701]
+  Started HDB_0        [34702]
+  Started QP_0         [34703] -> RDB_0:34701 HDB_0:34702
+  Started RDB_1        [34704]
+  Started HDB_1        [34705]
+  Started QP_1         [34706] -> RDB_1:34704 HDB_1:34705
+  Started REST_GW_0    [rp,40235] -> GW:42671
+
+Verifying processes...
+  [OK]   TP
+  [OK]   RDB
+  [OK]   HDB
+  [OK]   FH
+  [OK]   RTE
+  [OK]   GW
+  [OK]   INGEST
+  [OK]   QR
+  [OK]   RDB_0
+  [OK]   HDB_0
+  [OK]   QP_0
+  [OK]   RDB_1
+  [OK]   HDB_1
+  [OK]   QP_1
+  [OK]   REST_GW_0
+  Waiting for a vector-capable HDB... ready.
+  Waiting for INGEST to answer .rag.ping... ready.
+  Waiting for 2 worker(s) to register with the QR... ready.
+
+Stack started. Logs: /home/nsansone/tick-ref-test/tmp/core-e2e-5kutacqq/proclogs/startup.log

@@ -1,0 +1,29 @@
+2026.10.29D17:30:54.479330013 info PID[38346] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:30:54.479835845 info PID[38346] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.29D17:30:54.483221774 info PID[38346] HOST[ip-10-216-208-153] [PASS] RDB has data within 15s
+2026.10.29D17:30:54.483269526 info PID[38346] HOST[ip-10-216-208-153] === Phase 1: lifecycle and tool registration ===
+2026.10.29D17:30:54.483320277 info PID[38346] HOST[ip-10-216-208-153] [PASS] server venv present (uv sync ran)
+2026.10.29D17:30:54.496766765 info PID[38346] HOST[ip-10-216-208-153] [PASS] /health answers on MCP_PORT within 180s
+2026.10.29D17:30:54.512897426 info PID[38346] HOST[ip-10-216-208-153] [PASS] /ready is 200 with kdb_connected true (embedder required only with the search API)
+2026.10.29D17:30:54.571300887 info PID[38346] HOST[ip-10-216-208-153] [PASS] mcp.sh status reports running
+2026.10.29D17:30:55.066126687 info PID[38346] HOST[ip-10-216-208-153] [PASS] test_client.py list succeeds
+2026.10.29D17:30:55.066213199 info PID[38346] HOST[ip-10-216-208-153] [PASS] structured tools registered (kdbx_query, kdbx_meta, kdbx_run_q_sql_query)
+2026.10.29D17:30:55.066244870 info PID[38346] HOST[ip-10-216-208-153] [PASS] kdbx://schemas resource registered
+2026.10.29D17:30:55.066302571 info PID[38346] HOST[ip-10-216-208-153] [PASS] search tools NOT registered (no .api.searchVec on the gateway)
+2026.10.29D17:30:55.066469665 info PID[38346] HOST[ip-10-216-208-153] [PASS] gateway has .api.searchVec exactly when dual-mode is attached
+2026.10.29D17:30:55.066578268 info PID[38346] HOST[ip-10-216-208-153] === Phase 3: canned client suite ===
+2026.10.29D17:30:55.711113147 info PID[38346] HOST[ip-10-216-208-153] [PASS] test_client.py suite exits 0 (no FAIL)
+2026.10.29D17:30:55.711221120 info PID[38346] HOST[ip-10-216-208-153] [PASS] client suite ran the structured cases (>= 20 passed)
+2026.10.29D17:30:55.711256631 info PID[38346] HOST[ip-10-216-208-153] [PASS] no client case failed
+2026.10.29D17:30:55.711295522 info PID[38346] HOST[ip-10-216-208-153] [PASS] search cases skipped (tool not registered or table absent)
+2026.10.29D17:30:56.178940599 info PID[38346] HOST[ip-10-216-208-153] [PASS] kdbx_query aggregate call returns success
+2026.10.29D17:30:56.671438844 info PID[38346] HOST[ip-10-216-208-153] [PASS] kdbx_run_q_sql_query exec of a bare column is allowed (D2)
+2026.10.29D17:30:57.165589158 info PID[38346] HOST[ip-10-216-208-153] [PASS] kdbx_query on hdb without a date is rejected client-side
+2026.10.29D17:30:57.165686960 info PID[38346] HOST[ip-10-216-208-153] === Phase 4: live schema resource and restart ===
+2026.10.29D17:30:57.649556351 info PID[38346] HOST[ip-10-216-208-153] [PASS] kdbx://schemas lists the sample tables
+2026.10.29D17:30:57.649653394 info PID[38346] HOST[ip-10-216-208-153] [PASS] kdbx://schemas says there is no text contract
+2026.10.29D17:31:00.010438026 info PID[38346] HOST[ip-10-216-208-153] [PASS] mcp.sh restart exits 0
+2026.10.29D17:31:02.612816969 info PID[38346] HOST[ip-10-216-208-153] [PASS] /health answers again within 180s
+2026.10.29D17:31:03.117995855 info PID[38346] HOST[ip-10-216-208-153] [PASS] tools still listed after the restart
+2026.10.29D17:31:03.119620543 info PID[38346] HOST[ip-10-216-208-153] === Summary ===
+2026.10.29D17:31:03.119751186 info PID[38346] HOST[ip-10-216-208-153] e2e process ended with exit code: 0i

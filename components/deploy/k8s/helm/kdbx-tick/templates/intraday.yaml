@@ -1,0 +1,128 @@
+{{- if .Values.components.intradayWritedown.enabled }}
+{{- $suffix := include "kdbx-tick.svcSuffix" . -}}
+{{- $img := include "kdbx-tick.image" . -}}
+{{- $q := .Values.qConfig -}}
+# ── intraday-writedown: IDB (int-partitions) and CHAINED_RDB (query role) ───
+# The core RDB runs with -role writedown (core.yaml) and flushes to IDB_DIR every
+# intradayWritedown.flushIntervalMin; the IDB serves those partitions as the `idb tier; the
+# chained RDB serves the un-flushed tail as the GW's rdb tier. IDB_DIR is one shared volume
+# (RWX in multi-node clusters) mounted by all three.
+apiVersion: v1
+kind: Service
+metadata:
+  name: idb
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  selector: { app: idb }
+  ports: [{ port: 5015, name: q-ipc }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: idb
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  serviceName: idb
+  replicas: 1
+  selector: { matchLabels: { app: idb } }
+  template:
+    metadata:
+      labels: { app: idb }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "idb") }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- include "kdbx-tick.chownInit" (dict "root" . "dirs" "/opt/ra/app/idb /opt/ra/app/hdb") | nindent 6 }}
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "idb") | nindent 6 }}
+      containers:
+        - name: idb
+          image: {{ $img }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+          command: ["sh","-c"]
+          args:
+            - |
+              exec q components/intraday-writedown/src/idb.q -p 5015 -T {{ $q.queryTimeoutSecs }} -s 0 \
+                -hdbDir /opt/ra/app/hdb -idbDir /opt/ra/app/idb -schemaDir "$SCHEMA_DIR" -procName IDB
+          ports: [{ containerPort: 5015 }]
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- include "kdbx-tick.probes" (dict "root" . "role" "idb") | nindent 10 }}
+          volumeMounts:
+            - { name: idb-data, mountPath: /opt/ra/app/idb }
+            - { name: hdb-data, mountPath: /opt/ra/app/hdb }
+            - { name: license,  mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            {{- include "kdbx-tick.tlsVolumeMount" . | nindent 12 }}
+      volumes:
+        {{- include "kdbx-tick.idbVolume" . | nindent 8 }}
+        {{- include "kdbx-tick.hdbVolume" . | nindent 8 }}
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        {{- include "kdbx-tick.tlsVolume" . | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chained-rdb
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  selector: { app: chained-rdb }
+  ports: [{ port: 5017, name: q-ipc }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: chained-rdb
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  serviceName: chained-rdb
+  replicas: 1
+  selector: { matchLabels: { app: chained-rdb } }
+  template:
+    metadata:
+      labels: { app: chained-rdb }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "chained-rdb") }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "chained-rdb") | nindent 6 }}
+      containers:
+        - name: chained-rdb
+          image: {{ $img }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+          command: ["sh","-c"]
+          args:
+            - |
+              exec q core/src/rdb.q -p 5017 -T {{ $q.queryTimeoutSecs }} -s 0 \
+                -tplogDir /opt/ra/app/tplogs -hdbDir /opt/ra/app/hdb -schemaDir "$SCHEMA_DIR" \
+                -tpPort 5010 -tpHost tp.{{ $suffix }} -hdbPort 5012 -hdbHost hdb-0.hdb.{{ $suffix }} \
+                -idbDir /opt/ra/app/idb -role chained{{ include "kdbx-tick.extArgs" (dict "root" . "role" "chained-rdb") }} -procName CHAINED_RDB
+          ports: [{ containerPort: 5017 }]
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- include "kdbx-tick.probes" (dict "root" . "role" "chained-rdb") | nindent 10 }}
+          volumeMounts:
+            - { name: idb-data, mountPath: /opt/ra/app/idb }
+            - { name: hdb-data, mountPath: /opt/ra/app/hdb }
+            - { name: tplogs,   mountPath: /opt/ra/app/tplogs }
+            - { name: license,  mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            {{- include "kdbx-tick.tlsVolumeMount" . | nindent 12 }}
+      volumes:
+        {{- include "kdbx-tick.idbVolume" . | nindent 8 }}
+        {{- include "kdbx-tick.hdbVolume" . | nindent 8 }}
+        {{- include "kdbx-tick.tplogsVolume" . | nindent 8 }}
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        {{- include "kdbx-tick.tlsVolume" . | nindent 8 }}
+{{- end }}

@@ -1,0 +1,36 @@
+2026.10.29D17:04:31.345703878 info PID[14476] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:04:31.346185439 info PID[14476] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.29D17:04:31.350065122 info PID[14476] HOST[ip-10-216-208-153] [PASS] RDB has data within 15s
+2026.10.29D17:04:31.350114383 info PID[14476] HOST[ip-10-216-208-153] === Phase 1: enable-gate logic ===
+2026.10.29D17:04:31.367773194 info PID[14476] HOST[ip-10-216-208-153] [PASS] cuvs-enable-test.q passes (exit 0)
+2026.10.29D17:04:31.367823285 info PID[14476] HOST[ip-10-216-208-153] === Phase 2: gateway routing and validation ===
+2026.10.29D17:04:31.367965288 info PID[14476] HOST[ip-10-216-208-153] [PASS] searchVecGpu target registered on the GW
+2026.10.29D17:04:31.368066741 info PID[14476] HOST[ip-10-216-208-153] [PASS] .api.cuvsIndexName is the configured index name
+2026.10.29D17:04:31.368170033 info PID[14476] HOST[ip-10-216-208-153] [PASS] the GPU index name routes to searchVecGpu
+2026.10.29D17:04:31.368265795 info PID[14476] HOST[ip-10-216-208-153] [PASS] hnsw0 still routes to searchVec
+2026.10.29D17:04:31.368404099 info PID[14476] HOST[ip-10-216-208-153] [PASS] unknown searchParams key is rejected
+2026.10.29D17:04:31.368518912 info PID[14476] HOST[ip-10-216-208-153] [PASS] invalid searchParams algo is rejected
+2026.10.29D17:04:31.368638714 info PID[14476] HOST[ip-10-216-208-153] [PASS] non-dict searchParams is rejected
+2026.10.29D17:04:31.368759207 info PID[14476] HOST[ip-10-216-208-153] [PASS] non-boolean includeDuplicates is rejected
+2026.10.29D17:04:31.368878150 info PID[14476] HOST[ip-10-216-208-153] [PASS] string searchParams keys/values are normalised to symbols
+2026.10.29D17:04:31.369141566 info PID[14476] HOST[ip-10-216-208-153] [PASS] valid searchParams pass validation (dispatched, not a validation error)
+2026.10.29D17:04:31.369174367 info PID[14476] HOST[ip-10-216-208-153] === Phase 3: HDB designation ===
+2026.10.29D17:04:31.369266889 info PID[14476] HOST[ip-10-216-208-153] [PASS] designated HDB launched with -cuvsServe 1
+2026.10.29D17:04:31.369358961 info PID[14476] HOST[ip-10-216-208-153] [PASS] CUVS_ENABLED holds on the designated HDB
+2026.10.29D17:04:31.369457024 info PID[14476] HOST[ip-10-216-208-153] [PASS] cuvsCapable is a boolean capability
+2026.10.29D17:04:31.369557946 info PID[14476] HOST[ip-10-216-208-153] [PASS] cuvsCapable appears in the capability flags
+2026.10.29D17:04:31.369672309 info PID[14476] HOST[ip-10-216-208-153] [PASS] CAGRA backend registered under the index name
+2026.10.29D17:04:31.369773201 info PID[14476] HOST[ip-10-216-208-153] [PASS] status line is a string
+2026.10.29D17:04:31.369889284 info PID[14476] HOST[ip-10-216-208-153] === Phase 4: corpus (fake vectors) and the CAGRA index ===
+2026.10.29D17:04:31.604144956 info PID[14476] HOST[ip-10-216-208-153] [PASS] chunk-pdf.py produced a content CSV
+2026.10.29D17:04:31.936718031 info PID[14476] HOST[ip-10-216-208-153] [PASS] content loaded as a partition
+2026.10.29D17:04:32.346364633 info PID[14476] HOST[ip-10-216-208-153] [PASS] enrich.sh --fake exits 0 (HDBs refreshed)
+2026.10.29D17:04:32.346910216 info PID[14476] HOST[ip-10-216-208-153] [PASS] vectors partition written
+2026.10.29D17:04:32.347132031 info PID[14476] HOST[ip-10-216-208-153] [PASS] hnsw0 serves the corpus (a vector-capable HDB)
+2026.10.29D17:04:32.347940631 info PID[14476] HOST[ip-10-216-208-153] [PASS] cagra request returns a clean envelope (success 0b), never a signal
+2026.10.29D17:04:32.347973671 info PID[14476] HOST[ip-10-216-208-153] [PASS] the envelope error names kx.cuvs / the graph
+2026.10.29D17:04:32.348319789 info PID[14476] HOST[ip-10-216-208-153] [PASS] hnsw0 search still works beside the unavailable GPU index
+2026.10.29D17:04:32.348356750 info PID[14476] HOST[ip-10-216-208-153] === Phase 5: kx.gpu benchmarks ===
+2026.10.29D17:04:32.891030482 info PID[14476] HOST[ip-10-216-208-153] [PASS] gpu-benchmark.q runs to its summary (GPU or CPU-only fallback)
+2026.10.29D17:04:32.892694542 info PID[14476] HOST[ip-10-216-208-153] === Summary ===
+2026.10.29D17:04:32.892833605 info PID[14476] HOST[ip-10-216-208-153] e2e process ended with exit code: 0i

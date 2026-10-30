@@ -1,0 +1,29 @@
+exit=0
+  MCP:              [streamable-http on 127.0.0.1:38139 -> GW 43897, autostart=1]
+  Dual mode:        [model sentence-transformers/all-MiniLM-L6-v2, 384 dims, metric CS]
+Starting Tick Reference Architecture (core + query-api mcp batch-ingest dual-mode)...
+  Config:           [/home/nsansone/tick-ref-test/tmp/core-e2e-obj9cn5k/env]
+  Secondaries:      [0]
+  Schema dir:       [/home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas]
+  Catalog:          [/home/nsansone/tick-ref-test/config/catalog.q]
+  Scale (-m):       [1]
+
+  Started TP           [60467]
+  Started RDB          [59109]
+  Started HDB          [51993]
+  Started FH           [40299]
+  Started RTE          [48165]
+  Started GW           [43897]
+Started MCP [pid 38956] streamable-http 127.0.0.1:38139 -> GW 43897; log: /home/nsansone/tick-ref-test/tmp/core-e2e-obj9cn5k/proclogs/MCP_20261029T173111.log
+
+Verifying processes...
+  [OK]   TP
+  [OK]   RDB
+  [OK]   HDB
+  [OK]   FH
+  [OK]   RTE
+  [OK]   GW
+  Waiting for the MCP server /health... ready.
+  Waiting for a vector-capable HDB... ready.
+
+Stack started. Logs: /home/nsansone/tick-ref-test/tmp/core-e2e-obj9cn5k/proclogs/startup.log

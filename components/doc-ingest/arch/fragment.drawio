@@ -1,0 +1,43 @@
+<mxfile host="app.diagrams.net" agent="fragment">
+  <diagram name="doc-ingest" id="di-fragment">
+    <mxGraphModel>
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <!-- Placement: the zone right of the query router and below the QP stack (x>=1090, y>=880) is
+             free in every composition; the edges to the HDB and GW run up the x=990 / x=1010 corridor
+             between the QR (ends x=970) and the QP stack (starts x=1090). -->
+        <!-- External RAG pipeline speaking the .rag.* q-IPC protocol -->
+        <mxCell id="di-rag" parent="1" style="shape=cloud;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontFamily=Verdana;fontSize=12;" value="RAG pipeline&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(chunks + embeddings)&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="80" width="160" x="1095" y="1000" as="geometry" />
+        </mxCell>
+        <!-- The listener process -->
+        <mxCell id="di-ingest" parent="1" style="shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E2EFDA;strokeColor=#70AD47;fontFamily=Verdana;fontSize=13;" value="INGEST&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;.rag.* listener&lt;br&gt;tokenize on write (pykx)&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="70" width="170" x="1090" y="880" as="geometry" />
+        </mxCell>
+        <mxCell id="di-e-rag-ingest" edge="1" parent="1" source="di-rag" target="di-ingest" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=0;entryX=0.5;entryY=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="di-e-rag-ingest-lbl" connectable="0" parent="di-e-rag-ingest" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=11;labelBackgroundColor=#FFFFFF;" value="insert / search" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" x="60" /></mxGeometry>
+        </mxCell>
+        <!-- Writes today's content/vectors partitions, then refreshes every HDB (writer first): one edge
+             to the HDB, routed up the x=990 corridor and along y=550 under the HDB's disk; both edge
+             labels sit on the vertical segments (y~730 and y~775), the only label-free zone there -->
+        <mxCell id="di-e-ingest-hdb" edge="1" parent="1" source="di-ingest" target="hdb" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#9673A6;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0;exitY=0.3;entryX=1;entryY=0.8;">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="990" y="901" /><mxPoint x="990" y="550" /><mxPoint x="870" y="550" /><mxPoint x="870" y="505" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="di-e-ingest-hdb-lbl" connectable="0" parent="di-e-ingest-hdb" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=11;labelBackgroundColor=#FFFFFF;" value="content + vectors (today)&lt;br&gt;.hdb.refresh (writer first)" vertex="1">
+          <mxGeometry relative="1" x="-0.21" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <!-- Search goes through the gateway: up the x=1010 corridor, in at the GW's right side -->
+        <mxCell id="di-e-ingest-gw" edge="1" parent="1" source="di-ingest" target="gw" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=1;endArrow=block;endFill=1;html=1;dashed=1;exitX=0;exitY=0.75;entryX=1;entryY=0.75;">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1010" y="932" /><mxPoint x="1010" y="720" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="di-e-ingest-gw-lbl" connectable="0" parent="di-e-ingest-gw" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=11;fontStyle=2;labelBackgroundColor=#FFFFFF;" value=".api.searchVec + content join" vertex="1">
+          <mxGeometry relative="1" x="-0.225" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -1,0 +1,89 @@
+2026.10.29D17:17:46.188299328 info PID[25304] HOST[ip-10-216-208-153] QR started using command:	 q /home/nsansone/tick-ref-test/components/query-scaling/src/qr.q -p 38301 -s 0 -procName QR
+2026.10.29D17:17:46.300679413 info PID[25313] HOST[ip-10-216-208-153] TP started using command:	 q /home/nsansone/tick-ref-test/core/src/tick.q -p 45671 -schemaDir /home/nsansone/tick-ref-test/samples/schemas -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/tplogs -s 0 -procName TP
+2026.10.29D17:17:46.307765090 info PID[25323] HOST[ip-10-216-208-153] HDB started using command:	 q /home/nsansone/tick-ref-test/core/src/hdb.q -p 34147 -T 4 -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -s 0 -procName HDB
+2026.10.29D17:17:46.323943142 info PID[25333] HOST[ip-10-216-208-153] RTE started using command:	 q /home/nsansone/tick-ref-test/core/src/rte.q -p 39723 -tpPort 45671 -schemaDir /home/nsansone/tick-ref-test/samples/schemas -enrichFile /home/nsansone/tick-ref-test/samples/enrichments/enrich-sample.q -s 0 -procName RTE
+2026.10.29D17:17:46.324263360 info PID[25328] HOST[ip-10-216-208-153] FH started using command:	 q /home/nsansone/tick-ref-test/core/src/fh.q -p 47667 -tpPort 45671 -fhDir /home/nsansone/tick-ref-test/samples/data/fh-analytics -fhTimer 1000 -s 0 -procName FH
+2026.10.29D17:17:46.336475158 info PID[25343] HOST[ip-10-216-208-153] GW started using command:	 q /home/nsansone/tick-ref-test/core/src/gw.q -p 49497 -rdbPort 33071 -hdbPort 34147 -analyticsDir /home/nsansone/tick-ref-test/samples/analytics -noRest 1 -s 0 -qrPort 38301 -reqTimeout 6 -procName GW
+2026.10.29D17:17:46.357224478 info PID[25365] HOST[ip-10-216-208-153] HDB_0 started using command:	 q /home/nsansone/tick-ref-test/core/src/hdb.q -p 44166 -T 4 -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -s 0 -procName HDB_0
+2026.10.29D17:17:46.364588462 info PID[25376] HOST[ip-10-216-208-153] QP_0 started using command:	 q /home/nsansone/tick-ref-test/components/query-scaling/src/qp.q -p 44167 -T 4 -qrPort 38301 -gwPort 49497 -rdbPort 44165 -hdbPort 44166 -s 0 -procName QP_0
+2026.10.29D17:17:46.379812482 info PID[25396] HOST[ip-10-216-208-153] HDB_1 started using command:	 q /home/nsansone/tick-ref-test/core/src/hdb.q -p 44169 -T 4 -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -s 0 -procName HDB_1
+2026.10.29D17:17:46.388942938 info PID[25407] HOST[ip-10-216-208-153] QP_1 started using command:	 q /home/nsansone/tick-ref-test/components/query-scaling/src/qp.q -p 44170 -T 4 -qrPort 38301 -gwPort 49497 -rdbPort 44168 -hdbPort 44169 -s 0 -procName QP_1
+2026.10.29D17:17:46.400672935 info PID[25425] HOST[ip-10-216-208-153] REST_GW_0 started using command:	 q /home/nsansone/tick-ref-test/components/query-scaling/src/rest-gw.q -p rp,51327 -gwPort 49497 -analyticsDir /home/nsansone/tick-ref-test/samples/analytics -s 0 -procName REST_GW_0
+2026.10.29D17:17:47.307741560 info PID[25318] HOST[ip-10-216-208-153] RDB started using command:	 q /home/nsansone/tick-ref-test/core/src/rdb.q -p 33071 -T 4 -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/tplogs -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -tpPort 45671 -hdbPort 34147 44166 44169 -role leader -s 0 -procName RDB
+2026.10.29D17:17:47.345594794 info PID[25356] HOST[ip-10-216-208-153] RDB_0 started using command:	 q /home/nsansone/tick-ref-test/core/src/rdb.q -p 44165 -T 4 -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/tplogs -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -tpPort 45671 -hdbPort 44166 -role follower -s 0 -procName RDB_0
+2026.10.29D17:17:47.378046759 info PID[25388] HOST[ip-10-216-208-153] RDB_1 started using command:	 q /home/nsansone/tick-ref-test/core/src/rdb.q -p 44168 -T 4 -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/tplogs -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -tpPort 45671 -hdbPort 44169 -role follower -s 0 -procName RDB_1
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 1ms - ok
+Processing get /energy/meta - (`symbol$())!()
+Processed get /energy/meta took 1ms - ok
+Processing get /energy/meta - (`symbol$())!()
+Processed get /energy/meta took 1ms - ok
+Processing get /energy/meta - (`symbol$())!()
+Processed get /energy/meta took 1ms - ok
+Processing get /weather/meta - (`symbol$())!()
+Processed get /weather/meta took 1ms - ok
+Processing get /weather/meta - (`symbol$())!()
+Processed get /weather/meta took 1ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 1ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`BLOWER78_1)
+Processed get /energy/rdb took 1ms - ok
+Processing get /energy/hdb - `d`t1`t2`s!(2026.10.29;0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/hdb took 1ms - ok
+Processing get /weather/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /weather/rdb took 1ms - ok
+Processing get /weather/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`SanDiego)
+Processed get /weather/rdb took 1ms - ok
+Processing get /weather/hdb - `d`t1`t2`s!(2026.10.29;0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /weather/hdb took 1ms - ok
+`code`text`details!("400";"missing";,"d")
+Processing get /energy/idb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Error in handler: QUERY: Unknown target: idb; expected one of all, rdb, hdb
+  [6]  /home/nsansone/tick-ref-test/components/query-scaling/src/rest-gw.q:56: .restgw.query:
+        .log.warn[("REST query failed: error=%s msg=%s";.Q.s1 res`error;.Q.s1 res`msg)];
+        '.restgw.tag[res`error]]];
+        ^
+    res
+  [5]  /home/nsansone/tick-ref-test/samples/analytics/energy-analytics.q:29: energyIdbQuery:
+    if[not null s; w:w,enlist (=;`sym;enlist s)];
+    .restgw.query[`idb; (?;`energy;w;0b;())]
+    ^
+ }
+  [4]  /home/nsansone/tick-ref-test/samples/analytics/energy-analytics.q:32: energyIdbREST:{energyIdbQuery . value x[`arg]}
+                                                                                                           ^
+  [3]  (.m.kx.0rest.p.process@)
+
+  [2]  (.Q.trp)
+
+  [1]  (.m.kx.0rest.p.process)
+
+  [0]  (.m.kx.0rest.process)
+
+
+Processed get /energy/idb took 0ms - error
+`code`text`details!("500";"internal_error";"QUERY: Unknown target: idb; expec..
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 1ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 1ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 1ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 2ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 1ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 1ms - ok
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 1ms - ok
+2026.10.29D17:18:30.746726223 info PID[26220] HOST[ip-10-216-208-153] QP_0 started using command:	 q /home/nsansone/tick-ref-test/components/query-scaling/src/qp.q -p 44167 -T 4 -qrPort 38301 -gwPort 49497 -rdbPort 44165 -hdbPort 44166 -s 0 -procName QP_0
+2026.10.29D17:18:30.817699324 info PID[26279] HOST[ip-10-216-208-153] QP_1 started using command:	 q /home/nsansone/tick-ref-test/components/query-scaling/src/qp.q -p 44170 -T 4 -qrPort 38301 -gwPort 49497 -rdbPort 44168 -hdbPort 44169 -s 0 -procName QP_1
+2026.10.29D17:18:31.897521493 info PID[26346] HOST[ip-10-216-208-153] QR started using command:	 q /home/nsansone/tick-ref-test/components/query-scaling/src/qr.q -p 38301 -s 0 -procName QR
+2026.10.29D17:18:36.329727316 info PID[26434] HOST[ip-10-216-208-153] REST_GW_0 started using command:	 q /home/nsansone/tick-ref-test/components/query-scaling/src/rest-gw.q -p rp,51327 -gwPort 49497 -analyticsDir /home/nsansone/tick-ref-test/samples/analytics -s 0 -procName REST_GW_0
+Processing get /energy/rdb - `t1`t2`s!(0D00:00:00.000000000;0D23:59:59.999999999;`)
+Processed get /energy/rdb took 1ms - ok
+2026.10.29D17:18:39.247829374 info PID[26687] HOST[ip-10-216-208-153] HDB_2 started using command:	 q /home/nsansone/tick-ref-test/core/src/hdb.q -p 44172 -T 4 -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -s 0 -procName HDB_2
+2026.10.29D17:18:39.249495513 info PID[26694] HOST[ip-10-216-208-153] QP_2 started using command:	 q /home/nsansone/tick-ref-test/components/query-scaling/src/qp.q -p 44173 -T 4 -qrPort 38301 -gwPort 49497 -rdbPort 44171 -hdbPort 44172 -s 0 -procName QP_2
+OK ok
+2026.10.29D17:18:40.247356270 info PID[26682] HOST[ip-10-216-208-153] RDB_2 started using command:	 q /home/nsansone/tick-ref-test/core/src/rdb.q -p 44171 -T 4 -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/tplogs -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -tpPort 45671 -hdbPort 44172 -role follower -s 0 -procName RDB_2
+2026.10.29D17:18:50.665352014 info PID[27726] HOST[ip-10-216-208-153] RDB started using command:	 q /home/nsansone/tick-ref-test/core/src/rdb.q -p 33071 -T 4 -tplogDir /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/tplogs -hdbDir /home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/hdb -schemaDir /home/nsansone/tick-ref-test/samples/schemas -tpPort 45671 -hdbPort 34147 44166 44169 -role leader -s 0 -procName RDB

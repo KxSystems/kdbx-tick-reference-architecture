@@ -32,9 +32,11 @@ energyIdbQuery:{[t1;t2;s]
 energyIdbREST:{energyIdbQuery . value x[`arg]};
 
 // ── HDB query ───────────────────────────────────────────────────────────
+// kx.rest hands a malformed `d` literal over as a null date; .restgw.requireDate turns that
+// into a 400 instead of a 200 [] (core/utils/rest.q).
 
 energyHdbQuery:{[d;t1;t2;s]
-    w:((=;`date;d);(within;`time;(t1;t2)));
+    w:((=;`date;.restgw.requireDate d);(within;`time;(t1;t2)));
     if[not null s; w:w,enlist (=;`sym;enlist s)];
     .restgw.query[`hdb; (?;`energy;w;0b;())]
  };

@@ -1,0 +1,26 @@
+exit=0
+  Dual mode:        [model sentence-transformers/all-MiniLM-L6-v2, 384 dims, metric CS]
+Starting Tick Reference Architecture (core + query-api batch-ingest dual-mode)...
+  Config:           [/home/nsansone/tick-ref-test/tmp/core-e2e-8g53_955/env]
+  Secondaries:      [0]
+  Schema dir:       [/home/nsansone/tick-ref-test/samples/schemas:/home/nsansone/tick-ref-test/components/dual-mode/schemas]
+  Catalog:          [/home/nsansone/tick-ref-test/config/catalog.q]
+  Scale (-m):       [1]
+
+  Started TP           [60517]
+  Started RDB          [37145]
+  Started HDB          [35321]
+  Started FH           [37515]
+  Started RTE          [54651]
+  Started GW           [43411]
+
+Verifying processes...
+  [OK]   TP
+  [OK]   RDB
+  [OK]   HDB
+  [OK]   FH
+  [OK]   RTE
+  [OK]   GW
+  Waiting for a vector-capable HDB... ready.
+
+Stack started. Logs: /home/nsansone/tick-ref-test/tmp/core-e2e-8g53_955/proclogs/startup.log

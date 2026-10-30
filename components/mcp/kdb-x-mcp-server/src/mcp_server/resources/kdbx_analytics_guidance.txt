@@ -1,0 +1,9 @@
+Generic analytics workflow
+
+Read kdbx://schemas for the deployment tables, columns, read tiers and role mapping. Do not assume a trade, conversation, participant or taxonomy schema.
+
+Structured questions: use kdbx_query with table and target from discovery. Push aggregations into the database, use a small limit for details, and supply an explicit date filter on partitioned HDB tables. The sample annotations table illustrates application-supplied classifications, summaries and scores. The platform stores and queries these outputs; it does not generate domain summaries itself.
+
+Text questions: use kdbx_search_content for text plus provenance, kdbx_search for vector hits, kdbx_search_tokens for lexical search, or kdbx_hybrid_search for reciprocal rank fusion. Discover available index/table pairs with kdbx_list_indexes. Do not assume that the example table names or index capabilities exist in another deployment.
+
+Join application annotations to normalized text using sourceID and recordID, plus partition date if IDs can repeat across dates. A source identifier is an opaque namespace, not necessarily a conversation. The sourceType is application-defined. Content lookup filters are applied after approximate search and may reduce the returned count.

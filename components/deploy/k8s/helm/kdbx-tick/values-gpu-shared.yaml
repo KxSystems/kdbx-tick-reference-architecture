@@ -1,0 +1,43 @@
+# One GPU shared by the MCP embedder and the CAGRA HDB through device-plugin time-slicing
+# (k8s/gpu/enable-timeslicing.sh advertises N replicas of the card). The full dual-mode +
+# query-scaling + gpu + mcp shape, sized for a single-GPU node.
+#
+#   helm upgrade --install kdbx-tick components/deploy/k8s/helm/kdbx-tick \
+#     -f components/deploy/k8s/helm/kdbx-tick/values-gpu-shared.yaml
+
+components:
+  queryApi:
+    enabled: true
+  batchIngest:
+    enabled: true
+  queryScaling:
+    enabled: true
+  dualMode:
+    enabled: true
+  gpu:
+    enabled: true
+  mcp:
+    enabled: true
+
+# ONE triplet. A StatefulSet has a single pod template, so with the gpu component EVERY
+# hdb-replica ordinal requests a GPU while only ordinals < cuvs.hdbCount actually serve cagra0
+# (see templates/query.yaml). tripletCount: 1 sidesteps that entirely rather than leaving a
+# replica holding a GPU slice it never uses.
+tripletCount: 1
+vectorHdbCount: 1
+
+mcp:
+  # Mount the node's model cache; nothing to copy, survives pod churn.
+  hfCache:
+    mode: hostPath
+  gpu:
+    enabled: true
+    count: 1
+    exclusive: false                  # time-sliced: the HDB and the MCP share the card
+
+cuvs:
+  hdbCount: 1
+  # Keep MCP and CAGRA on DIFFERENT logical GPUs only if the box really has two. With
+  # time-slicing on one physical card both land on GPU 0 — leave this at the default rather
+  # than pointing it at a device that doesn't exist.
+  gpuId: "0"

@@ -1,0 +1,55 @@
+core e2e: 53/53 passed
+
+PASS missing catalog is fatal
+PASS missing schema directory is fatal
+PASS catalog missing a schema table is fatal
+PASS catalog with an unregistered tier is fatal
+PASS missing extension file is fatal
+PASS catalog-gen.q emits a catalog
+PASS generated catalog validates
+PASS startup.sh exits 0
+PASS startup.sh verified every process
+PASS TICK_PORT 52153 is listening
+PASS RDB_PORT 38531 is listening
+PASS HDB_PORT 40665 is listening
+PASS GW_PORT 42663 is listening
+PASS FH_PORT 44597 is listening
+PASS RTE_PORT 47201 is listening
+PASS topology recorded
+PASS RDB has data within 15s
+PASS batch-load.sh exits 0
+PASS loader reported the row count
+PASS partition directory written
+PASS hdb tier sees the partition without a restart
+PASS sym constant applied
+PASS timeWindow mapped and typed as time
+PASS time column backfilled (no nulls)
+PASS partition sorted by sym with p# attribute on disk
+PASS HDB recorded the refresh
+PASS append load exits 0
+PASS append doubled the rows
+PASS overwrite load exits 0
+PASS overwrite replaced the partition
+PASS queries on another table for that date still work (stub filled by .Q.chk)
+PASS energy rows for that date query through the sample REST endpoint
+PASS bad date rejected
+PASS unknown table rejected
+PASS staging table (not partitioned) rejected
+PASS missing file rejected
+PASS wrong delimiter rejected before writing garbage
+PASS no sym column and no -sym rejected
+PASS nothing written for the rejected date
+PASS --skip-reload load exits 0
+PASS HDB view is stale until reloaded
+PASS reload-hdb.sh exits 0
+PASS HDB sees the partition after reload-hdb.sh
+PASS today's partition written by EOD
+PASS batch partition intact after EOD
+PASS both dates visible in one hdb query
+PASS e2e-test.q completed
+PASS shutdown.sh exits 0
+PASS shutdown.sh stopped every stack port
+PASS shutdown.sh left an unrelated q process named TP alone
+PASS shutdown.sh left the watchdog pause flag
+PASS monitor.sh honours the pause flag after shutdown
+PASS monitor.sh status reports the stopped stack as down

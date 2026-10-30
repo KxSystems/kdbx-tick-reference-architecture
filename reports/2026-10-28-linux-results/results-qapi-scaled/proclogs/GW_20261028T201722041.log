@@ -1,0 +1,50 @@
+2026.10.28D20:17:22.053106980 info PID[83858] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.28D20:17:22.054894143 info PID[83858] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.28D20:17:22.054974864 info PID[83858] HOST[ip-10-216-208-153] Initializing GW
+2026.10.28D20:17:23.030165113 info PID[83858] HOST[ip-10-216-208-153] Registered tier [rdb] -> localhost:50629
+2026.10.28D20:17:23.030463139 info PID[83858] HOST[ip-10-216-208-153] Registered tier [hdb] -> localhost:47157
+2026.10.28D20:17:23.030599661 info PID[83858] HOST[ip-10-216-208-153] REST listener disabled (-noRest 1)
+2026.10.28D20:17:23.030645272 info PID[83858] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/query-api/src/gw-ext.q]
+2026.10.28D20:17:23.030866266 info PID[83858] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
+2026.10.28D20:17:23.034237327 info PID[83858] HOST[ip-10-216-208-153] API layer initialised. Tables: `energyRaw`energy`weather`weatherHeatIndex; partitioned: `energy`weather`weatherHeatIndex
+2026.10.28D20:17:23.034266848 info PID[83858] HOST[ip-10-216-208-153] Query API installed: .api.query .api.qsql .api.meta .api.compareWindows
+2026.10.28D20:17:23.034295098 info PID[83858] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/query-scaling/src/gw-ext.q]
+2026.10.28D20:17:23.034507372 info PID[83858] HOST[ip-10-216-208-153] Request timeout set to [0D00:01:30.000000000]
+2026.10.28D20:17:23.034847698 info PID[83858] HOST[ip-10-216-208-153] Connected to QR on port [40637]
+2026.10.28D20:17:23.035220275 info PID[83858] HOST[ip-10-216-208-153] Query-scaling: deferred-sync dispatch through the QR installed
+2026.10.28D20:17:23.035299496 info PID[83858] HOST[ip-10-216-208-153] GW successfully initialized on port [38127] with tiers [rdb hdb]
+2026.10.28D20:17:25.412539190 info PID[83858] HOST[ip-10-216-208-153] Received query [40f3967d-d0bb-5c33-cfd3-941745fead08] target [rdb] from client [13]
+2026.10.28D20:17:25.413086250 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [40f3967d-d0bb-5c33-cfd3-941745fead08] to client [13]
+2026.10.28D20:17:25.413784972 info PID[83858] HOST[ip-10-216-208-153] Received query [cda1c397-01ab-9741-c0e2-8b2cf78a039a] target [rdb] from client [13]
+2026.10.28D20:17:25.414279131 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [cda1c397-01ab-9741-c0e2-8b2cf78a039a] to client [13]
+2026.10.28D20:17:25.414632938 info PID[83858] HOST[ip-10-216-208-153] Received query [cc2ebc00-0f6e-e360-8a8b-856d5a7534f2] target [hdb] from client [13]
+2026.10.28D20:17:25.415087056 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [cc2ebc00-0f6e-e360-8a8b-856d5a7534f2] to client [13]
+2026.10.28D20:17:25.415296140 info PID[83858] HOST[ip-10-216-208-153] Received query [b7214fd9-67a1-15e6-72a3-32a9f46b4c07] target [all] from client [13]
+2026.10.28D20:17:25.415792259 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [b7214fd9-67a1-15e6-72a3-32a9f46b4c07] to client [13]
+2026.10.28D20:17:25.416024693 info PID[83858] HOST[ip-10-216-208-153] Received query [80f64a42-d93b-0726-844d-44aeb06157cf] target [rdb] from client [13]
+2026.10.28D20:17:25.416403770 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [80f64a42-d93b-0726-844d-44aeb06157cf] to client [13]
+2026.10.28D20:17:25.416583943 info PID[83858] HOST[ip-10-216-208-153] Received query [623a3470-a627-c49b-e9d7-af62b339a541] target [rdb] from client [13]
+2026.10.28D20:17:25.417026601 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [623a3470-a627-c49b-e9d7-af62b339a541] to client [13]
+2026.10.28D20:17:25.417238955 info PID[83858] HOST[ip-10-216-208-153] Received query [8ac5ba76-7d88-9fa9-510b-3045cdd45fc0] target [rdb] from client [13]
+2026.10.28D20:17:25.417611632 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [8ac5ba76-7d88-9fa9-510b-3045cdd45fc0] to client [13]
+2026.10.28D20:17:25.417835506 info PID[83858] HOST[ip-10-216-208-153] Received query [5b7ad8ec-d727-bbfc-cb5e-4d5e612c268c] target [rdb] from client [13]
+2026.10.28D20:17:25.418247273 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [5b7ad8ec-d727-bbfc-cb5e-4d5e612c268c] to client [13]
+2026.10.28D20:17:25.418431747 info PID[83858] HOST[ip-10-216-208-153] Received query [e07f0335-774e-30c7-4f32-97d03d684bee] target [rdb] from client [13]
+2026.10.28D20:17:25.418817394 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [e07f0335-774e-30c7-4f32-97d03d684bee] to client [13]
+2026.10.28D20:17:25.419724750 info PID[83858] HOST[ip-10-216-208-153] Received query [d8832ae6-0b4e-e861-a689-fe294f7d6950] target [rdb] from client [13]
+2026.10.28D20:17:25.420110778 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [d8832ae6-0b4e-e861-a689-fe294f7d6950] to client [13]
+2026.10.28D20:17:25.420321151 info PID[83858] HOST[ip-10-216-208-153] Received query [7a7b41f3-810a-2fb1-3ab0-7fa502f10ab5] target [rdb] from client [13]
+2026.10.28D20:17:25.420672088 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [7a7b41f3-810a-2fb1-3ab0-7fa502f10ab5] to client [13]
+2026.10.28D20:17:25.421253968 info PID[83858] HOST[ip-10-216-208-153] Received query [b17481df-fff7-b498-bc59-e85fddb64c2c] target [all] from client [13]
+2026.10.28D20:17:25.421670216 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [b17481df-fff7-b498-bc59-e85fddb64c2c] to client [13]
+2026.10.28D20:17:25.421919070 info PID[83858] HOST[ip-10-216-208-153] Received query [ab7ee6d8-8f76-0ab4-7a49-74f2b0722317] target [all] from client [13]
+2026.10.28D20:17:25.422310927 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [ab7ee6d8-8f76-0ab4-7a49-74f2b0722317] to client [13]
+2026.10.28D20:17:25.422623083 info PID[83858] HOST[ip-10-216-208-153] Received query [2b1ce8aa-8399-d1f7-acd2-2195e9075446] target [hdb] from client [13]
+2026.10.28D20:17:25.423064831 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [2b1ce8aa-8399-d1f7-acd2-2195e9075446] to client [13]
+2026.10.28D20:17:25.423256324 info PID[83858] HOST[ip-10-216-208-153] Received query [35b5b0cb-8664-b6ea-a53f-8c172c1dd3ec] target [hdb] from client [13]
+2026.10.28D20:17:25.423641811 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [35b5b0cb-8664-b6ea-a53f-8c172c1dd3ec] to client [13]
+2026.10.28D20:17:28.931353496 info PID[83858] HOST[ip-10-216-208-153] Received query [2f7195b7-5662-9087-f65d-9f01e2bbb066] target [hdb] from client [13]
+2026.10.28D20:17:28.933460944 info PID[83858] HOST[ip-10-216-208-153] Returning result for reqID [2f7195b7-5662-9087-f65d-9f01e2bbb066] to client [13]
+2026.10.28D20:17:30.045921138 warn PID[83858] HOST[ip-10-216-208-153] Lost connection to QR
+2026.10.28D20:17:30.092754009 warn PID[83858] HOST[ip-10-216-208-153] Lost connection to DB process:	 `proc`alive!(`RDB_1;1b)
+2026.10.28D20:17:30.116508360 warn PID[83858] HOST[ip-10-216-208-153] Lost connection to DB process:	 `proc`alive!(`HDB_1;1b)

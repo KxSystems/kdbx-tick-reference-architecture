@@ -1,0 +1,50 @@
+2026.10.29D17:17:22.628215980 info PID[24760] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:17:22.628707582 info PID[24760] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.29D17:17:22.629461680 info PID[24760] HOST[ip-10-216-208-153] [PASS] RDB has data within 15s
+2026.10.29D17:17:22.629593163 info PID[24760] HOST[ip-10-216-208-153] [PASS] a vector-capable HDB came online within 60s
+2026.10.29D17:17:22.629647844 info PID[24760] HOST[ip-10-216-208-153] === Phase 1: listener ===
+2026.10.29D17:17:22.629873279 info PID[24760] HOST[ip-10-216-208-153] [PASS] INGEST answers .rag.ping
+2026.10.29D17:17:22.629987312 info PID[24760] HOST[ip-10-216-208-153] [PASS] INGEST resolved the content/vectors roles
+2026.10.29D17:17:22.630092724 info PID[24760] HOST[ip-10-216-208-153] [PASS] INGEST refresh targets: core HDB plus every worker HDB
+2026.10.29D17:17:22.630127025 info PID[24760] HOST[ip-10-216-208-153] [PASS] INGEST reports its core HDB target
+2026.10.29D17:17:22.630212777 info PID[24760] HOST[ip-10-216-208-153] [PASS] tokenizer state is a boolean
+2026.10.29D17:17:22.630247928 info PID[24760] HOST[ip-10-216-208-153] === Phase 2: .rag.* contract ===
+2026.10.29D17:17:22.635559983 info PID[24760] HOST[ip-10-216-208-153] [PASS] createCollection returns the index type
+2026.10.29D17:17:22.635812749 info PID[24760] HOST[ip-10-216-208-153] [PASS] createCollection rejects a wrong dimension
+2026.10.29D17:17:22.635927922 info PID[24760] HOST[ip-10-216-208-153] [PASS] listCollections shows the collection
+2026.10.29D17:17:22.660200133 info PID[24760] HOST[ip-10-216-208-153] [PASS] insert returns the row count 2
+2026.10.29D17:17:22.661511414 info PID[24760] HOST[ip-10-216-208-153] [PASS] .rag.search returns the 4-key hit dict
+2026.10.29D17:17:22.661559895 info PID[24760] HOST[ip-10-216-208-153] [PASS] .rag.search finds the id1 chunk
+2026.10.29D17:17:22.661596896 info PID[24760] HOST[ip-10-216-208-153] [PASS] .rag.search preserved the document text
+2026.10.29D17:17:22.661655117 info PID[24760] HOST[ip-10-216-208-153] [PASS] .rag.search meta source_id = content.sourceID
+2026.10.29D17:17:22.661694688 info PID[24760] HOST[ip-10-216-208-153] [PASS] .rag.search meta source_name = content.sourceURI
+2026.10.29D17:17:22.661727268 info PID[24760] HOST[ip-10-216-208-153] [PASS] .rag.search meta source_type = content.chunkType
+2026.10.29D17:17:22.662193039 info PID[24760] HOST[ip-10-216-208-153] [PASS] getDocumentsWithMeta returns rows
+2026.10.29D17:17:22.662231720 info PID[24760] HOST[ip-10-216-208-153] [PASS] listed source = sourceURI
+2026.10.29D17:17:22.662263231 info PID[24760] HOST[ip-10-216-208-153] [PASS] listed metadata carries page_number
+2026.10.29D17:17:22.662608559 info PID[24760] HOST[ip-10-216-208-153] [PASS] getDocuments lists the distinct source
+2026.10.29D17:17:22.662740672 info PID[24760] HOST[ip-10-216-208-153] [PASS] reject a second collection
+2026.10.29D17:17:22.662835585 info PID[24760] HOST[ip-10-216-208-153] [PASS] reject an unsupported metadata filter
+2026.10.29D17:17:22.662924377 info PID[24760] HOST[ip-10-216-208-153] [PASS] reject an unknown collection
+2026.10.29D17:17:22.663007879 info PID[24760] HOST[ip-10-216-208-153] [PASS] reject the unsupported delete
+2026.10.29D17:17:22.663111611 info PID[24760] HOST[ip-10-216-208-153] [PASS] reject unequal payload lengths
+2026.10.29D17:17:22.663207373 info PID[24760] HOST[ip-10-216-208-153] [PASS] reject duplicate ids in a batch
+2026.10.29D17:17:22.663365077 info PID[24760] HOST[ip-10-216-208-153] [PASS] reject a wrong-dimension vector
+2026.10.29D17:17:22.663448579 info PID[24760] HOST[ip-10-216-208-153] [PASS] rehydrate is a no-op returning 0
+2026.10.29D17:17:22.688304154 info PID[24760] HOST[ip-10-216-208-153] [PASS] an opaque UUID id survives the round trip
+2026.10.29D17:17:22.688350745 info PID[24760] HOST[ip-10-216-208-153] === Phase 3: partitions and index refresh ===
+2026.10.29D17:17:22.688930539 info PID[24760] HOST[ip-10-216-208-153] [PASS] content partition for today holds the 3 doc rows
+2026.10.29D17:17:22.689339878 info PID[24760] HOST[ip-10-216-208-153] [PASS] vectors partition for today holds the 3 chunks
+2026.10.29D17:17:22.689918802 info PID[24760] HOST[ip-10-216-208-153] [PASS] content.vectorID backfilled on every doc row
+2026.10.29D17:17:22.690192918 info PID[24760] HOST[ip-10-216-208-153] [PASS] dense vectors carry EMBED_DIMS entries
+2026.10.29D17:17:22.690312301 info PID[24760] HOST[ip-10-216-208-153] [PASS] the writer HDB appended the chunks to hnsw0 (incremental)
+2026.10.29D17:17:22.690610258 info PID[24760] HOST[ip-10-216-208-153] [PASS] .api.searchVec succeeds on the ingested vectors
+2026.10.29D17:17:22.690671849 info PID[24760] HOST[ip-10-216-208-153] [PASS] the one-hot query retrieves its own chunk first (id1 or the UUID twin)
+2026.10.29D17:17:22.690860364 info PID[24760] HOST[ip-10-216-208-153] [PASS] .api.listIndexes shows hnsw0
+2026.10.29D17:17:22.690946266 info PID[24760] HOST[ip-10-216-208-153] === Phase 4: PyKX wire parity ===
+2026.10.29D17:17:22.691030818 info PID[24760] HOST[ip-10-216-208-153] === Phase 5: restart keeps the collection catalogue ===
+2026.10.29D17:17:23.586431861 info PID[24760] HOST[ip-10-216-208-153] [PASS] INGEST back after restart.sh within 60s
+2026.10.29D17:17:23.586581945 info PID[24760] HOST[ip-10-216-208-153] [PASS] collection catalogue persisted across the restart
+2026.10.29D17:17:23.588083480 info PID[24760] HOST[ip-10-216-208-153] [PASS] search still answers after the restart
+2026.10.29D17:17:23.588156902 info PID[24760] HOST[ip-10-216-208-153] === Summary ===
+2026.10.29D17:17:23.588241304 info PID[24760] HOST[ip-10-216-208-153] e2e process ended with exit code: 0i

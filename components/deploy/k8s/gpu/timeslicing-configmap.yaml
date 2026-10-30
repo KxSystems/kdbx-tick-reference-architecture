@@ -1,0 +1,46 @@
+# Time-slicing config for the NVIDIA device plugin: advertise ONE physical GPU
+# as several allocatable nvidia.com/gpu, so more than one pod can use it.
+#
+# On this stack that means the MCP embedder AND a cuVS/CAGRA HDB on one card —
+# which bare metal and compose always did (a docker device reservation is not
+# exclusive), but k8s does not by default: nvidia.com/gpu is an extended
+# resource, limits-only and not overcommittable, so the first pod to request it
+# owns the card and the second stays Pending with VRAM to spare.
+#
+# VERIFIED WORKING 2026-08-26 on a single-node k3s cluster (NVIDIA L4, 23034MiB,
+# plugin v0.17.1): capacity went 1 -> 4, and nvidia-smi then showed both
+# consumers resident on GPU 0 — q (CAGRA) at 246MiB and the MCP venv python at
+# 2546MiB (matching the 2612MiB compose baseline).
+#
+# Applied by enable-timeslicing.sh. See that script for the three constraints
+# that make this fiddly — they are not obvious and each one blocks silently.
+#
+# WHAT TIME-SLICING DOES AND DOESN'T DO
+#   * Does: N pods share one card, each seeing the FULL VRAM; the driver
+#     time-slices kernel execution between contexts.
+#   * Does NOT: partition or reserve VRAM. All replicas draw from one pool, so
+#     the SUM of working sets must fit. No QoS, no fault isolation — a pod that
+#     pins the GPU slows its neighbours.
+#   * MIG would give hard partitioning, but the L4 does not support it
+#     (A100/A30/H100 only), so time-slicing is the option on this hardware.
+#
+# `replicas: 4` is a ceiling on CONCURRENT GPU pods, NOT a VRAM split. Keep it
+# comfortably above the number actually run (MCP + one CAGRA HDB = 2) so a
+# rollout can overlap old and new pods, and a benchmark or migration Job can
+# land alongside them.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nvidia-plugin-tslice
+  namespace: kube-system
+data:
+  config.yaml: |
+    version: v1
+    sharing:
+      timeSlicing:
+        # A pod asking for >1 replica of the SAME physical GPU would get several
+        # slices of one device, which is never the intent — reject it instead.
+        failRequestsGreaterThanOne: true
+        resources:
+          - name: nvidia.com/gpu
+            replicas: 4

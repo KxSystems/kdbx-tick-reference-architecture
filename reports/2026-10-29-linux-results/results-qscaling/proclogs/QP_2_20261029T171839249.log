@@ -1,0 +1,7 @@
+2026.10.29D17:18:39.253927277 info PID[26694] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:18:39.254404689 info PID[26694] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.29D17:18:39.254442759 info PID[26694] HOST[ip-10-216-208-153] Initializing QP
+2026.10.29D17:18:40.255967543 info PID[26694] HOST[ip-10-216-208-153] Connected to DB peers: rdb:44171, hdb:44172
+2026.10.29D17:18:40.256695850 info PID[26694] HOST[ip-10-216-208-153] Registered with QR on port [38301] (caps: none)
+2026.10.29D17:18:40.256891975 info PID[26694] HOST[ip-10-216-208-153] Connected to GW on port [49497]
+2026.10.29D17:18:40.257157901 info PID[26694] HOST[ip-10-216-208-153] QP successfully initialized on port [44173]

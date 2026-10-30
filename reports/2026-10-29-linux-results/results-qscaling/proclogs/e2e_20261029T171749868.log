@@ -1,0 +1,57 @@
+2026.10.29D17:17:49.872877396 info PID[25820] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:17:49.873363417 info PID[25820] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.29D17:17:49.878042378 info PID[25820] HOST[ip-10-216-208-153] === Phase 1: routing through QR and workers ===
+2026.10.29D17:17:49.878182161 info PID[25820] HOST[ip-10-216-208-153] [PASS] two workers registered and alive
+2026.10.29D17:17:49.878232982 info PID[25820] HOST[ip-10-216-208-153] [PASS] tiers are rdb and hdb
+2026.10.29D17:17:49.879010190 info PID[25820] HOST[ip-10-216-208-153] [PASS] RDB tier has data within 15s (through QP -> RDB_i)
+2026.10.29D17:17:49.879689577 info PID[25820] HOST[ip-10-216-208-153] [PASS] single-tier query returns a table
+2026.10.29D17:17:49.880297171 info PID[25820] HOST[ip-10-216-208-153] [PASS] all with an atom query is keyed by every tier (worker fan-out)
+2026.10.29D17:17:49.880893175 info PID[25820] HOST[ip-10-216-208-153] [PASS] all with a dictionary runs per-tier queries
+2026.10.29D17:17:49.881360296 info PID[25820] HOST[ip-10-216-208-153] [PASS] all dictionary with an unknown tier is an error
+2026.10.29D17:17:49.881936510 info PID[25820] HOST[ip-10-216-208-153] [PASS] all with a failing query keeps per-tier error slots
+2026.10.29D17:17:49.882037922 info PID[25820] HOST[ip-10-216-208-153] [PASS] unknown target rejected by the GW
+2026.10.29D17:17:49.903268222 info PID[25820] HOST[ip-10-216-208-153] [PASS] core api-test.q passes end to end through the router
+2026.10.29D17:17:49.903392975 info PID[25820] HOST[ip-10-216-208-153] [PASS] GW tracks no in-flight requests when idle
+2026.10.29D17:17:49.903426585 info PID[25820] HOST[ip-10-216-208-153] === Phase 2: read replicas and the REST adapter pool ===
+2026.10.29D17:17:49.903783704 info PID[25820] HOST[ip-10-216-208-153] [PASS] RDB_0 (follower) holds today's rows
+2026.10.29D17:17:49.903884566 info PID[25820] HOST[ip-10-216-208-153] [PASS] RDB_1 (follower) holds today's rows
+2026.10.29D17:17:49.904026560 info PID[25820] HOST[ip-10-216-208-153] [PASS] followers are not leaders
+2026.10.29D17:17:49.904254345 info PID[25820] HOST[ip-10-216-208-153] [PASS] leader RDB knows every worker HDB for EOD reloads
+2026.10.29D17:17:49.912057849 info PID[25820] HOST[ip-10-216-208-153] [PASS] REST adapter answers /energy/rdb with 200
+2026.10.29D17:17:49.919450673 info PID[25820] HOST[ip-10-216-208-153] [PASS] REST adapter answers /energy/meta with 200
+2026.10.29D17:17:49.926044328 info PID[25820] HOST[ip-10-216-208-153] [PASS] REST unknown path is 404
+2026.10.29D17:17:50.057351551 info PID[25820] HOST[ip-10-216-208-153] [PASS] core rest-test.q passes against the adapter pool
+2026.10.29D17:17:50.057410612 info PID[25820] HOST[ip-10-216-208-153] === Phase 3: concurrency, bounded queue, database timeout ===
+2026.10.29D17:18:10.221355407 info PID[25820] HOST[ip-10-216-208-153] [PASS] 4 concurrent slow queries: 3 served
+2026.10.29D17:18:10.221438909 info PID[25820] HOST[ip-10-216-208-153] [PASS] 4 concurrent slow queries: 1 rejected with queue full
+2026.10.29D17:18:10.221666205 info PID[25820] HOST[ip-10-216-208-153] [PASS] both workers took work (round-robin)
+2026.10.29D17:18:14.222754004 info PID[25820] HOST[ip-10-216-208-153] [PASS] database -T timeout surfaces as a query error (sleep 6 > QUERY_TIMEOUT 4)
+2026.10.29D17:18:14.223017600 info PID[25820] HOST[ip-10-216-208-153] [PASS] queue drained and workers idle afterwards
+2026.10.29D17:18:14.223066121 info PID[25820] HOST[ip-10-216-208-153] === Phase 4: worker death, QR restart, adapter restart ===
+2026.10.29D17:18:30.662864578 info PID[25820] HOST[ip-10-216-208-153] [PASS] GW times out a request whose worker died (REQ_TIMEOUT 6)
+2026.10.29D17:18:30.662944870 info PID[25820] HOST[ip-10-216-208-153] [PASS] timed-out request took about REQ_TIMEOUT
+2026.10.29D17:18:30.663121954 info PID[25820] HOST[ip-10-216-208-153] [PASS] QR marked both workers dead
+2026.10.29D17:18:31.309369033 info PID[25820] HOST[ip-10-216-208-153] [PASS] relaunched workers re-registered
+2026.10.29D17:18:31.309583918 info PID[25820] HOST[ip-10-216-208-153] [PASS] relaunched workers start with zero in-flight (no phantom inflight)
+2026.10.29D17:18:31.310431658 info PID[25820] HOST[ip-10-216-208-153] [PASS] queries flow again
+2026.10.29D17:18:31.815327228 info PID[25820] HOST[ip-10-216-208-153] [PASS] GW reports QR not connected while the router is down
+2026.10.29D17:18:32.887558818 info PID[25820] HOST[ip-10-216-208-153] [PASS] QR restarted
+2026.10.29D17:18:35.915694235 info PID[25820] HOST[ip-10-216-208-153] [PASS] GW and workers reconnected to the new QR within 10s
+2026.10.29D17:18:38.328413522 info PID[25820] HOST[ip-10-216-208-153] [PASS] REST adapter back after restart
+2026.10.29D17:18:38.328474443 info PID[25820] HOST[ip-10-216-208-153] === Phase 5: scale.sh ===
+2026.10.29D17:18:39.887163127 info PID[25820] HOST[ip-10-216-208-153] [PASS] scale.sh up 1 ran
+2026.10.29D17:18:40.390908646 info PID[25820] HOST[ip-10-216-208-153] [PASS] third worker registered
+2026.10.29D17:18:40.391244664 info PID[25820] HOST[ip-10-216-208-153] [PASS] leader RDB EOD list widened by the new HDB
+2026.10.29D17:18:41.439510675 info PID[25820] HOST[ip-10-216-208-153] [PASS] scale.sh status shows 3 workers
+2026.10.29D17:18:42.389362219 info PID[25820] HOST[ip-10-216-208-153] [PASS] monitor.sh status is healthy with 3 workers
+2026.10.29D17:18:44.504560290 info PID[25820] HOST[ip-10-216-208-153] [PASS] scale.sh down 1 -> two workers alive
+2026.10.29D17:18:44.504618641 info PID[25820] HOST[ip-10-216-208-153] === Phase 6: end of day reaches every worker HDB ===
+2026.10.29D17:18:49.014766180 info PID[25820] HOST[ip-10-216-208-153] [PASS] hdb tier (through a worker HDB) holds the closing count
+2026.10.29D17:18:49.015386084 info PID[25820] HOST[ip-10-216-208-153] [PASS] rdb tier empty after EOD
+2026.10.29D17:18:49.015890746 info PID[25820] HOST[ip-10-216-208-153] [PASS] both worker HDBs reloaded the new partition
+2026.10.29D17:18:49.015967408 info PID[25820] HOST[ip-10-216-208-153] === Phase 7: leader failover ===
+2026.10.29D17:18:49.533054968 info PID[25820] HOST[ip-10-216-208-153] [PASS] TP promoted a follower to leader
+2026.10.29D17:18:49.533453918 info PID[25820] HOST[ip-10-216-208-153] [PASS] promoted follower has MAIN_FLAG set
+2026.10.29D17:18:51.651087224 info PID[25820] HOST[ip-10-216-208-153] [PASS] restarted leader re-registers (note: promoted follower keeps MAIN_FLAG; see README)
+2026.10.29D17:18:51.653261525 info PID[25820] HOST[ip-10-216-208-153] === Summary ===
+2026.10.29D17:18:51.653363917 info PID[25820] HOST[ip-10-216-208-153] e2e process ended with exit code: 0i

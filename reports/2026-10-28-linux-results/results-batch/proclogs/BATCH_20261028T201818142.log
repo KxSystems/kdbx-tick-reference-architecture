@@ -1,0 +1,14 @@
+2026.10.28D20:18:18.146933764 info PID[85299] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.28D20:18:18.147413033 info PID[85299] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
+2026.10.28D20:18:18.147636877 info PID[85299] HOST[ip-10-216-208-153] Initialising batch loader
+2026.10.28D20:18:18.147924492 info PID[85299] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
+2026.10.28D20:18:18.148161157 info PID[85299] HOST[ip-10-216-208-153] Batch load | table=[energy] date=[2022.01.01] cols=[time, sym, timeWindow, consumption] types=[nstf]
+2026.10.28D20:18:18.149131704 info PID[85299] HOST[ip-10-216-208-153] Batch load starting | file=[/home/nsansone/tick-ref-test/samples/data/structured/KwhConsumptionBlower78_1.csv] table=[energy] date=[2022.01.01] mode=[append]
+2026.10.28D20:18:18.149250046 info PID[85299] HOST[ip-10-216-208-153] File size: 40304 bytes (0 MB)
+2026.10.28D20:18:18.149608853 info PID[85299] HOST[ip-10-216-208-153] Source columns: [, TxnDate, TxnTime, Consumption] -> types: [**TF]
+2026.10.28D20:18:18.149644263 info PID[85299] HOST[ip-10-216-208-153] Reading file (single pass)
+2026.10.28D20:18:18.152082328 info PID[85299] HOST[ip-10-216-208-153] Saved 1228 rows (total: 1228)
+2026.10.28D20:18:18.154620794 info PID[85299] HOST[ip-10-216-208-153] Sorted partition by sym and applied p# attribute to sym column
+2026.10.28D20:18:18.154918529 info PID[85299] HOST[ip-10-216-208-153] Ran .Q.chk to fill missing partitions
+2026.10.28D20:18:18.155004351 info PID[85299] HOST[ip-10-216-208-153] Batch load complete | table=[energy] date=[2022.01.01] rows=[1228]
+2026.10.28D20:18:18.155056732 info PID[85299] HOST[ip-10-216-208-153] BATCH process ended with exit code: 0i

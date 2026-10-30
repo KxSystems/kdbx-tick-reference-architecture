@@ -1,0 +1,14 @@
+# BuildKit per-Dockerfile ignore: keep tool-managed trees and runtime output out of the image
+**/.venv
+**/__pycache__
+**/e2e-results
+**/node_modules
+app
+site
+public
+docs
+tick
+tick-x
+components/mcp/kdb-x-mcp-server/.venv
+components/deploy/aws
+.git

@@ -1,0 +1,16 @@
+2026.10.29D17:04:06.780914356 info PID[13266] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:04:06.781720965 info PID[13266] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/catalog-ext.q]
+2026.10.29D17:04:06.782027542 info PID[13266] HOST[ip-10-216-208-153] Deployment catalog valid: 6 table(s), tiers rdb hdb, 3 streaming, 5 partitioned, 1 staging
+2026.10.29D17:04:06.782078914 info PID[13266] HOST[ip-10-216-208-153] Initializing RTE
+2026.10.29D17:04:06.782243078 info PID[13266] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
+2026.10.29D17:04:06.782496384 info PID[13266] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/components/dual-mode/schemas]: ,`dual-mode-schemas.q
+2026.10.29D17:04:06.783450766 info PID[13266] HOST[ip-10-216-208-153] Loading enrichment file [/home/nsansone/tick-ref-test/samples/enrichments/enrich-sample.q]
+2026.10.29D17:04:06.783724863 info PID[13266] HOST[ip-10-216-208-153] heat-index - Registering heat index analytic + subscription for weather table
+2026.10.29D17:04:06.783811895 info PID[13266] HOST[ip-10-216-208-153] Added enrichment function [addHeatIndex] for table [weather]
+2026.10.29D17:04:06.783888787 info PID[13266] HOST[ip-10-216-208-153] Subscription for [weather] now []
+2026.10.29D17:04:06.784002340 info PID[13266] HOST[ip-10-216-208-153] Added enrichment function [.rte.i.pair.energy] for table [energyRaw]
+2026.10.29D17:04:06.784071701 info PID[13266] HOST[ip-10-216-208-153] Subscription for [energyRaw] now []
+2026.10.29D17:04:06.784139333 info PID[13266] HOST[ip-10-216-208-153] Raw/final pairs: (,`energyRaw)!,`energy
+2026.10.29D17:04:06.784568853 info PID[13266] HOST[ip-10-216-208-153] Connected to TP at port [60517] and subscribed to [weather, energyRaw]
+2026.10.29D17:04:06.784682066 info PID[13266] HOST[ip-10-216-208-153] RTE successfully initialized on port [54651]
+2026.10.29D17:04:12.356296419 warn PID[13266] HOST[ip-10-216-208-153] Lost connection to TP

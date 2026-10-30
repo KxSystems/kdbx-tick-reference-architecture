@@ -1,0 +1,26 @@
+2026.10.29D17:17:06.572788559 info PID[22803] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
+2026.10.29D17:17:06.573430304 info PID[22803] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/catalog-ext.q]
+2026.10.29D17:17:06.573764682 info PID[22803] HOST[ip-10-216-208-153] Deployment catalog valid: 6 table(s), tiers rdb hdb, 3 streaming, 5 partitioned, 1 staging
+2026.10.29D17:17:06.573832494 info PID[22803] HOST[ip-10-216-208-153] Initializing HDB
+2026.10.29D17:17:06.574001458 info PID[22803] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
+2026.10.29D17:17:06.574275854 info PID[22803] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/components/dual-mode/schemas]: ,`dual-mode-schemas.q
+2026.10.29D17:17:06.575022872 info PID[22803] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/hdb-ext.q]
+2026.10.29D17:17:06.667363471 info PID[22803] HOST[ip-10-216-208-153] Loaded ai_utilities from [/home/nsansone/tick-ref-test/components/dual-mode/utils/ai_utilities.q]
+2026.10.29D17:17:06.667742630 info PID[22803] HOST[ip-10-216-208-153] Reader: loaded shared vectors index: 0 rows
+2026.10.29D17:17:06.667795341 info PID[22803] HOST[ip-10-216-208-153] No persisted BM25 index found
+2026.10.29D17:17:06.668288463 info PID[22803] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/gpu/src/hdb-gpu-ext.q]
+2026.10.29D17:17:06.668747633 info PID[22803] HOST[ip-10-216-208-153] cuVS enabled but this HDB is not a designated GPU server (-cuvsServe 1 absent) — cagra0 searches route elsewhere
+2026.10.29D17:17:06.670026503 info PID[22803] HOST[ip-10-216-208-153] gpu: CAGRA extension — not designated (-cuvsServe 1 absent)
+2026.10.29D17:17:06.670848483 info PID[22803] HOST[ip-10-216-208-153] HDB successfully initialized. Loaded tables [`content`energy`vectors`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-kiu0u0al/hdb]
+2026.10.29D17:17:10.991061647 info PID[22803] HOST[ip-10-216-208-153] Query timeout disarmed (was 60 s) at the request of handle 8
+2026.10.29D17:17:10.991210141 info PID[22803] HOST[ip-10-216-208-153] Reloading HDB from disk (mode=incr)
+2026.10.29D17:17:10.991701822 info PID[22803] HOST[ip-10-216-208-153] Reader: loaded shared vectors index: 0 rows
+2026.10.29D17:17:10.991745643 info PID[22803] HOST[ip-10-216-208-153] No persisted BM25 index found
+2026.10.29D17:17:10.992967112 info PID[22803] HOST[ip-10-216-208-153] HDB reloaded (mode=incr). Tables [`content`energy`vectors`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-kiu0u0al/hdb]
+2026.10.29D17:17:10.993112875 info PID[22803] HOST[ip-10-216-208-153] Query timeout restored to 60 s
+2026.10.29D17:17:11.734529822 info PID[22803] HOST[ip-10-216-208-153] Query timeout disarmed (was 60 s) at the request of handle 8
+2026.10.29D17:17:11.734741037 info PID[22803] HOST[ip-10-216-208-153] Reloading HDB from disk (mode=incr)
+2026.10.29D17:17:11.736352385 info PID[22803] HOST[ip-10-216-208-153] Reader: loaded shared vectors index: 17 rows
+2026.10.29D17:17:11.736691102 info PID[22803] HOST[ip-10-216-208-153] Loaded BM25 index from disk: 17 rows
+2026.10.29D17:17:11.737827819 info PID[22803] HOST[ip-10-216-208-153] HDB reloaded (mode=incr). Tables [`content`energy`vectors`weather`weatherHeatIndex] from [/home/nsansone/tick-ref-test/tmp/core-e2e-kiu0u0al/hdb]
+2026.10.29D17:17:11.737963082 info PID[22803] HOST[ip-10-216-208-153] Query timeout restored to 60 s

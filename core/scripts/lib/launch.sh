@@ -1,0 +1,361 @@
+#!/bin/bash
+# core/scripts/lib/launch.sh — shared library for every lifecycle script (core and components).
+#
+# Sourced, never executed. Bash 3.2 compatible (macOS /bin/bash): no associative arrays.
+#
+# Provides:
+#   ra_init                       RA_HOME / RA_CORE from this file's location; cd to RA_HOME
+#   ra_env_compose FILE           source FILE (may be empty), then core.env, then component envs
+#   ra_resolve_components LIST    comma list (or "all") -> RA_COMPONENTS in dependency order
+#   ra_call COMP FN [args]        call comp_<name>_FN from the component's hooks.sh if defined
+#   ra_add_ext PROC FILE          append an extension file to RA_EXT_<PROC>
+#   core_args NAME / core_launch NAME / launch_q NAME q-args...
+#   ra_port_of NAME, ra_proc_pids NAME, ra_kill NAME, ra_wait_port PORT [secs]
+#   ra_expected_processes         core names + every component's processes
+#   ra_verify_processes NAMES...  two-pass liveness check (appear, settle, re-check)
+#   ra_record_topology / ra_read_topology   remember -c/-m/-s/-e in $PROCESS_LOG_DIR/.topology
+#
+# Component hooks (components/<name>/scripts/hooks.sh; <name> with dashes as underscores):
+#   comp_<n>_env                 adjust launch variables (GW_RDB_PORT, RDB_HDB_PORTS, RA_EXT_*)
+#   comp_<n>_pre_core            start processes the core needs first (e.g. IDB before RDB)
+#   comp_<n>_core_args PROC      echo extra q args for a core process
+#   comp_<n>_core_env PROC       echo VAR=value words placed in front of that process's q only
+#                                (values must not contain whitespace: the list is word-split)
+#                                (env scoped to one launch: LD_LIBRARY_PATH, OMP_* for a GPU HDB)
+#   comp_<n>_start               start the component's own processes (after the core)
+#   comp_<n>_processes           echo the component's process names (for verify/monitor/shutdown)
+#   comp_<n>_port PROC           echo the configured port of one of its processes
+#   comp_<n>_owns PROC           return 0 if PROC is one of its processes
+#   comp_<n>_restart PROC        kill and relaunch one of its processes
+#   comp_<n>_verify              readiness wait after everything is up
+#   comp_<n>_stop                stop anything that is not a -procName q process
+
+CORE_PROCESSES="TP RDB HDB FH RTE GW"
+
+ra_init() {
+  local lib_dir
+  lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  export RA_CORE="${RA_CORE:-$(dirname "$(dirname "$lib_dir")")}"
+  export RA_HOME="${RA_HOME:-$(dirname "$RA_CORE")}"
+  cd "$RA_HOME" || { echo "Cannot cd to RA_HOME=$RA_HOME" >&2; exit 1; }
+  S_FLAG="${S_FLAG:-0}"
+  RA_SCALE="${RA_SCALE:-1}"
+  RA_COMPONENTS="${RA_COMPONENTS:-}"
+}
+
+# ── Environment ───────────────────────────────────────────────────────────
+ra_env_compose() {
+  local user_env=$1 c
+  if [ -n "$user_env" ]; then
+    [ -f "$user_env" ] || { echo "Config file not found: $user_env" >&2; exit 1; }
+    # shellcheck disable=SC1090
+    . "$user_env"
+    export RA_ENV_FILE
+    RA_ENV_FILE="$(cd "$(dirname "$user_env")" && pwd)/$(basename "$user_env")"
+  fi
+  # shellcheck disable=SC1091
+  . "$RA_HOME/samples/env/core.env"
+  for c in $RA_COMPONENTS; do
+    # shellcheck disable=SC1090
+    [ -f "$RA_HOME/components/$c/component.env" ] && . "$RA_HOME/components/$c/component.env"
+  done
+  TLS_FLAG=""
+  if [ -n "${TLS_MODE:-}" ] && [ "$TLS_MODE" != "0" ]; then TLS_FLAG="-E $TLS_MODE"; fi
+  PERSIST_FLAG=""
+  if [ "${REALTIME_PERSIST:-1}" = "0" ]; then PERSIST_FLAG="-noPersist 1"; fi
+  export RA_SCALE
+}
+
+ra_ensure_dirs() {
+  local d
+  for d in "$PROCESS_LOG_DIR" "$TPLOG_DIR" "$HDB_DIR" "$@"; do
+    [ -n "$d" ] || continue
+    if [ ! -d "$d" ]; then
+      mkdir -p "$d" 2>/dev/null || { echo "ERROR: cannot create required directory: $d" >&2; exit 1; }
+    fi
+  done
+  [ -w "$PROCESS_LOG_DIR" ] || { echo "ERROR: PROCESS_LOG_DIR is not writable: $PROCESS_LOG_DIR" >&2; exit 1; }
+}
+
+# ── Components ────────────────────────────────────────────────────────────
+# Read a field from components/<c>/component.q: lines like `.comp.requires:`a`b;`
+ra_manifest_field() {
+  local file="$RA_HOME/components/$1/component.q" field=$2 raw
+  [ -f "$file" ] || return 1
+  raw=$(sed -n "s/^\.comp\.${field}:\(.*\);[[:space:]]*\(\/.*\)*$/\1/p" "$file" | head -1)
+  raw=${raw//enlist/}
+  raw=${raw//\`symbol\$()/}
+  raw=${raw//\`\$()/}
+  echo "$raw" | tr '`' ' ' | tr -s ' '
+}
+
+# ── Component contract (ARCHITECTURE.md §5.1): core version and KDB-X module checks ──
+ra_core_version() {
+  [ -f "$RA_CORE/VERSION" ] || { echo "core/VERSION missing under $RA_CORE" >&2; exit 1; }
+  tr -d '[:space:]' < "$RA_CORE/VERSION"
+}
+
+ra_semver_major() { echo "${1%%.*}"; }
+
+ra_is_semver() { case $1 in [0-9]*.[0-9]*.[0-9]*) return 0 ;; *) return 1 ;; esac; }
+
+# Module roots in the order q's `use` resolves them: every $QPATH entry, $QHOME/mod, the
+# install next to the q binary (~/.kx/bin/q -> ~/.kx/mod), then the KDB-X default ~/.kx/mod
+# and the legacy ~/q/mod. Each printed as <root>/kx (KX-shipped modules live under kx/).
+ra_module_roots_raw() {
+  local p qbin
+  if [ -n "${QPATH:-}" ]; then
+    echo "$QPATH" | tr ':' '\n' | while read -r p; do [ -n "$p" ] && echo "$p/kx"; done
+  fi
+  [ -n "${QHOME:-}" ] && echo "$QHOME/mod/kx"
+  qbin=$(command -v q 2>/dev/null) && echo "$(dirname "$(dirname "$qbin")")/mod/kx"
+  echo "$HOME/.kx/mod/kx"
+  echo "$HOME/q/mod/kx"
+}
+ra_module_roots() { ra_module_roots_raw | awk '!seen[$0]++'; }
+
+# A module is installed when its root has <name>/ (kx.ai -> ai/, kx.cuvs -> cuvs/) or a bare
+# <name>.<ext> file (kx.gpu -> gpu.li64.so, a single-file module -> name.q_ / name.q).
+ra_module_present() {
+  local name=${1#kx.} root f
+  for root in $(ra_module_roots); do
+    [ -d "$root/$name" ] && return 0
+    for f in "$root/$name".*; do [ -e "$f" ] && return 0; done
+  done
+  return 1
+}
+
+ra_check_component_contract() {
+  local c=$1 core comp_core m
+  core=$(ra_core_version)
+  comp_core=$(ra_manifest_field "$c" core | tr -d '" ')
+  if [ -z "$comp_core" ] || ! ra_is_semver "$comp_core"; then
+    echo "Component $c: component.q lacks a semver .comp.core:\"x.y.z\"; (the minimum core version it needs)" >&2; exit 1
+  fi
+  if [ "$(ra_semver_major "$comp_core")" != "$(ra_semver_major "$core")" ]; then
+    echo "Component $c requires core $comp_core (major $(ra_semver_major "$comp_core")) but this core is $core (major $(ra_semver_major "$core")): contract mismatch, refusing to start" >&2; exit 1
+  fi
+  [ "${RA_SKIP_MODULE_CHECK:-0}" = "1" ] && return 0
+  for m in $(ra_manifest_field "$c" modules); do
+    case $m in kx.*) ;; *) echo "Component $c declares module $m: only KDB-X-shipped kx.* modules may be declared in .comp.modules" >&2; exit 1 ;; esac
+    if ! ra_module_present "$m"; then
+      echo "Component $c needs KDB-X module $m but no ${m#kx.}/ directory or ${m#kx.}.* file exists under: $(ra_module_roots | tr '\n' ' ')" >&2
+      echo "Install it under \$QHOME/mod/kx (or set RA_SKIP_MODULE_CHECK=1 on a host that will not run it)" >&2
+      exit 1
+    fi
+  done
+}
+
+ra_add_component() {
+  local c=$1 r
+  case " $RA_COMPONENTS " in *" $c "*) return 0 ;; esac
+  [ -d "$RA_HOME/components/$c" ] || { echo "Unknown component: $c (no components/$c)" >&2; exit 1; }
+  [ -f "$RA_HOME/components/$c/component.q" ] || { echo "Component $c has no component.q manifest" >&2; exit 1; }
+  ra_check_component_contract "$c"
+  for r in $(ra_manifest_field "$c" requires); do ra_add_component "$r"; done
+  RA_COMPONENTS="${RA_COMPONENTS:+$RA_COMPONENTS }$c"
+}
+
+ra_resolve_components() {
+  local req="${1//,/ }" c
+  RA_COMPONENTS=""
+  if [ "$req" = "all" ]; then
+    # Every attachable component: a directory with a component.q manifest, skipping the
+    # template (_*) and the packaging layer (deploy). Plain files (README.md) are not components.
+    req=""
+    for c in "$RA_HOME"/components/*/; do
+      c=$(basename "$c")
+      case $c in _*|deploy) continue ;; esac
+      [ -f "$RA_HOME/components/$c/component.q" ] && req="$req $c"
+    done
+  fi
+  for c in $req; do ra_add_component "$c"; done
+  export RA_COMPONENTS
+}
+
+ra_source_hooks() {
+  local c
+  for c in $RA_COMPONENTS; do
+    # shellcheck disable=SC1090
+    [ -f "$RA_HOME/components/$c/scripts/hooks.sh" ] && . "$RA_HOME/components/$c/scripts/hooks.sh"
+  done
+}
+
+ra_call() {
+  local c=$1 fn=$2; shift 2
+  local name="comp_${c//-/_}_${fn}"
+  if declare -f "$name" >/dev/null 2>&1; then "$name" "$@"; else return 1; fi
+}
+
+ra_add_ext() {
+  local var="RA_EXT_$1" file=$2 cur
+  eval "cur=\${$var:-}"
+  export "$var=${cur:+$cur }$file"
+}
+
+# ── Launching ─────────────────────────────────────────────────────────────
+core_port_of() {
+  case $1 in
+    TP) echo "$TICK_PORT" ;; RDB) echo "$RDB_PORT" ;; HDB) echo "$HDB_PORT" ;;
+    FH) echo "$FH_PORT" ;; RTE) echo "$RTE_PORT" ;; GW) echo "$GW_PORT" ;;
+    *) return 1 ;;
+  esac
+}
+
+ra_port_of() {
+  local c p
+  core_port_of "$1" 2>/dev/null && return 0
+  for c in $RA_COMPONENTS; do
+    p=$(ra_call "$c" port "$1" 2>/dev/null) && [ -n "$p" ] && { echo "$p"; return 0; }
+  done
+  return 1
+}
+
+# Launch variables a component may override from comp_<n>_env:
+#   GW_RDB_PORT, GW_HDB_PORT   the ports the GW's rdb/hdb tiers point at
+#   GW_NO_REST=1               disable the GW's in-process REST listener
+#   RDB_HDB_PORTS              the leader RDB's -hdbPort list (base HDB + peers)
+#   RDB_ROLE                   the core RDB's -role
+core_args() {
+  case $1 in
+    TP)  echo "$RA_CORE/src/tick.q -p $TICK_PORT -schemaDir $SCHEMA_DIR -tplogDir $TPLOG_DIR $PERSIST_FLAG" ;;
+    RDB) echo "$RA_CORE/src/rdb.q -p $RDB_PORT -T $QUERY_TIMEOUT -tplogDir $TPLOG_DIR -hdbDir $HDB_DIR -schemaDir $SCHEMA_DIR -tpPort $TICK_PORT -hdbPort ${RDB_HDB_PORTS:-$HDB_PORT} -role ${RDB_ROLE:-leader} $PERSIST_FLAG" ;;
+    HDB) echo "$RA_CORE/src/hdb.q -p $HDB_PORT -T $QUERY_TIMEOUT -hdbDir $HDB_DIR -schemaDir $SCHEMA_DIR" ;;
+    FH)  echo "$RA_CORE/src/fh.q -p $FH_PORT -tpPort $TICK_PORT -fhDir $FH_ANALYTIC_DIR -fhTimer $FH_TIMER" ;;
+    RTE) echo "$RA_CORE/src/rte.q -p $RTE_PORT -tpPort $TICK_PORT -schemaDir $SCHEMA_DIR${RTE_ENRICH_FILE:+ -enrichFile $RTE_ENRICH_FILE}" ;;
+    GW)  echo "$RA_CORE/src/gw.q -p $GW_PORT -rdbPort ${GW_RDB_PORT:-$RDB_PORT} -hdbPort ${GW_HDB_PORT:-$HDB_PORT} -analyticsDir $ANALYTIC_DIR${GW_NO_REST:+ -noRest 1}" ;;
+    *) return 1 ;;
+  esac
+}
+
+# launch_q NAME <q script and args>: adds -s, TLS, component args and -procName; logs to startup.log
+launch_q() {
+  local name=$1; shift
+  local c extra="" penv=""
+  for c in $RA_COMPONENTS; do
+    extra="$extra $(ra_call "$c" core_args "$name" 2>/dev/null)"
+    penv="$penv $(ra_call "$c" core_env "$name" 2>/dev/null)"
+  done
+  # Per-process environment (comp_<n>_core_env): applied to this q only, never exported here
+  # shellcheck disable=SC2086
+  env $penv q "$@" -s "$S_FLAG" $TLS_FLAG $extra -procName "$name" < /dev/null >> "$PROCESS_LOG_DIR/startup.log" 2>&1 &
+}
+
+core_launch() {
+  local name=$1 args
+  args=$(core_args "$name") || { echo "Unknown core process: $name" >&2; return 1; }
+  # shellcheck disable=SC2086
+  launch_q "$name" $args
+  printf '  Started %-12s [%s]\n' "$name" "$(core_port_of "$name")"
+}
+
+# ── Process discovery (scoped to this user, this checkout, this configured port) ──
+ra_is_q() {
+  local comm
+  comm=$(ps -o comm= -p "$1" 2>/dev/null) || return 1
+  [ "$(basename "$comm")" = "q" ]
+}
+
+ra_proc_pids() {
+  local name=$1 port pid cmd
+  port=$(ra_port_of "$name" 2>/dev/null) || port=""
+  for pid in $(pgrep -u "$(id -un)" -f -- "-procName $name" 2>/dev/null); do
+    ra_is_q "$pid" || continue
+    cmd=$(ps -o args= -p "$pid" 2>/dev/null) || continue
+    case " $cmd " in *" -procName $name "*) ;; *) continue ;; esac
+    case " $cmd " in *" $RA_HOME/"*) ;; *) continue ;; esac
+    if [ -n "$port" ]; then
+      case " $cmd " in *" -p $port "*|*" -p rp,$port "*) ;; *) continue ;; esac
+    fi
+    echo "$pid"
+  done
+}
+
+ra_proc_alive() { [ -n "$(ra_proc_pids "$1")" ]; }
+
+ra_kill() {
+  local name=$1 pids
+  pids=$(ra_proc_pids "$name")
+  if [ -n "$pids" ]; then
+    # shellcheck disable=SC2086
+    kill -9 $pids 2>/dev/null
+    printf '  Killed %-12s [%s]\n' "$name" "$(echo $pids | tr ' ' ',')"
+    sleep 0.3
+    return 0
+  fi
+  return 1
+}
+
+# Every q process of this checkout owned by this user: "pid name" lines
+ra_all_stack_pids() {
+  local pid cmd name
+  for pid in $(pgrep -u "$(id -un)" -f -- "-procName " 2>/dev/null); do
+    ra_is_q "$pid" || continue
+    cmd=$(ps -o args= -p "$pid" 2>/dev/null) || continue
+    case " $cmd " in *" $RA_HOME/"*) ;; *) continue ;; esac
+    name=$(printf '%s\n' "$cmd" | sed -n 's/.*-procName \([^ ]*\).*/\1/p')
+    echo "$pid $name"
+  done
+}
+
+ra_wait_port() {
+  local port=$1 secs=${2:-30} i=0
+  while [ "$i" -lt "$((secs*10))" ]; do
+    if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then exec 3>&- 2>/dev/null; return 0; fi
+    sleep 0.1; i=$((i+1))
+  done
+  return 1
+}
+
+ra_expected_processes() {
+  local c
+  echo "$CORE_PROCESSES"
+  for c in $RA_COMPONENTS; do ra_call "$c" processes 2>/dev/null; done
+}
+
+# Two-pass verification: wait for each to appear (slow starters bind late), settle, re-check.
+# A process that dies DURING init still exists for a moment after the fork, so the first
+# sighting alone is not enough.
+ra_verify_processes() {
+  local n i down=0
+  for n in "$@"; do
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      ra_proc_alive "$n" && break
+      sleep 0.5
+    done
+  done
+  sleep 2
+  for n in "$@"; do
+    if ra_proc_alive "$n"; then
+      printf '  [OK]   %s\n' "$n"
+    else
+      printf '  [DEAD] %s — check %s/startup.log\n' "$n" "$PROCESS_LOG_DIR" >&2
+      down=$((down+1))
+    fi
+  done
+  return $down
+}
+
+# ── Topology record ───────────────────────────────────────────────────────
+ra_topology_file() { echo "${RA_TOPOLOGY_FILE:-$PROCESS_LOG_DIR/.topology}"; }
+
+ra_record_topology() {
+  {
+    echo "COMPONENTS=$RA_COMPONENTS"
+    echo "SCALE=$RA_SCALE"
+    echo "SECONDARIES=$S_FLAG"
+    echo "ENV_FILE=${RA_ENV_FILE:-}"
+  } > "$(ra_topology_file)"
+}
+
+ra_read_topology() {
+  local f; f=$(ra_topology_file)
+  [ -f "$f" ] || return 1
+  RA_COMPONENTS=$(sed -n 's/^COMPONENTS=//p' "$f")
+  RA_SCALE=$(sed -n 's/^SCALE=//p' "$f"); RA_SCALE=${RA_SCALE:-1}
+  S_FLAG=$(sed -n 's/^SECONDARIES=//p' "$f"); S_FLAG=${S_FLAG:-0}
+  export RA_COMPONENTS RA_SCALE
+}
+
+# Watchdog pause flag shared by shutdown.sh (sets), startup.sh (clears), monitor.sh (honours)
+ra_pause_file() { echo "${MONITOR_PAUSE_FILE:-${MONITOR_STATE_DIR:-$PROCESS_LOG_DIR}/.monitor-paused}"; }

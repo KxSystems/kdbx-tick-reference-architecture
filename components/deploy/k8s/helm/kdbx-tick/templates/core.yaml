@@ -1,0 +1,408 @@
+{{- include "kdbx-tick.checkDeps" . -}}
+{{- $suffix := include "kdbx-tick.svcSuffix" . -}}
+{{- $img := include "kdbx-tick.image" . -}}
+{{- $c := .Values.components -}}
+{{- $tc := int .Values.tripletCount -}}
+{{- $q := .Values.qConfig -}}
+# ── Core: TP, RDB, HDB, FH, RTE, GW (always rendered) ─────────────────────
+# The components change these processes the way their hooks do on bare metal: extension files
+# (kdbx-tick.extArgs), the RDB's role and peers (intraday-writedown), the GW's tiers and router
+# (intraday-writedown, query-scaling), the HDB's index flags (dual-mode) and GPU designation
+# (gpu). One pod per process; peers are addressed by service DNS.
+apiVersion: v1
+kind: Service
+metadata:
+  name: hdb
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: { app: hdb }
+  ports: [{ port: 5012, name: q-ipc }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hdb
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  serviceName: hdb
+  replicas: 1
+  selector: { matchLabels: { app: hdb } }
+  template:
+    metadata:
+      labels: { app: hdb }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "hdb") }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      {{- $gpuHdb := and $c.gpu.enabled (not $c.queryScaling.enabled) }}
+      {{- if $gpuHdb }}
+      {{- with .Values.cuvs.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.cuvs.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.cuvs.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- else }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- end }}
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "hdb") | nindent 6 }}
+      containers:
+        - name: hdb
+          image: {{ ternary (include "kdbx-tick.gpuImage" .) $img $gpuHdb }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+            {{- if $c.dualMode.enabled }}
+            {{- include "kdbx-tick.embedEnv" . | nindent 12 }}
+            {{- end }}
+            {{- if $gpuHdb }}
+            {{- include "kdbx-tick.cuvsEnv" . | nindent 12 }}
+            {{- end }}
+          command: ["sh","-c"]
+          args:
+            - |
+              {{- /* without query-scaling the core HDB is the index writer (dual-mode) and the GPU server (gpu) */}}
+              FLAGS=""
+              {{- if and $c.dualMode.enabled (not $c.queryScaling.enabled) }}
+              FLAGS="$FLAGS -buildIndex 1 -vectorWriter 1"
+              {{- end }}
+              {{- if $gpuHdb }}
+              FLAGS="$FLAGS -cuvsServe 1"
+              {{- end }}
+              LDPREFIX=""
+              {{- if $gpuHdb }}
+              [ -n "${CUVS_LIB_PATH}" ] && LDPREFIX="env LD_LIBRARY_PATH=${CUVS_LIB_PATH}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+              {{- end }}
+              exec $LDPREFIX q core/src/hdb.q -p 5012 -T {{ $q.queryTimeoutSecs }} -s {{ ternary 4 0 $c.dualMode.enabled }} \
+                -hdbDir /opt/ra/app/hdb -schemaDir "$SCHEMA_DIR" $FLAGS{{ include "kdbx-tick.extArgs" (dict "root" . "role" "hdb") }} \
+                -procName HDB
+          ports: [{ containerPort: 5012 }]
+          {{- if $gpuHdb }}
+          resources:
+            {{- with .Values.resources }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            limits:
+              nvidia.com/gpu: {{ .Values.cuvs.gpuCount }}
+          {{- else }}
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- end }}
+          {{- include "kdbx-tick.probes" (dict "root" . "role" "hdb") | nindent 10 }}
+          volumeMounts:
+            - { name: hdb-data, mountPath: /opt/ra/app/hdb }
+            - { name: license,  mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            {{- if $gpuHdb }}
+            - { name: cagra-data, mountPath: {{ .Values.cuvs.indexHome | quote }} }
+            {{- end }}
+            {{- include "kdbx-tick.tlsVolumeMount" . | nindent 12 }}
+      volumes:
+        {{- include "kdbx-tick.hdbVolume" . | nindent 8 }}
+        {{- if $gpuHdb }}
+        - name: cagra-data
+          {{- if eq .Values.storage.mode "pvc" }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.cuvs.storage.claimName }}
+          {{- else }}
+          hostPath:
+            path: {{ .Values.cuvs.storage.hostPath | quote }}
+            type: DirectoryOrCreate
+          {{- end }}
+        {{- end }}
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        {{- include "kdbx-tick.tlsVolume" . | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tp
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  selector: { app: tp }
+  ports: [{ port: 5010, name: q-ipc }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: tp
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  serviceName: tp
+  replicas: 1
+  selector: { matchLabels: { app: tp } }
+  template:
+    metadata:
+      labels: { app: tp }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "tp") }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      terminationGracePeriodSeconds: {{ .Values.gracefulShutdown.terminationGracePeriodSeconds }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- include "kdbx-tick.chownInit" (dict "root" . "dirs" "/opt/ra/app/tplogs") | nindent 6 }}
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "tp") | nindent 6 }}
+      containers:
+        - name: tp
+          image: {{ $img }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+          command: ["sh","-c"]
+          args:
+            - |
+              exec q core/src/tick.q -p 5010 -s 0 -schemaDir "$SCHEMA_DIR" -tplogDir /opt/ra/app/tplogs{{ include "kdbx-tick.extArgs" (dict "root" . "role" "tp") }} -procName TP
+          ports: [{ containerPort: 5010 }]
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- include "kdbx-tick.probes" (dict "root" . "role" "tp") | nindent 10 }}
+          volumeMounts:
+            - { name: tplogs,  mountPath: /opt/ra/app/tplogs }
+            - { name: license, mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            {{- include "kdbx-tick.tlsVolumeMount" . | nindent 12 }}
+      volumes:
+        {{- include "kdbx-tick.tplogsVolume" . | nindent 8 }}
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        {{- include "kdbx-tick.tlsVolume" . | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rdb
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  selector: { app: rdb }
+  ports: [{ port: 5011, name: q-ipc }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rdb
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  serviceName: rdb
+  replicas: 1
+  selector: { matchLabels: { app: rdb } }
+  template:
+    metadata:
+      labels: { app: rdb }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "rdb") }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      terminationGracePeriodSeconds: {{ .Values.gracefulShutdown.terminationGracePeriodSeconds }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- include "kdbx-tick.chownInit" (dict "root" . "dirs" (ternary "/opt/ra/app/tplogs /opt/ra/app/hdb /opt/ra/app/idb" "/opt/ra/app/tplogs /opt/ra/app/hdb" $c.intradayWritedown.enabled)) | nindent 6 }}
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "rdb") | nindent 6 }}
+      containers:
+        - name: rdb
+          image: {{ $img }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+          command: ["sh","-c"]
+          args:
+            - |
+              {{- /* the leader's EOD reload list: the core HDB plus every worker HDB (query-scaling) */}}
+              exec q core/src/rdb.q -p 5011 -T {{ $q.queryTimeoutSecs }} -s 0 \
+                -tplogDir /opt/ra/app/tplogs -hdbDir /opt/ra/app/hdb -schemaDir "$SCHEMA_DIR" \
+                -tpPort 5010 -tpHost tp.{{ $suffix }} \
+                -hdbPort 5012{{ if $c.queryScaling.enabled }}{{ range $i := until $tc }} 5041{{ end }}{{ end }} \
+                -hdbHost hdb-0.hdb.{{ $suffix }}{{ if $c.queryScaling.enabled }}{{ range $i := until $tc }} hdb-replica-{{ $i }}.hdb-replica.{{ $suffix }}{{ end }}{{ end }} \
+                {{- if $c.intradayWritedown.enabled }}
+                -role writedown -idbDir /opt/ra/app/idb -idbPort 5015 -idbHost idb.{{ $suffix }} -flushIntvMin {{ .Values.intradayWritedown.flushIntervalMin }} \
+                {{- else }}
+                -role leader \
+                {{- end }}
+                {{- include "kdbx-tick.extArgs" (dict "root" . "role" "rdb") }} -procName RDB
+          ports: [{ containerPort: 5011 }]
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- include "kdbx-tick.probes" (dict "root" . "role" "rdb") | nindent 10 }}
+          volumeMounts:
+            - { name: hdb-data, mountPath: /opt/ra/app/hdb }
+            - { name: tplogs,   mountPath: /opt/ra/app/tplogs }
+            {{- if $c.intradayWritedown.enabled }}
+            - { name: idb-data, mountPath: /opt/ra/app/idb }
+            {{- end }}
+            - { name: license,  mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            {{- include "kdbx-tick.tlsVolumeMount" . | nindent 12 }}
+      volumes:
+        {{- include "kdbx-tick.hdbVolume" . | nindent 8 }}
+        {{- include "kdbx-tick.tplogsVolume" . | nindent 8 }}
+        {{- if $c.intradayWritedown.enabled }}
+        {{- include "kdbx-tick.idbVolume" . | nindent 8 }}
+        {{- end }}
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        {{- include "kdbx-tick.tlsVolume" . | nindent 8 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rte
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: rte } }
+  template:
+    metadata:
+      labels: { app: rte }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "rte") }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "rte") | nindent 6 }}
+      containers:
+        - name: rte
+          image: {{ $img }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+          command: ["sh","-c"]
+          args:
+            - |
+              exec q core/src/rte.q -p 5016 -s 0 -schemaDir "$SCHEMA_DIR" -tpPort 5010 -tpHost tp.{{ $suffix }}{{ with $q.rteEnrichFile }} -enrichFile {{ . }}{{ end }} -procName RTE
+          ports: [{ containerPort: 5016 }]
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- include "kdbx-tick.probes" (dict "root" . "role" "rte") | nindent 10 }}
+          volumeMounts:
+            - { name: license, mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            {{- include "kdbx-tick.tlsVolumeMount" . | nindent 12 }}
+      volumes:
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        {{- include "kdbx-tick.tlsVolume" . | nindent 8 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fh
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: fh } }
+  template:
+    metadata:
+      labels: { app: fh }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "fh") }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "fh") | nindent 6 }}
+      containers:
+        - name: fh
+          image: {{ $img }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+            - { name: SAMPLE_DATA, value: /opt/ra/samples/data }
+          command: ["q","core/src/fh.q","-p","5014","-s","0",
+                    "-fhDir",{{ $q.fhAnalyticsDir | quote }},"-fhTimer",{{ $q.fhTimerMs | quote }},
+                    "-tpPort","5010","-tpHost","tp.{{ $suffix }}",
+                    "-procName","FH"]
+          ports: [{ containerPort: 5014 }]
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- include "kdbx-tick.probes" (dict "root" . "role" "fh") | nindent 10 }}
+          volumeMounts:
+            - { name: license, mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            {{- include "kdbx-tick.tlsVolumeMount" . | nindent 12 }}
+      volumes:
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        {{- include "kdbx-tick.tlsVolume" . | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gw
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  selector: { app: gw }
+  ports: [{ port: 5013, name: q-ipc }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gw
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: gw } }
+  template:
+    metadata:
+      labels: { app: gw }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "gw") }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      {{- include "kdbx-tick.podExtras" . | nindent 6 }}
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "gw") | nindent 6 }}
+      containers:
+        - name: gw
+          image: {{ $img }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "kdbx-tick.baseEnv" . | nindent 12 }}
+            {{- if $c.gpu.enabled }}
+            - { name: CUVS_INDEX_NAME, value: {{ .Values.cuvs.indexName | quote }} }
+            {{- end }}
+          command: ["sh","-c"]
+          args:
+            - |
+              {{- /* intraday: the rdb tier is the chained RDB and an idb tier is added; query-scaling: router + no in-process REST */}}
+              exec q core/src/gw.q -p 5013 -s 0 \
+                {{- if $c.intradayWritedown.enabled }}
+                -rdbPort 5017 -rdbHost chained-rdb.{{ $suffix }} -idbPort 5015 -idbHost idb.{{ $suffix }} \
+                {{- else }}
+                -rdbPort 5011 -rdbHost rdb.{{ $suffix }} \
+                {{- end }}
+                -hdbPort 5012 -hdbHost hdb-0.hdb.{{ $suffix }} \
+                -analyticsDir {{ $q.analyticsDir }} \
+                {{- if $c.queryScaling.enabled }}
+                -qrPort 5018 -qrHost qr.{{ $suffix }} -reqTimeout {{ .Values.queryScaling.reqTimeoutSecs }} -noRest 1 \
+                {{- end }}
+                {{- include "kdbx-tick.extArgs" (dict "root" . "role" "gw") }} -procName GW
+          ports: [{ containerPort: 5013 }]
+          {{- include "kdbx-tick.resources" . | nindent 10 }}
+          {{- include "kdbx-tick.probes" (dict "root" . "role" "gw") | nindent 10 }}
+          volumeMounts:
+            - { name: license, mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
+            {{- include "kdbx-tick.tlsVolumeMount" . | nindent 12 }}
+      volumes:
+        - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
+        {{- include "kdbx-tick.tlsVolume" . | nindent 8 }}

@@ -1,0 +1,88 @@
+{{- if eq .Values.storage.mode "pvc" }}
+{{- if .Values.storage.tplogs.create }}
+# Shared tplogs — ReadWriteMany (EFS). TP writes; RDB leader + replicas replay.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Values.storage.tplogs.claimName }}
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  accessModes: {{ .Values.storage.tplogs.accessModes | toYaml | nindent 4 }}
+  storageClassName: {{ .Values.storage.tplogs.storageClassName }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.tplogs.size }}
+---
+{{- end }}
+{{- if .Values.storage.hdb.create }}
+# Shared hdb — ReadWriteMany (EFS/FSx). RDB leader EOD-saves; all HDBs read.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Values.storage.hdb.claimName }}
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  accessModes: {{ .Values.storage.hdb.accessModes | toYaml | nindent 4 }}
+  storageClassName: {{ .Values.storage.hdb.storageClassName }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.hdb.size }}
+{{- end }}
+{{- if and (and .Values.components.gpu.enabled .Values.cuvs.enabled) .Values.cuvs.storage.create }}
+---
+# Persisted CAGRA graph. SEPARATE from the hdb claim on purpose: hdb.q does
+# `\l <hdbDir>` and would try to parse cagra0.cagra as a q script if the graph
+# lived inside the HDB root.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Values.cuvs.storage.claimName }}
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  accessModes: {{ .Values.cuvs.storage.accessModes | toYaml | nindent 4 }}
+  storageClassName: {{ .Values.cuvs.storage.storageClassName }}
+  resources:
+    requests:
+      storage: {{ .Values.cuvs.storage.size }}
+{{- end }}
+{{- end }}
+{{- if and (and .Values.components.mcp.enabled .Values.mcp.enabled) (eq .Values.mcp.hfCache.mode "pvc") .Values.mcp.hfCache.create }}
+---
+# MCP HF model cache — populate from your model object store.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Values.mcp.hfCache.claimName }}
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  accessModes: {{ .Values.mcp.hfCache.accessModes | toYaml | nindent 4 }}
+  storageClassName: {{ .Values.mcp.hfCache.storageClassName }}
+  resources:
+    requests:
+      storage: {{ .Values.mcp.hfCache.size }}
+{{- end }}
+{{- if and (and .Values.components.dualMode.enabled .Values.enrichJob.enabled) .Values.enrichJob.scratch.create }}
+---
+# embed_text.py's scratch (vectors CSV + <name>.map.csv pair). ALWAYS a PVC,
+# independent of storage.mode — a Job pod's emptyDir dies with the pod, which
+# would silently lose --reuse-embeddings and the keep-on-failure behaviour
+# that make a failed run recoverable without repaying GPU time (see
+# enrich-entrypoint.sh's cleanup trap). NEVER a subPath of the hdb volume:
+# hdb.q's `\l <hdbDir>` parses every non-partition entry it finds there.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Values.enrichJob.scratch.claimName }}
+  labels:
+    {{- include "kdbx-tick.labels" . | nindent 4 }}
+spec:
+  accessModes: {{ .Values.enrichJob.scratch.accessModes | toYaml | nindent 4 }}
+  storageClassName: {{ .Values.enrichJob.scratch.storageClassName }}
+  resources:
+    requests:
+      storage: {{ .Values.enrichJob.scratch.size }}
+{{- end }}

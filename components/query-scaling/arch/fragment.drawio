@@ -1,0 +1,81 @@
+<mxfile host="app.diagrams.net" agent="fragment">
+  <diagram name="query-scaling" id="qs-fragment">
+    <mxGraphModel>
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <!-- The GW no longer dials the databases directly: its dispatch goes through the router. -->
+        <mxCell id="gw" relabel="GW&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(deferred sync, -30!)&lt;/font&gt;&lt;/div&gt;" />
+        <mxCell id="e-gw-rdb" remove="1" />
+        <mxCell id="e-gw-hdb" remove="1" />
+        <mxCell id="query-lbl" relabel="Query&lt;div&gt;(.kxgw.query; suspended until the worker answers)&lt;/div&gt;" move="-60,0" resize="320,40" />
+        <mxCell id="rdb" relabel="RDB&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(leader: EOD save)&lt;/font&gt;&lt;/div&gt;" />
+        <!-- Worker triplets to the right of the database row -->
+        <mxCell id="qs-rdbn" parent="1" style="shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E2EFDA;strokeColor=#70AD47;fontFamily=Verdana;fontSize=13;" value="RDB_i&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(read replica)&lt;/font&gt;&lt;/div&gt;" vertex="1" stack="m">
+          <mxGeometry height="70" width="120" x="1110" y="400" as="geometry" />
+        </mxCell>
+        <mxCell id="qs-hdbn" parent="1" style="shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E2EFDA;strokeColor=#70AD47;fontFamily=Verdana;fontSize=13;" value="HDB_i&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(replica)&lt;/font&gt;&lt;/div&gt;" vertex="1" stack="m">
+          <mxGeometry height="70" width="120" x="1110" y="510" as="geometry" />
+        </mxCell>
+        <mxCell id="qs-qpn" parent="1" style="shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#DAEAF7;strokeColor=#5B9BD5;fontFamily=Verdana;fontSize=13;" value="QP_i&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(worker ×{n})&lt;/font&gt;&lt;/div&gt;" vertex="1" stack="m">
+          <mxGeometry height="70" width="120" x="1110" y="660" as="geometry" />
+        </mxCell>
+        <mxCell id="qs-qr" parent="1" style="shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#DAEAF7;strokeColor=#5B9BD5;fontFamily=Verdana;fontSize=13;" value="QR&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(router: FIFO queue, round-robin)&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="80" width="170" x="800" y="800" as="geometry" />
+        </mxCell>
+        <mxCell id="qs-rest" parent="1" style="shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#DAEAF7;strokeColor=#5B9BD5;fontFamily=Verdana;fontSize=13;" value="REST_GW_j&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(HTTP adapters, shared port)&lt;/font&gt;&lt;/div&gt;" vertex="1" stack="2">
+          <mxGeometry height="70" width="160" x="320" y="665" as="geometry" />
+        </mxCell>
+        <!-- TP -> replicas -->
+        <mxCell id="qs-e-tp-rdbn" edge="1" parent="1" source="tp" target="qs-rdbn" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.8;exitY=0;entryX=0.5;entryY=0;">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="534" y="170" /><mxPoint x="1170" y="170" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="qs-e-tp-rdbn-lbl" connectable="0" parent="qs-e-tp-rdbn" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;labelBackgroundColor=#FFFFFF;" value="pub" vertex="1">
+          <mxGeometry relative="1" x="0.2" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <!-- leader EOD reload to replica HDBs -->
+        <mxCell id="qs-e-rdb-hdbn" edge="1" parent="1" source="hdb" target="qs-hdbn" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=1;endArrow=block;endFill=1;html=1;dashed=1;exitX=1;exitY=0.8;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="qs-e-rdb-hdbn-lbl" connectable="0" parent="qs-e-rdb-hdbn" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;fontStyle=2;labelBackgroundColor=#FFFFFF;" value="EOD reload" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <!-- GW -> QR -> QP -> peers -> callback -->
+        <mxCell id="qs-e-gw-qr" edge="1" parent="1" source="gw" target="qs-qr" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=1;entryX=0.3;entryY=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="qs-e-gw-qr-lbl" connectable="0" parent="qs-e-gw-qr" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;labelBackgroundColor=#FFFFFF;" value=".qr.dispatch (async)" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="qs-e-qr-qp" edge="1" parent="1" source="qs-qr" target="qs-qpn" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=1;exitY=0.5;entryX=0.5;entryY=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="qs-e-qr-qp-lbl" connectable="0" parent="qs-e-qr-qp" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;labelBackgroundColor=#FFFFFF;" value=".qp.execute" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="qs-e-qp-hdbn" edge="1" parent="1" source="qs-qpn" target="qs-hdbn" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=0;entryX=0.5;entryY=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="qs-e-qp-rdbn" edge="1" parent="1" source="qs-qpn" target="qs-rdbn" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.9;exitY=0;entryX=0.9;entryY=1;">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1260" y="640" /><mxPoint x="1260" y="490" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="qs-e-qp-rdbn-lbl" connectable="0" parent="qs-e-qp-rdbn" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;labelBackgroundColor=#FFFFFF;" value="rdb | hdb | all" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="qs-e-qp-gw" edge="1" parent="1" source="qs-qpn" target="gw" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;dashed=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="qs-e-qp-gw-lbl" connectable="0" parent="qs-e-qp-gw" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;fontStyle=2;labelBackgroundColor=#FFFFFF;" value=".kxgw.callback" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <!-- REST adapters -> GW -->
+        <mxCell id="qs-e-rest-gw" edge="1" parent="1" source="qs-rest" target="gw" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="qs-e-rest-gw-lbl" connectable="0" parent="qs-e-rest-gw" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;labelBackgroundColor=#FFFFFF;" value="sync q-IPC" vertex="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

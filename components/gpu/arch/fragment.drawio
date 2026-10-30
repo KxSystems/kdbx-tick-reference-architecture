@@ -1,0 +1,27 @@
+<mxfile host="app.diagrams.net" agent="fragment">
+  <diagram name="gpu" id="gpu-fragment">
+    <mxGraphModel>
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <!-- The designated HDB holds a second dense index on the GPU. Placed right-below the HDB so it
+             clears the GW query label (x<=780) and leaves the y 530-570 corridor free for doc-ingest's
+             edge in the composed view; the persisted artifact is described in the label rather than as
+             a store cell (a cylinder here collided with the query-scaling callback edge). -->
+        <mxCell id="gpu-dev" parent="1" style="shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E1D5E7;strokeColor=#9673A6;fontFamily=Verdana;fontSize=12;" value="GPU&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;cagra0 (CAGRA, kx.cuvs) in VRAM&lt;br&gt;designated HDB (-cuvsServe 1)&lt;br&gt;built once → CAGRA_INDEX_HOME&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="75" width="200" x="780" y="585" as="geometry" />
+        </mxCell>
+        <mxCell id="gpu-e-hdb-dev" edge="1" parent="1" source="hdb" target="gpu-dev" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#9673A6;strokeWidth=2;endArrow=block;endFill=1;startArrow=block;startFill=1;html=1;exitX=0.9;exitY=1;entryX=0.25;entryY=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <!-- Routing note under the search API -->
+        <mxCell id="gpu-route" parent="1" style="shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E1D5E7;strokeColor=#9673A6;fontFamily=Verdana;fontSize=11;align=left;spacingLeft=8;" value="&lt;b&gt;GPU routing&lt;/b&gt; (in the GW)&lt;div&gt;index cagra0 → target searchVecGpu → cuvsCapable HDB&lt;/div&gt;&lt;div&gt;searchParams validated (CAGRA keys/enums)&lt;/div&gt;" vertex="1">
+          <mxGeometry height="70" width="260" x="560" y="1030" as="geometry" />
+        </mxCell>
+        <mxCell id="gpu-e-route-search" edge="1" parent="1" source="gpu-route" target="dm-search" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#9673A6;strokeWidth=1;endArrow=block;endFill=1;html=1;dashed=1;exitX=0.5;exitY=0;entryX=0.5;entryY=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

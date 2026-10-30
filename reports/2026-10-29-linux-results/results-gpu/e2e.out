@@ -1,0 +1,40 @@
+2026.10.29D17:16:44.047313441 info PID[21902] HOST[ip-10-216-208-153] e2e started using command:	 q /home/nsansone/tick-ref-test/components/gpu/tests/e2e-test.q -gwPort 41261 -tpPort 43259 -fhPort 46715 -rtePort 58077 -procName e2e -envFile /home/nsansone/tick-ref-test/tmp/core-e2e-ksd1kttl/env
+PASS RDB has data within 15s
+mode: core HDB on 39323
+=== Phase 1: enable-gate logic ===
+PASS cuvs-enable-test.q passes (exit 0)
+=== Phase 2: gateway routing and validation ===
+PASS searchVecGpu target registered on the GW
+PASS .api.cuvsIndexName is the configured index name
+PASS the GPU index name routes to searchVecGpu
+PASS hnsw0 still routes to searchVec
+PASS unknown searchParams key is rejected
+PASS invalid searchParams algo is rejected
+PASS non-dict searchParams is rejected
+PASS non-boolean includeDuplicates is rejected
+PASS string searchParams keys/values are normalised to symbols
+PASS valid searchParams pass validation (dispatched, not a validation error)
+=== Phase 3: HDB designation ===
+PASS designated HDB launched with -cuvsServe 1
+PASS CUVS_ENABLED holds on the designated HDB
+PASS cuvsCapable is a boolean capability
+PASS cuvsCapable appears in the capability flags
+PASS CAGRA backend registered under the index name
+PASS status line is a string
+designated HDB: kx.cuvs unavailable — cagra0 not served (hnsw0/bm25 unaffected)
+=== Phase 4: corpus (fake vectors) and the CAGRA index ===
+PASS chunk-pdf.py produced a content CSV
+PASS content loaded as a partition
+PASS enrich.sh --fake exits 0 (HDBs refreshed)
+PASS vectors partition written
+PASS hnsw0 serves the corpus (a vector-capable HDB)
+SKIP CAGRA build/load/search (kx.cuvs not available on this host — see the designated HDB's log)
+PASS cagra request returns a clean envelope (success 0b), never a signal
+PASS the envelope error names kx.cuvs / the graph
+PASS hnsw0 search still works beside the unavailable GPU index
+=== Phase 5: kx.gpu benchmarks ===
+PASS gpu-benchmark.q runs to its summary (GPU or CPU-only fallback)
+gpu-benchmark: GPU path
+PASS cpu-vs-gpu VWAP: CPU and GPU results match
+=== Summary ===
+RESULT pass=28 fail=0 skip=1
