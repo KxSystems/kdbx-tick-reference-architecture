@@ -92,8 +92,23 @@ which the `all` target returns as one dictionary without double counting.
 
 The writedown RDB flushes the remaining rows as the final int-partition, merges every
 int-partition into a sorted `p#sym` date partition under `HDB_DIR`, removes the staging dir
-and the watermark, and tells every HDB peer and the IDB to reload. The chained RDB clears
-memory only.
+and the watermark, runs the core's `.rdb.fillPartitions` and only then tells every HDB peer
+and the IDB to reload. The chained RDB clears memory only.
+
+The fill is what keeps the HDB consistent when more than one writer shares `HDB_DIR`. An HDB
+takes its table list from the latest date partition, so a date that carries only some of the
+partitioned tables (a one-table batch load, a document-ingest date, a merge that had no rows
+for a table today) makes every query on the missing tables fail with
+`./<date>/<table>. OS reports: No such file` as soon as another partition holds them. The fill
+writes an empty splay for every catalog-partitioned table a partition lacks, taking the schema
+from the latest partition that has it; it never touches a table dir that exists, never invents
+a table no partition holds, and leaves the sym file alone. It is the catalog-aware form of
+`.Q.chk`, which `batch-load.sh`, `enrich.sh` and the doc-ingest writer already run after their
+own writes.
+
+The flush timer entry rate-limits itself to one flush per `FLUSH_INTV_MIN`: the core RDB lowers
+its housekeeping period to `TP_RECONNECT_MS` (2 s by default) while the tickerplant is
+unreachable, and without the limit each fast tick would stage one tiny int-partition.
 
 ## Composed with
 
@@ -129,8 +144,11 @@ Runs core + this component on free ports with `FLUSH_INTV_MIN=1` and a 1-second 
 three minutes, mostly waiting for flushes): three tiers and `all`, registries (leader, shed
 relay, catalog placement), the first flush (int-partition, watermark, disjoint tiers, chained
 RDB shed), the core `api-test.q`, restarts of the writedown RDB, IDB and chained RDB, end of
-day equal to closing `rdb` + `idb` with both tiers empty and staging cleared, and the REST
-suite with `-tiers rdb,idb,hdb`. Needs only the core.
+day equal to closing `rdb` + `idb` with both tiers empty and staging cleared (including a
+one-table partition written by a foreign writer beforehand: after the merge every partitioned
+table answers on every date), and the REST suite with `-tiers rdb,idb,hdb`. Needs only the
+core. `q tests/unit/run-unit.q -suite eod-fill -q` covers the merge-path fill and the flush
+rate limit without a stack.
 
 ## Diagram
 

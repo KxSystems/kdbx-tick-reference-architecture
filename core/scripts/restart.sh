@@ -1,31 +1,32 @@
 #!/bin/bash
 # Restart one process without taking down the stack.
 #
-# Usage: ./core/scripts/restart.sh <procName> [-e envfile] [-s secondaries]
+# Usage: ./core/scripts/restart.sh <procName> [-e envfile] [-s secondaries]   (options in any order)
 #   procName: TP | RDB | HDB | FH | RTE | GW, or a process of an attached component
 #
-# The attached component set and the secondaries used at startup are read from
+# The attached component set, the scale and the secondaries used at startup are read from
 # $PROCESS_LOG_DIR/.topology; -s overrides. Pass the same -e file used at startup.
 # shellcheck disable=SC1091
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/launch.sh"
 ra_init
 
-proc_name=$1
-shift || true
-if [ -z "$proc_name" ]; then
-  printf "Usage: ./core/scripts/restart.sh <procName> [-e envfile] [-s secondaries]\n"
-  exit 1
-fi
+usage() { printf "Usage: ./core/scripts/restart.sh <procName> [-e envfile] [-s secondaries]\n" >&2; exit 1; }
 
+# The process name may come before or after the options
+proc_name=""
 ENV_FILE=""
 S_OVERRIDE=""
-while getopts 'e:s:' flag; do
-  case "$flag" in
-    e) ENV_FILE=$OPTARG ;;
-    s) S_OVERRIDE=$OPTARG ;;
-    *) exit 1 ;;
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -e) [ $# -ge 2 ] || usage; ENV_FILE=$2; shift 2 ;;
+    -s) [ $# -ge 2 ] || usage; S_OVERRIDE=$2; shift 2 ;;
+    -e*) ENV_FILE=${1#-e}; shift ;;
+    -s*) S_OVERRIDE=${1#-s}; shift ;;
+    -*) echo "Unknown option: $1" >&2; usage ;;
+    *) [ -z "$proc_name" ] || { echo "Only one process name is accepted (got $proc_name and $1)" >&2; usage; }; proc_name=$1; shift ;;
   esac
 done
+[ -n "$proc_name" ] || usage
 
 ra_env_compose "$ENV_FILE"
 ra_read_topology || true

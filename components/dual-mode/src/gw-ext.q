@@ -112,10 +112,14 @@ if[not .api.searchParamMode in `permissive`strict;
     .kxgw.query[`hdb; ({[x] .hdb.indexList[]}; ::)]
  };
 
-// Core synchronous dispatch: send search targets to the hdb tier as HDB-side calls.
-// (query-scaling replaces .kxgw.dispatch and routes these targets through its workers instead;
-// registering the handler is still what adds them to .kxgw.targets.)
-.kxgw.addTarget[`searchVec;    {[p] .kxgw.i.one[`hdb; (`.hdb.search; p)]}];
-.kxgw.addTarget[`searchTokens; {[p] .kxgw.i.one[`hdb; (`.hdb.searchTokens; p)]}];
+// ROUTED targets: under the core's synchronous dispatch the handler below is the implementation
+// (an HDB-side call on the hdb tier); under query-scaling the GW skips it and sends the target
+// to a vector-capable worker, whose executor is .qp.handlers[`searchVec|`searchTokens] in
+// src/qp-ext.q. Both registrations add the target to .kxgw.targets.
+.kxgw.addRoutedTarget[`searchVec;    {[p] .kxgw.i.one[`hdb; (`.hdb.search; p)]}];
+.kxgw.addRoutedTarget[`searchTokens; {[p] .kxgw.i.one[`hdb; (`.hdb.searchTokens; p)]}];
+// The search entry points end in .kxgw.query, so a direct call of one may be suspended by the
+// deferred-sync GW (core 1.2.0 .kxgw.addEntryPoint)
+.kxgw.addEntryPoint each `.api.searchVec`.api.searchTokens`.api.listIndexes;
 
 .log.info["Dual-mode search API installed: .api.searchVec .api.searchTokens .api.listIndexes .api.searchConfig (SEARCH_PARAM_MODE=",string[.api.searchParamMode],")"];

@@ -1,8 +1,57 @@
-# Documentation site (GitLab Pages). Built from every markdown file in the repository through
-# the symlinked docs/ tree (see mkdocs.yml and scripts/gen-docs-symlinks.sh). Publishes only
-# from the default branch so feature-branch pipelines never overwrite the live site.
+# CI: the fast test layer on every push / merge request, the documentation site from the default
+# branch.
+#
+#   test   contract — tests/test_components.py (manifest and load-path contracts); Python only
+#          unit     — tests/unit/run-unit.q (the q unit layer, JUnit report). Needs a runner with
+#                     KDB-X and a licence, so it is gated: it exists only when the CI/CD variable
+#                     KDBX_RUNNER is "1" (set at project/group level once such a runner, tagged
+#                     `kdbx`, is registered) and it looks for `q` on that runner's PATH. The
+#                     licence is the runner's business: either install it in $QHOME/kc.lic on the
+#                     runner host, or set QLIC to a directory the runner materialises it into
+#                     (e.g. from a file-type CI variable KDB_LICENSE_B64 decoded in before_script).
+#                     Without the variable, pipelines on this repository stay green with the
+#                     contract job alone. See tests/unit/README.md.
+#   deploy pages    — every markdown file through the symlinked docs/ tree (mkdocs.yml and
+#                     scripts/gen-docs-symlinks.sh); publishes only from the default branch so
+#                     feature-branch pipelines never overwrite the live site.
 stages:
+  - test
   - deploy
+
+contract:
+  stage: test
+  image: python:3.12-slim
+  script:
+    - python3 -m unittest discover -s tests -v
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH
+
+unit:
+  stage: test
+  tags:
+    - kdbx
+  variables:
+    RA_HOME: $CI_PROJECT_DIR
+  before_script:
+    # A base64 licence handed in as a CI variable lands where QLIC points; a runner with the
+    # licence pre-installed leaves both unset.
+    - if [ -n "$KDB_LICENSE_B64" ]; then mkdir -p "${QLIC:-$HOME/.kx}"; echo "$KDB_LICENSE_B64" | base64 -d > "${QLIC:-$HOME/.kx}/kc.lic"; fi
+    - q -c 2>/dev/null; command -v q
+  script:
+    - q tests/unit/run-unit.q -q
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    paths:
+      - tests/unit/results/
+    reports:
+      junit: tests/unit/results/junit.xml
+  rules:
+    - if: $KDBX_RUNNER != "1"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH
 
 pages:
   stage: deploy

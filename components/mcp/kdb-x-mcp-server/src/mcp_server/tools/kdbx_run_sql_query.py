@@ -8,6 +8,9 @@ from mcp_server.utils.toon import render_tool_output
 
 logger = logging.getLogger(__name__)
 MAX_ROWS_RETURNED = 1000
+# Registered only when the connected process has the SQL interface (.s.e): the tool sends
+# .s.e to it, so on a gateway (no data, no .s) it could never succeed and is left out.
+REQUIRES_SQL = True
 
 # Statement-modifying keywords. Matched on word boundaries so an identifier that
 # merely contains one (a "created" column, a "dropped_flag") isn't rejected.

@@ -256,10 +256,13 @@ CASES: list[tuple] = [
      "kdbx_run_q_sql_query", {"query": "exec .q.system from energy", "target": "rdb"},
      lambda r: r.get("status") == "error"),
 
-    ("kdbx_run_sql_query: graceful error when .s.e absent",
-     "kdbx_run_sql_query", {"query": "select * from energy"},
-     lambda r: r.get("status") == "error"
-               and r.get("error_type") == "sql_interface_not_loaded"),
+    # kdbx_run_sql_query is registered only when the connected process has the SQL interface
+    # (.s.e); a gateway never does, so against this architecture the case is skipped as "not
+    # registered". Where it is registered (a plain KDB-X process with .s.init[] run) the
+    # statement must be accepted by the tool's read-only validation and reach .s.e.
+    ("kdbx_run_sql_query: SELECT runs where .s.e exists",
+     "kdbx_run_sql_query", {"query": "select count(*) from energy"},
+     lambda r: r.get("status") == "success"),
 ]
 
 
@@ -410,7 +413,7 @@ async def cmd_suite(url: str, pattern: str | None) -> int:
             if pattern and pattern not in label:
                 continue
             if tool not in registered:
-                print(f"  SKIP  {label}  (tool {tool} not registered: the gateway has no search API)")
+                print(f"  SKIP  {label}  (tool {tool} not registered: the connected process lacks the capability it needs)")
                 skipped += 1
                 continue
             if requires.get("table") and requires["table"] not in tables:

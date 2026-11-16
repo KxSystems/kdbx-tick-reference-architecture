@@ -7,6 +7,12 @@
 # list with every worker HDB so end-of-day reloads reach them; and starting RA_SCALE worker
 # triplets (RDB_i follower, HDB_i, QP_i) plus REST_GW_COUNT REST adapters after the core.
 # scale.sh changes the worker and adapter counts at runtime and records them in the topology.
+#
+# Counts (the rule in launch.sh's header): RA_SCALE is the worker count and RA_TOPO_REST_GW_COUNT
+# (the record's REST_GW_COUNT line, present only in scripts that act on a running stack) else
+# REST_GW_COUNT the adapter count. startup.sh sets RA_SCALE from -m or the default and never
+# reads the record; restart/monitor/shutdown/scale.sh load both from the record. The hooks never
+# open the record themselves, so a fresh start cannot inherit the previous run's counts.
 
 QS_DIR="components/query-scaling"
 
@@ -14,18 +20,15 @@ comp_query_scaling_i_rdb_port() { echo $(( PARALLEL_PORT_RANGE_START + 3*$1 )); 
 comp_query_scaling_i_hdb_port() { echo $(( PARALLEL_PORT_RANGE_START + 3*$1 + 1 )); }
 comp_query_scaling_i_qp_port()  { echo $(( PARALLEL_PORT_RANGE_START + 3*$1 + 2 )); }
 
-# Worker count: the topology record (kept current by scale.sh), else RA_SCALE
-comp_query_scaling_i_workers() {
-  local v
-  v=$(sed -n 's/^SCALE=//p' "$(ra_topology_file)" 2>/dev/null)
-  echo "${v:-${RA_SCALE:-1}}"
-}
-# REST adapter count: the topology record (scale.sh rest-*), else REST_GW_COUNT
-comp_query_scaling_i_rest_count() {
-  local v
-  v=$(sed -n 's/^REST_GW_COUNT=//p' "$(ra_topology_file)" 2>/dev/null)
-  echo "${v:-${REST_GW_COUNT:-1}}"
-}
+# Worker count: RA_SCALE (-m at startup; the topology record once the stack runs)
+comp_query_scaling_i_workers() { echo "${RA_SCALE:-1}"; }
+# REST adapter count: the topology record once the stack runs (scale.sh rest-*), else REST_GW_COUNT
+comp_query_scaling_i_rest_count() { echo "${RA_TOPO_REST_GW_COUNT:-${REST_GW_COUNT:-1}}"; }
+
+# This component sizes itself from -m (startup.sh warns when -m is given and nothing does)
+comp_query_scaling_scales() { return 0; }
+# Extra lines for the topology record (read back as RA_TOPO_REST_GW_COUNT)
+comp_query_scaling_topology() { echo "REST_GW_COUNT=$(comp_query_scaling_i_rest_count)"; }
 comp_query_scaling_i_hdb_ports() {   # all worker HDB ports for the leader's EOD reload list
   local i out=""
   for ((i=0; i<$(comp_query_scaling_i_workers); i++)); do out="$out $(comp_query_scaling_i_hdb_port "$i")"; done
@@ -121,9 +124,11 @@ comp_query_scaling_restart() {
 
 comp_query_scaling_verify() {
   local n; n=$(comp_query_scaling_i_workers)
+  # startup.sh validates -m as a positive integer; guard anyway so "0<=count" can never pass vacuously
+  case $n in ''|*[!0-9]*|0*) echo "  ERROR: worker count '$n' is not a positive integer; no workers to wait for" >&2; return 1 ;; esac
   printf '  Waiting for %s worker(s) to register with the QR... ' "$n"
   if q "$RA_HOME/$QS_DIR/utils/wait-ready.q" -port "$QR_PORT" -timeout 60 \
-       -pred "${n}<=count select from WORKERS where alive" </dev/null 2>/dev/null | grep -q READY; then
+       -pred "(${n}>0)and ${n}<=count select from WORKERS where alive" </dev/null 2>/dev/null | grep -q READY; then
     echo "ready."
   else
     echo "NOT READY (workers register on their own schedule; check the QP logs)." >&2

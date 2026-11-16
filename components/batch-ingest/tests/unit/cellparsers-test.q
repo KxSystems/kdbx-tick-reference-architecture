@@ -7,7 +7,7 @@ system"l ",home,"/components/batch-ingest/utils/cellparsers.q";
 .ut.feature ".batch.parse.floats";
 .ut.match["space-separated floats -> real vector"; {.batch.parse.floats "1.5 2.5 -3"}; 1.5 2.5 -3e];
 .ut.type["result is a real (float32) vector, type 8h"; {.batch.parse.floats "0.1 0.2"}; 8h];
-.ut.match["a single value is a one-element vector"; {.batch.parse.floats "7"}; enlist 7e];
+.ut.match["a single value is a one-element vector"; {.batch.parse.floats enlist "7"}; enlist 7e];   / a one-char CSV cell is a 1-char string, not a char atom
 .ut.match["a non-numeric token becomes a real null"; {.batch.parse.floats "1 x 2"}; 1 0N 2e];
 .ut.match["an empty cell is one real null"; {.batch.parse.floats ""}; enlist 0Ne];
 .ut.eq["count equals the number of tokens"; {count .batch.parse.floats " " sv string til 384}; 384];

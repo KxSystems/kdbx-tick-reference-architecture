@@ -18,6 +18,7 @@ Exit status is non-zero when any check fails. Requires q on PATH with kx.log, kx
 kx.rest, plus curl.
 """
 import os
+import random
 import re
 import shutil
 import socket
@@ -83,8 +84,13 @@ def allocate_ports(names, range_size):
         ports[n] = p
     base = None
     if range_size:
-        for _ in range(200):
-            cand = free_port()
+        # The block lives BELOW the OS ephemeral range (49152+ on macOS and Linux): a block picked
+        # with bind(0) sits inside it, where any process's outgoing connection can land on one of
+        # our ports between this probe and the launch — observed as "Address already in use" on a
+        # worker port when several stacks share a machine. Listeners below 49152 are stable.
+        starts = list(range(20000, 40000 - range_size, range_size))
+        random.shuffle(starts)
+        for cand in starts[:400]:
             if all(can_bind(q) and q not in taken for q in range(cand, cand + range_size)):
                 base = cand
                 break
@@ -176,7 +182,7 @@ def main():
         check('topology recorded', 'COMPONENTS=' in topo and f'ENV_FILE={envfile}' in topo, topo)
 
         # ── q suites ──────────────────────────────────────────────────────────
-        log(f'Phase 2: {SUITE.relative_to(ROOT)} (runs api-test.q and rest-test.q)')
+        log(f'Phase 2: {SUITE.relative_to(ROOT) if SUITE.is_relative_to(ROOT) else SUITE}')
         e2e_env = dict(env, **envvars)
         r = run(['q', SUITE, '-gwPort', ports['GW_PORT'], '-tpPort', ports['TICK_PORT'], '-fhPort', ports['FH_PORT'],
                  '-rtePort', ports['RTE_PORT'], '-procName', 'e2e', '-envFile', envfile], e2e_env, timeout=1200)

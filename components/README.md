@@ -4,7 +4,8 @@ Each directory here is a self-contained, pluggable component that attaches to th
 [core](../core/README.md) through its documented hooks and extends it along one axis. A component
 owns its processes, its additions to core processes (extension files), its `component.env`
 fragment, scripts, tests, README and diagram fragment, and declares what it needs in
-`component.q`. See [ARCHITECTURE.md](../ARCHITECTURE.md) for the contract and the full catalogue.
+`component.q`. See [ARCHITECTURE.md](../ARCHITECTURE.md) for the contract and the full catalogue,
+and [CONTRIBUTING.md](../CONTRIBUTING.md) for the step-by-step guide to writing one.
 
 | Component | Adds | Depends on | Status |
 | --- | --- | --- | --- |
@@ -14,8 +15,8 @@ fragment, scripts, tests, README and diagram fragment, and declares what it need
 | [`batch-ingest/`](batch-ingest/README.md) | one-shot loader of delimited files into date partitions, HDB refresh tooling | core | implemented |
 | [`dual-mode/`](dual-mode/README.md) | content/vectors text contract beside the structured tables, HNSW + BM25 indexes on the HDB, `.api.searchVec/searchTokens`, offline embedding pipeline | query-api, batch-ingest | implemented |
 | [`doc-ingest/`](doc-ingest/README.md) | `INGEST` listener for the NVIDIA `.rag.*` q-IPC protocol: live document inserts into today's content/vectors partitions, tokenize-on-write, writer-first index refresh | dual-mode | implemented |
-| [`gpu/`](gpu/README.md) | GPU CAGRA index (`cagra0`, kx.cuvs) on designated HDBs as a second dense backend, `searchVecGpu` routing, `kx.gpu` structured-analytics benchmarks | dual-mode | implemented (CAGRA path verified by inspection: no kx.cuvs host) |
-| [`mcp/`](mcp/README.md) | Python MCP server exposing the gateway to LLM clients (structured tools always, search tools when `.api.searchVec` exists), live `kdbx://schemas` | query-api (dual-mode optional) | implemented |
+| [`gpu/`](gpu/README.md) | GPU CAGRA index (`cagra0`, kx.cuvs) on designated HDBs as a second dense backend, `searchVecGpu` routing, `kx.gpu` structured-analytics benchmarks | dual-mode | implemented; CAGRA proven on an NVIDIA L4 on 2026-10-30 (harness 61/61 plain, 66/66 scaled, `reports/2026-10-30-cagra.md`) |
+| [`mcp/`](mcp/README.md) | Python MCP server exposing the gateway to LLM clients: `kdbx_query`, `kdbx_meta`, `kdbx_run_q_sql_query` always, the five search tools (`kdbx_search`, `kdbx_search_tokens`, `kdbx_hybrid_search`, `kdbx_search_content`, `kdbx_list_indexes`) when `.api.searchVec` exists; every tool is gated on the capability it needs, so `kdbx_run_sql_query` is never offered against the gateway; live `kdbx://schemas`; `mcp.sh` scoped to one stack | query-api (dual-mode optional) | implemented |
 | [`deploy/`](deploy/README.md) | Dockerfiles, Compose profiles, Helm chart with `components.<name>.enabled` gates, Terraform — packaging per component; not attachable with `-c` | — | implemented (lint/template/config validated; no cluster apply) |
 | `_template/` | the skeleton every component starts from | — | reference |
 
@@ -37,8 +38,10 @@ attach recipe, every process and port, what to check after startup, and the comp
 have been run end to end.
 
 `tests/test_components.py` checks every component against the contract (manifest fields,
-dependency tree, declared environment, no legacy load paths, README sections, namespaced hooks,
-contract version fields).
+dependency tree, declared environment, no legacy load paths, README title and sections,
+namespaced hooks, contract version fields). The docs nav lists every `components/*/README.md`
+automatically (`scripts/mkdocs_hooks.py`, in the order of the table above), so a new component
+never edits `mkdocs.yml`.
 
 ## Contract version
 
@@ -53,4 +56,8 @@ Every manifest carries three version fields (see [ARCHITECTURE.md §5.1](../ARCH
 The core exposes its version to every process as `.ra.coreVersion`. Bump `.comp.version` when
 a component changes what it declares or exposes; bump `.comp.core` when it starts relying on a
 newer core hook. A component whose `.comp.core` major does not match the running core is
-refused by `startup.sh` with a message naming both versions.
+refused by `startup.sh` with a message naming both versions. Only the major is compared:
+`core/VERSION` is 1.2.0 today (1.1.0 added `.kxgw.addRoutedTarget`, 1.2.0 added
+`.kxgw.queryThen`, `.kxgw.addEntryPoint`, `.rdb.fillPartitions` and the `scales` / `topology`
+launcher hooks, all additive) and every shipped manifest still pins `.comp.core:"1.0.0"`,
+which the launcher accepts.

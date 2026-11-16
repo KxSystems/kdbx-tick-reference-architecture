@@ -82,3 +82,12 @@ comp_template_verify() {
 comp_template_stop() {
   :
 }
+
+# Optional: define this if the component sizes itself from RA_SCALE (startup.sh -m). startup.sh
+# warns when -m is given and no attached component defines it. Read RA_SCALE in the hooks above;
+# never read $PROCESS_LOG_DIR/.topology yourself (a fresh start must not inherit the last run).
+# comp_template_scales() { return 0; }
+
+# Optional: extra KEY=value lines for the topology record of the running stack; the scripts that
+# act on a running stack (restart, monitor, shutdown, scale) hand them back as RA_TOPO_<KEY>.
+# comp_template_topology() { echo "EXAMPLE_COUNT=${RA_TOPO_EXAMPLE_COUNT:-${EXAMPLE_COUNT:-1}}"; }

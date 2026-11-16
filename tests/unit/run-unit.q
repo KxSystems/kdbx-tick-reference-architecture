@@ -27,6 +27,8 @@
 //   .ut.feature "what is under test";
 //   .ut.match["name"; {expression or nullary lambda}; expected];
 //   .ut.eq / .ut.true / .ut.false / .ut.err / .ut.type / .ut.null / .ut.skip
+//   .ut.like[s;pat] glob match for conditions (handles "a*b*c", which `like` cannot)
+//   .ut.loadDefs[file;names] / .ut.tmpdir[] / .ut.home — see "Suite helpers" below
 // Inputs are a string (evaluated with `value`) or a function (applied to ::); any other value
 // is taken as-is. Evaluation errors are recorded as `error, never abort the suite.
 //
@@ -46,7 +48,8 @@ args:.Q.opt .z.x;
 .ut.i.trunc:{[s] $[300<count s; (300#s),"..."; s]};
 .ut.i.eval:{[input] $[10h=type input; value input; type[input] within 100 112h; input (::); input]};
 .ut.i.rec:{[name;status;msg;ms]
-    `.ut.REPORT upsert (.ut.file; .ut.FEATURE; .ut.i.str name; status; .ut.i.trunc msg; ms);
+    // a dictionary row: a plain list of (mostly) strings is taken as COLUMNS by upsert ('length)
+    `.ut.REPORT upsert `file`feature`name`status`msg`ms!(.ut.file; .ut.FEATURE; .ut.i.str name; status; .ut.i.trunc msg; ms);
     status
  };
 .ut.i.ms:{[t0] `float$(.z.p-t0)%1000000};
@@ -63,7 +66,7 @@ args:.Q.opt .z.x;
     .ut.i.run[name;input;{[e;r] $[r~e;(1b;"");(0b;"expected ",.Q.s1[e],", got ",.Q.s1 r)]}[expected]]};
 // equal under = (atoms, same-shape lists; shape or type mismatch is a fail, not an error)
 .ut.eq:{[name;input;expected]
-    .ut.i.run[name;input;{[e;r] ok:@[{all raze x=y}; (r;e); {0b}];
+    .ut.i.run[name;input;{[e;r] ok:.[{all raze x=y}; (r;e); {0b}];       / . not @: two arguments
         $[ok;(1b;"");(0b;"expected ",.Q.s1[e],", got ",.Q.s1 r)]}[expected]]};
 .ut.true:{[name;input]
     .ut.i.run[name;input;{$[x~1b;(1b;"");(0b;"expected 1b, got ",.Q.s1 x)]}]};
@@ -77,18 +80,80 @@ args:.Q.opt .z.x;
 .ut.err:{[name;input;pat]
     t0:.z.p;
     r:@[{(0b;.ut.i.eval x)}; input; {(1b;x)}];
-    pat:$[0=count pat; "*"; pat];
+    pat:$[0=count pat; enlist "*"; (),pat];        / (),: a one-char pattern such as "*" is an atom
     .ut.i.rec[name;
-        $[not r 0; `fail; (r 1) like pat; `pass; `fail];
-        $[not r 0; "expected a signal, got ",.Q.s1 r 1; (r 1) like pat; ""; "signal '",(r 1),"' does not match ",pat];
+        $[not r 0; `fail; .ut.like[r 1; pat]; `pass; `fail];
+        $[not r 0; "expected a signal, got ",.Q.s1 r 1; .ut.like[r 1; pat]; ""; "signal '",(r 1),"' does not match ",pat];
         .ut.i.ms t0]
  };
 .ut.skip:{[name;reason] .ut.i.rec[name;`skip;reason;0f]};
+// Glob match that tolerates what q's `like` does not: several `*` with the first one not
+// leading ("a*b*c" signals 'nyi) — such a pattern is matched piecewise, in order. `[` keeps its
+// `like` meaning (a character class), so write "?x?" to match a literal "[x]".
+.ut.like:{[s;p]
+    s:.ut.i.str s; p:(),p;
+    r:@[{x like y}[s]; p; {`nyi}];
+    if[not `nyi~r; :r];
+    parts:"*" vs p;
+    if[count first parts; if[not (count[first parts]#s)~first parts; :0b]];
+    if[count last parts; if[not (neg[count last parts]#s)~last parts; :0b]];
+    // every piece must occur, each after the previous one
+    pos:{[s;pos;part] if[null pos; :pos]; if[0=count part; :pos]; i:(pos _ s) ss part; $[0=count i; 0N; pos+i[0]+count part]}[s]/[0; parts];
+    not null pos
+ };
+
+// ── Suite helpers ───────────────────────────────────────────────────────
+// Repository root, for loading the file under test (RA_HOME is set by the parent).
+.ut.home:$[count h:getenv`RA_HOME; h; first system"pwd"];
+// A per-suite scratch directory (tests/unit/results/scratch/<suite>), emptied on first call,
+// for suites that need files (an HDB splay, a watermark file, a schema dir). Returns the path.
+.ut.tmpdir:{[]
+    d:.ut.home,"/tests/unit/results/scratch/",ssr[ssr[.ut.file;"/";"__"];".q";""];
+    if[not .ut.i.tmpReady; system"rm -rf ",d; system"mkdir -p ",d; .ut.i.tmpReady::1b];
+    d
+ };
+.ut.i.tmpReady:0b;
+// Load only the named top-level definitions from a q file, without running the rest of it.
+// For process scripts (batch.q, ingest.q) whose pure helpers sit beside load-time side effects
+// (CLI parsing, main.q, connects). A definition is the line whose trimmed text starts with
+// "<name>:" plus every following line indented deeper than it. Signals when a name is absent.
+// Returns the names loaded.
+.ut.loadDefs:{[file;names]
+    ls:read0 hsym `$.ut.i.abs file;
+    names:(),names;
+    ind:{$[0=count trim x; 0W; sum mins " "=x]} each ls;      / blank lines continue a body
+    tr:ltrim each ls;
+    starts:{[tr;n] first where tr like (string n),":*"}[tr] each names;
+    if[any null starts; '"definition(s) not found in ",file,": "," " sv string names where null starts];
+    body:{[ls;ind;s]
+        n:s+1+sum mins (ind (s+1)_til count ls)>ind s;
+        ls[s]:(ind s)_ls s;
+        ls s+til n-s
+     }[ls;ind] each starts;
+    tmp:.ut.home,"/tests/unit/results/defs-",ssr[ssr[.ut.file;"/";"__"];".q";""],"-",string[.z.i],".q";
+    (hsym `$tmp) 0: raze body;
+    system"l ",tmp;
+    system"rm -f ",tmp;
+    names
+ };
+.ut.i.abs:{[p] $[any p[0] in "/:"; p; .ut.home,"/",p]};
+// Is kx.test installed? Checked on disk first (the roots `use` resolves, as launch.sh's
+// ra_module_roots) because a failing `use` prints every path it tried to the console.
+.ut.i.moduleRoots:{[]
+    r:$[count q:getenv`QPATH; (":" vs q),\:"/kx"; ()];
+    if[count q:getenv`QHOME; r,:enlist q,"/mod/kx"];
+    r,(getenv[`HOME],"/.kx/mod/kx"; getenv[`HOME],"/q/mod/kx")
+ };
+.ut.i.kxTestPresent:{[]
+    any {[root] fs:key hsym `$root; $[(()~fs) or 11h<>type fs; 0b; any raze (string fs) like/: ("test";"test.*")]} each .ut.i.moduleRoots[]
+ };
+.ut.i.loadKxTest:{[] $[.ut.i.kxTestPresent[]; @[{.test:use`kx.test; 1b}; ::; {0b}]; 0b]};
 
 // ── Child: run one suite and save its report ────────────────────────────
 if[`file in key args;
+    if[count h:getenv`RA_HOME; system"cd ",h];
     .ut.file:first args`file;
-    .ut.native:@[{.test:use`kx.test; 1b}; ::; {0b}];
+    .ut.native:.ut.i.loadKxTest[];
     r:@[{system"l ",x; 1b}; .ut.file; {[e] .ut.i.rec["<load>";`error;"suite failed to load: ",e;0f]; 0b}];
     // kx.test native assertions, if a suite used them: counted, not interpreted (schema not pinned)
     if[.ut.native;
@@ -104,12 +169,15 @@ setenv[`RA_HOME; .ut.root];
 .ut.resultsDir:.ut.root,"/tests/unit/results";
 system"mkdir -p ",.ut.resultsDir;
 // Suites that load core files log through kx.log: console only, into the per-suite log
-if[0=count getenv`LOG_FILE; setenv[`LOG_FILE;"0"]];
+if[0=count getenv`LOG_FILE; setenv[`LOG_FILE;enlist "0"]];
 if[0=count getenv`PROCESS_LOG_DIR; setenv[`PROCESS_LOG_DIR; .ut.resultsDir,"/proclogs"]];
 .ut.timeout:$[`timeout in key args; "J"$first args`timeout; 120];
 .ut.junit:$[`junit in key args; first args`junit; .ut.resultsDir,"/junit.xml"];
 .ut.filter:$[`suite in key args; first args`suite; ""];
 .ut.runner:.ut.root,"/tests/unit/run-unit.q";
+// The child q is the same binary that started this parent (first .z.X), so a parent started
+// by absolute path works on a runner where q is not on PATH
+.ut.qbin:$[(count .z.X) and count first .z.X; first .z.X; "q"];
 
 // *-test.q under a directory (relative to the root), or () when the directory is absent
 .ut.i.suitesIn:{[rel]
@@ -125,14 +193,17 @@ if[0=count .ut.suites; -2 "no suites found",$[count .ut.filter; " matching ",.ut
 
 // "// @args ..." directive on any line of the suite: extra CLI args for its child q
 .ut.i.suiteArgs:{[f] ls:read0 hsym `$.ut.root,"/",f; ls:ls where ls like "// @args *"; $[count ls; 9_first ls; ""]};
-.ut.i.alive:{[pid] "0"~first system"kill -0 ",string[pid]," 2>/dev/null; echo $?"};
+// enlist: system returns a 1-char STRING; "0"~"0"-the-string is the atom-vs-vector trap (always 0b)
+.ut.i.alive:{[pid] (enlist "0")~first system"kill -0 ",string[pid]," 2>/dev/null; echo $?"};
 .ut.i.safeName:{[f] ssr[ssr[f;"/";"__"];".q";""]};
 
 .ut.runSuite:{[f]
     nm:.ut.i.safeName f;
     out:.ut.resultsDir,"/",nm,".res"; logf:.ut.resultsDir,"/",nm,".log";
     system"rm -f ",out;
-    cmd:"q ",.ut.runner," -file ",f," -out ",out," ",.ut.i.suiteArgs[f]," -q < /dev/null > ",logf," 2>&1 & echo $!";
+    // "env " prefix: q intercepts a system string whose first token is a single letter ("q ...")
+    // as one of its own \-commands, prints the output and returns :: — the pid was never captured
+    cmd:"env ",.ut.qbin," ",.ut.runner," -file ",f," -out ",out," ",.ut.i.suiteArgs[f]," -q < /dev/null > ",logf," 2>&1 & echo $!";
     pid:"J"$first system cmd;
     t0:.z.p; timedOut:0b;
     while[.ut.i.alive pid;
@@ -150,7 +221,7 @@ if[0=count .ut.suites; -2 "no suites found",$[count .ut.filter; " matching ",.ut
 // ── JUnit XML ───────────────────────────────────────────────────────────
 .ut.i.esc:{[s] s:.ut.i.str s; ssr/[s; ("&";"<";">";"\"");("&amp;";"&lt;";"&gt;";"&quot;")]};
 .ut.i.attr:{[k;v] " ",string[k],"=\"",.ut.i.esc[v],"\""};
-.ut.i.secs:{[ms] string ms%1000};
+.ut.i.secs:{[ms] .Q.f[6; ms%1000]};
 .ut.i.case:{[r]
     body:$[r[`status]=`pass; "";
         r[`status]=`skip; "<skipped",.ut.i.attr[`message;r`msg],"/>";
@@ -158,24 +229,24 @@ if[0=count .ut.suites; -2 "no suites found",$[count .ut.filter; " matching ",.ut
         "<error",.ut.i.attr[`type;string r`status],.ut.i.attr[`message;r`msg],"/>"];
     "    <testcase",.ut.i.attr[`classname;$[count r`feature;r`feature;r`file]],.ut.i.attr[`name;r`name],.ut.i.attr[`time;.ut.i.secs r`ms],">",body,"</testcase>"
  };
-.ut.i.counts:{[t] `tests`failures`errors`skipped`time!(count t; sum t[`status]=`fail; sum t[`status] in `error`timeout; sum t[`status]=`skip; .ut.i.secs sum t`ms)};
+.ut.i.counts:{[t] `tests`failures`errors`skipped`time!(count t; `long$sum t[`status]=`fail; `long$sum t[`status] in `error`timeout; `long$sum t[`status]=`skip; .ut.i.secs sum t`ms)};
 .ut.i.suiteXml:{[t]
     c:.ut.i.counts t;
-    ("  <testsuite",.ut.i.attr[`name;first t`file],raze .ut.i.attr'[key c;string value c],">"),
-    .ut.i.case each t,
+    (enlist "  <testsuite",.ut.i.attr[`name;first t`file],raze .ut.i.attr'[key c;.ut.i.str each value c],">"),
+    (.ut.i.case each t),            / parenthesised: `t,enlist ...` would bind first and feed the closing tag to .ut.i.case
     enlist "  </testsuite>"
  };
 .ut.junitXml:{[R]
     c:.ut.i.counts R;
     (enlist "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"),
-    (enlist "<testsuites",raze .ut.i.attr'[key c;string value c],">"),
+    (enlist "<testsuites",raze .ut.i.attr'[key c;.ut.i.str each value c],">"),
     (raze .ut.i.suiteXml each R group R`file),
     enlist "</testsuites>"
  };
 
 // ── Run ─────────────────────────────────────────────────────────────────
 -1 "run-unit: ",string[count .ut.suites]," suite(s), ",string[.ut.timeout],"s budget each, kx.test ",
-    $[@[{.test:use`kx.test;1b};::;{0b}]; "installed"; "not installed (.ut shim only)"];
+    $[.ut.i.loadKxTest[]; "installed"; "not installed (.ut shim only)"];
 R:raze {[f]
     r:.ut.runSuite f;
     c:.ut.i.counts r;

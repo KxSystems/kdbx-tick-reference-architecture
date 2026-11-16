@@ -13,19 +13,23 @@ logger = logging.getLogger(__name__)
 MAX_ROWS_RETURNED = 1000      # hard ceiling — a caller can never exceed this
 DEFAULT_ROWS_RETURNED = 50    # sample size when `limit` is not given
 
-# Build params dict on GW, then dispatch through .api.query. Two facts shape
-# how we move the params dict between the two IPC calls:
+# Build the params dict on the GW, then dispatch it as a DIRECT call of .api.query:
+# `conn('.api.query', params)` sends the list (".api.query"; params), which the
+# gateway evaluates as .api.query[params].
 #
-#  1. .api.query uses -30! deferred-sync, so it must be the LAST expression of
-#     whatever the dispatch call evaluates — code after it can pre-empt the
-#     deferred response. `{.api.query -9!x}` satisfies this (the -9! decode is
-#     just its argument), so we CAN dispatch via a thin wrapper.
-#  2. pykx cannot wrap a RETURNED params dict whose `where` is a tag-dict
-#     ({"in":[...]}, {"gte":x}, ...) AND that carries another key (cols/by/
-#     aggs) — the result-factory signals `nyi. So _BUILD_PARAMS returns the
-#     params SERIALIZED via -8! (a byte vector, which pykx wraps trivially),
-#     and the dispatch call decodes it with -9! entirely on the GW. The dict
-#     is never materialised as a pykx object.
+# Why a direct call and not a wrapper lambda: under query-scaling the gateway
+# suspends a client's sync message (-30!) only when the message is a direct call
+# of a registered entry point (.kxgw.entryPoints — .api.query is one). A wrapper
+# such as `{.api.query -9!x}` is not, so the gateway would run it synchronously
+# over its own tier connections: correct result, but the GW blocks for the
+# duration and the query bypasses the workers. The direct call keeps LLM traffic
+# on the workers and the GW free.
+#
+# The params dict travels back through pykx as a K object (not -8!-serialised):
+# an earlier pykx build signalled `nyi wrapping a returned dict whose `where`
+# was a tag-dict alongside other keys; the pinned pykx round-trips every shape
+# the e2e suite sends (where tag-dicts with cols/by/aggs), and the dict is only
+# ever handed straight back to q, never converted to Python.
 #
 # Schema-driven coercion of `where` values lives in .api.castFilterValues
 # (api.q) — legacy shapes (scalar/2-list) AND the tag-dict form. `by`/`aggs`
@@ -51,12 +55,12 @@ _BUILD_PARAMS = """
  if[count b; p:p,(enlist `by)!enlist b];
  if[count a; p:p,(enlist `aggs)!enlist a];
  if[h; p:p,(enlist `includeHeavy)!enlist h];
- -8!p}
+ p}
 """
 
-# Decode the -8!-serialized params on the GW and dispatch. .api.query is the
-# sole/last expression so its -30! deferral owns the IPC response.
-_DISPATCH = "{.api.query -9!x}"
+# The dispatch is a direct call of the entry point (see above); under query-scaling
+# the gateway's -30! deferral owns the IPC response.
+_DISPATCH = ".api.query"
 
 # Truncate + JSON-encode. Plain sync evaluation — .api.query has already
 # resolved by this point, so no -30! is involved in this call.
@@ -114,8 +118,8 @@ async def kdbx_query_impl(table: str, target: str,
                 aggs_arg,
                 heavy_arg,
             )
-            # params is -8!-serialized bytes; _DISPATCH does -9! decode then
-            # .api.query (sole/last expr → gateway -30! deferral owns response).
+            # (".api.query"; params): a direct entry-point call, so under
+            # query-scaling the gateway defers it to a worker and stays free.
             result = await conn(_DISPATCH, params)
             encoded = await conn(_ENCODE, result, effective)
 

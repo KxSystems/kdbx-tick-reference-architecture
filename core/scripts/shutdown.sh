@@ -19,8 +19,10 @@ ra_init
 
 ENV_FILE=""
 while getopts 'e:' flag; do
-  case "$flag" in e) ENV_FILE=$OPTARG ;; *) exit 1 ;; esac
+  case "$flag" in e) ENV_FILE=$OPTARG ;; *) printf "Usage: ./core/scripts/shutdown.sh [-e envfile]\n" >&2; exit 1 ;; esac
 done
+shift $((OPTIND-1))
+[ $# -eq 0 ] || { echo "Unexpected argument(s): $*" >&2; printf "Usage: ./core/scripts/shutdown.sh [-e envfile]\n" >&2; exit 1; }
 
 ra_env_compose "$ENV_FILE"
 ra_read_topology || true
@@ -30,7 +32,9 @@ for c in $RA_COMPONENTS; do ra_call "$c" env >/dev/null; done   # launch variabl
 
 for c in $RA_COMPONENTS; do ra_call "$c" stop; done
 
-if mkdir -p "$(dirname "$(ra_pause_file)")" 2>/dev/null && touch "$(ra_pause_file)" 2>/dev/null; then
+# The pause flag lives next to the topology record. Shutdown never creates directories: if the
+# log directory does not exist, nothing was ever started there and there is no watchdog to pause.
+if [ -d "$(dirname "$(ra_pause_file)")" ] && touch "$(ra_pause_file)" 2>/dev/null; then
   echo "Watchdog paused (created $(ra_pause_file)) — startup.sh will clear it."
 fi
 

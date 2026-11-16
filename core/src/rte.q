@@ -175,14 +175,42 @@ if[count .rte.enrichFile;
     ];
 .rte.rawPairs:.rte.autoPairRaw[];
 
+// @desc TP reconnect cadence (same scheme as rdb.q). While the TP handle is lost the
+// housekeeping period (\t) is lowered to TP_RECONNECT_MS (default 2000, floor 250) and restored
+// on reconnect, so a TP restart costs seconds rather than a 60 s tick. The gc entry runs at the
+// fast cadence meanwhile (cheap: the RTE holds no data). A period of 0 is left alone.
+//
+// Residual gap, by design until the shared subscriber helper lands: the RTE is stateless and
+// does not replay the TP log, so raw rows the feed published while the RTE was disconnected are
+// never enriched — the final tables miss those rows for good. The fast cadence shrinks the gap
+// to a few seconds; it does not close it.
+.rte.tpReconnectMs:{v:"J"$getenv`TP_RECONNECT_MS; $[null v; 2000; 250|v]}[];
+.rte.i.tpTimerSaved:0N;
+.rte.i.tpFastOn:{[]
+    if[not null .rte.i.tpTimerSaved; :()];
+    cur:system"t";
+    if[(0=cur) or cur<=.rte.tpReconnectMs; :()];
+    .rte.i.tpTimerSaved:cur;
+    system"t ",string .rte.tpReconnectMs;
+    .log.info[("TP down: reconnecting every %d ms (housekeeping period %d ms restored on reconnect); raw rows published meanwhile are not enriched"; .rte.tpReconnectMs; cur)];
+ };
+.rte.i.tpFastOff:{[]
+    if[null .rte.i.tpTimerSaved; :()];
+    system"t ",string .rte.i.tpTimerSaved;
+    .log.info[("TP back: housekeeping period restored to %d ms"; .rte.i.tpTimerSaved)];
+    .rte.i.tpTimerSaved:0N;
+ };
+// @desc 1b while the timer runs at the reconnect cadence
+.rte.tpFastReconnect:{[] not null .rte.i.tpTimerSaved};
+
 // @desc Reconnection timer — re-establishes the TP subscription when `TP_H` is null
-.timer.funcs[`rteReconnectTP]:{[] if[null TP_H; .log.info["Attempting TP reconnect"]; .rte.connectTP[]]};
+.timer.funcs[`rteReconnectTP]:{[] if[null TP_H; .rte.i.tpFastOn[]; .log.info["Attempting TP reconnect"]; if[.rte.connectTP[]; .rte.i.tpFastOff[]]]};
 
 // @desc Periodic garbage collection
 .timer.funcs[`gc]:{[] .Q.gc[]};
 
-// @desc Clear `TP_H` when the tracked TP handle closes
-.hooks.pc[`rteTp]:{[h] if[h~TP_H; .log.warn["Lost connection to TP"]; TP_H::0N]};
+// @desc Clear `TP_H` when the tracked TP handle closes and switch to the fast reconnect cadence
+.hooks.pc[`rteTp]:{[h] if[h~TP_H; .log.warn["Lost connection to TP"]; TP_H::0N; .rte.i.tpFastOn[]]};
 
 // ── Extension point ──────────────────────────────────────────────────────
 .ra.extend[];
@@ -197,6 +225,8 @@ if[0=count .rte.enrichmentDict;
     ];
 
 if[not system"t"; system"t 60000"];
+// TP unreachable at start: reconnect at the fast cadence straight away
+if[null TP_H; .rte.i.tpFastOn[]];
 
 .log.info[("RTE successfully initialized on port [%s]"; `long$first system"p")];
 
@@ -204,6 +234,7 @@ if[not system"t"; system"t 60000"];
 .metrics.collectors[`rte]:{[]
     raze (
         .metrics.g[`rte_tp_connected; "1 if TP_H is a live handle.";not null TP_H];
+        .metrics.g[`rte_tp_fast_reconnect; "1 while the timer runs at TP_RECONNECT_MS because the TP is unreachable.";.rte.tpFastReconnect[]];
         .metrics.g[`rte_enrichments;  "Enrichment functions registered.";count .rte.enrichmentDict];
         .metrics.g[`rte_subscriptions;"Tables subscribed on the TP.";count .rte.subscriptions]
     )

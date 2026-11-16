@@ -102,6 +102,11 @@ tph ".u.endofday[]"; system "sleep 3";
 .t.check["today's partition written by EOD"; {x=closing}; .t.hdbCount[`energy;.z.d]];
 .t.check["batch partition intact after EOD"; {x=csvRows}; .t.hdbCount[`energy;D]];
 .t.check["both dates visible in one hdb query"; {all (D;.z.d) in x}; distinct (.t.q[`hdb; "select date from energy"])`date];
+// B1: the batch dates held energy only; the EOD must fill them with every partitioned table
+.t.check["EOD filled the batch dates: count weather on hdb answers (B1: ./2022.01.01/weather No such file)"; {-7h=type x}; .t.q[`hdb; "count weather"]];
+.t.check["every partitioned table answers on every batch date (empty, no error)"; {all 0=x}; raze {[d] .t.hdbCount[;d] each `weather`weatherHeatIndex} each (D;D+2)];
+.t.check["empty stubs written on disk for the batch dates"; {all x}; raze {[d] {[d;t] not ()~key ` sv hsym[`$HDB_DIR],(`$string d),t}[d] each `weather`weatherHeatIndex} each (D;D+2)];
+.t.check["all target: the hdb side answers for weather"; {-7h=type x`hdb}; .t.q[`all; "count weather"]];
 
 fhh (system;"t ",string originalTimer);
 .t.section "Summary";

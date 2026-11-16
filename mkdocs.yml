@@ -42,9 +42,14 @@ markdown_extensions:
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
 
+# scripts/mkdocs_hooks.py fills the Components section at build time with one entry per
+# components/<name>/README.md (title = the README's H1, order = the catalogue table in
+# components/README.md, then alphabetical), so a new component needs no edit here.
+hooks:
+  - scripts/mkdocs_hooks.py
+
 # docs/ holds symlinks into the real files (scripts/gen-docs-symlinks.sh), so these paths are
-# the repository's own layout. tests/test_components.py fails when a component README is
-# missing from the Components section. Pages left out of nav are still built but not listed.
+# the repository's own layout. Pages left out of nav are still built but not listed.
 nav:
   - Home: README.md
   - Architecture:
@@ -52,17 +57,10 @@ nav:
       - Implementation plan: IMPLEMENTATION.md
   - Core: core/README.md
   - Operations: OPERATIONS.md
+  - Contributing: CONTRIBUTING.md
   - Components:
       - Overview: components/README.md
-      - Intraday writedown: components/intraday-writedown/README.md
-      - Query scaling: components/query-scaling/README.md
-      - Query API: components/query-api/README.md
-      - Batch ingest: components/batch-ingest/README.md
-      - Dual mode: components/dual-mode/README.md
-      - Document ingest: components/doc-ingest/README.md
-      - GPU acceleration: components/gpu/README.md
-      - MCP interface: components/mcp/README.md
-      - Deployment (Docker, Compose, Helm, Terraform): components/deploy/README.md
+      # one entry per components/<name>/README.md is appended here by scripts/mkdocs_hooks.py
   - Samples: samples/README.md
   - Reference:
       - Working rules: CLAUDE.md

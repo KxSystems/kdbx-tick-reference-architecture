@@ -52,7 +52,7 @@ them one at a time; attach query-scaling for concurrency and capability routing.
 | `SCHEMA_DIR` (colon list) | `schemas/dual-mode-schemas.q` | every process loads the two role tables beside the deployment's schemas |
 | `RA_EXT_ALL` | `src/catalog-ext.q` | content/vectors placed on `hdb`, partitioned, roles registered, validator |
 | `RA_EXT_HDB` | `src/hdb-ext.q` | index build/load, capabilities, `.hdb.indexList`, `.hdb.search`, `.hdb.searchTokens`, `.hdb.hooks.afterLoad` |
-| `RA_EXT_GW` | `src/gw-ext.q` | search API, `.kxgw.addTarget` for the search targets, heavy columns |
+| `RA_EXT_GW` | `src/gw-ext.q` | search API, `.kxgw.addRoutedTarget` for `searchVec`/`searchTokens` (routed: served by the HDB-side handler with the core alone, by a vector-capable worker's `.qp.handlers` executor from `src/qp-ext.q` with query-scaling), `.api.searchVec`/`searchTokens`/`listIndexes` registered as gateway entry points (`.kxgw.addEntryPoint`, so a direct call is deferred under query-scaling), heavy columns |
 | `RA_EXT_BATCH` | `src/batch-ext.q` | `.batch.cellParsers` for the vectors role |
 | `RA_EXT_QP_i` / `RA_EXT_QR` | `src/qp-ext.q`, `src/qr-ext.q` | (with query-scaling) worker executors and `vectorCapable` routing rule |
 | `core_args HDB` | `scripts/hooks.sh` | `-buildIndex 1 -vectorWriter 1`; with query-scaling the first `VECTOR_HDB_COUNT` worker HDBs, HDB_0 the writer |
@@ -68,6 +68,17 @@ persisted index whose vector count matches the partitions, otherwise rebuilds an
 a reader loads the writer's copy (its `default/` directory is a symlink the launcher creates)
 and retries from the housekeeping timer until it appears. `EMBED_DIMS` and `EMBED_METRIC`
 must be set; rows whose vector length does not match are excluded with a warning.
+
+**Rebuild policy.** The writer replaces its persisted index only after it has READ the live
+rows; it never overwrites a non-empty persisted index with an empty rebuild unless the vectors
+role is verifiably empty (mounted from every partition and counting zero rows — an in-memory
+schema stub left by a partition that lacks the table is not verifiable). When the live rows
+cannot be read (a date partition missing `vectors`, the B1 state), the persisted copy is kept
+and served, `.hdb.capability[`vectorIndexDegraded]` turns on, `.hdb.aiu.status[]` and the log
+carry the reason, and the `hdb_vector_index_degraded` gauge is 1 until the partitions are fixed
+and the HDB reloaded. Deleting the HDB's `AIUROOT` forces a rebuild. The same policy guards the
+BM25 index. The decision is the pure function `.hdb.aiu.rebuildDecision`
+(`tests/unit/index-rebuild-test.q`).
 
 **Refresh.** `reload-hdb.sh` (batch-ingest) refreshes the writer first; `.hdb.hooks.afterLoad`
 appends new vectorIDs to both indexes (`incr`) or rebuilds (`--rebuild`, `full`), persists,
@@ -138,6 +149,9 @@ loading, indexing and search plumbing can be exercised without a model.
   if the partition changed between read and write, so run enrichment in a quiet window.
 - One writer per index copy: a second writer on the same `AIUROOT` is blocked by the library's
   lock. Readers are eventually consistent (next refresh or timer retry).
+- A degraded index is served, not withheld: searches keep answering from the persisted copy
+  while `vectorIndexDegraded` is on, so a stale result is possible until the partitions are
+  repaired. The alternative (refusing every search) was judged worse for a reference stack.
 - Model, dimension, metric and prefixes are deployment constants; changing them means
   re-enriching every date and `--rebuild`.
 
@@ -152,8 +166,11 @@ python3 components/dual-mode/tests/run_e2e.py --strict   # SEARCH_PARAM_MODE=str
 The suite chunks the sample PDF, loads two dates, embeds them with the real model when
 `components/dual-mode/.venv` (or `DM_PYTHON`) has sentence-transformers, and checks the
 contract, the pipeline, dense/BM25 retrieval (a chunk's own text retrieves itself first),
-API rules, incremental refresh and, when scaled, capability routing. Without a model it falls
-back to `--fake` vectors and skips the semantic checks.
+API rules, incremental refresh, when scaled capability routing, and finally an end of day
+followed by a restart of the writer HDB: every partitioned table still answers on the `hdb`
+tier and the persisted index comes back with its original row count instead of being rebuilt
+empty. Without a model it falls back to `--fake` vectors and skips the semantic checks.
+`q tests/unit/run-unit.q -suite index-rebuild -q` covers the rebuild policy without a stack.
 
 ## Diagram
 

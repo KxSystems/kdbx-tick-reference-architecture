@@ -23,8 +23,42 @@
 //
 // Extension points for components:
 //   .kxgw.addTier[tier;label;hosts;ports]   register a tier (must be in .catalog.tiers)
+//   .kxgw.addTarget[target;handler]         register a GW-LOCAL target: handler {[query] ...}
+//                                           runs in the GW under every dispatch strategy
+//   .kxgw.addRoutedTarget[target;handler]   register a ROUTED target: the synchronous dispatch
+//                                           below runs the handler (no workers exist); a
+//                                           dispatch-replacing component sends the target to
+//                                           its workers, where an executor must exist
+//                                           (query-scaling: .qp.handlers[target])
+//   .kxgw.handlers / .kxgw.routed           the handler dictionary and the routed-target list a
+//                                           dispatch-replacing component consults
 //   .kxgw.dispatch                          the dispatch strategy; the default is synchronous
 //                                           per tier, a query-routing component replaces it
+//                                           (it must keep running GW-local handlers itself)
+//   .kxgw.queryThen[target;query;cb]        continuation form of .kxgw.query (core 1.2.0): cb
+//                                           {[result] ...} runs in the GW when the result is
+//                                           in and its return value is the client's reply. The
+//                                           synchronous strategy runs cb[result] at once; a
+//                                           dispatch-replacing component suspends the client
+//                                           and runs cb when the worker answers, so a GW-local
+//                                           handler that composes on a tier result never
+//                                           blocks the GW. cb may return another queryThen (a
+//                                           chain of N steps).
+//   .kxgw.dispatchThen                      the strategy behind queryThen; the default is
+//                                           cb .kxgw.dispatch[...]; a query-routing component
+//                                           replaces it together with .kxgw.dispatch
+//   .kxgw.deferred / .kxgw.isDeferred       the marker a deferring strategy returns in place of
+//                                           the reply (the reply arrives later through the
+//                                           continuation); a handler passes it through as its
+//                                           tail value and never composes on it
+//   .kxgw.addEntryPoint[name]               declare a GW function whose return value IS the
+//                                           reply of the .kxgw.query / .kxgw.queryThen it ends
+//                                           in (.api.query, .api.qsql ...). A deferring
+//                                           strategy suspends a client's sync message only when
+//                                           the message is a direct call of one of these; any
+//                                           other message (a lambda that composes on the
+//                                           result) is evaluated synchronously, so it can never
+//                                           receive the raw worker result in place of its own
 //   .kxgw.targets                           accepted targets (tiers + `all + component targets)
 //   .ra.extend[]                            after the definitions below and the REST bootstrap,
 //                                           before the timer starts
@@ -46,11 +80,41 @@ CONNECTIONS:([handle:`int$()];proc:`$();alive:`boolean$());
 // @desc Accepted targets: every tier plus `all; components append their own (e.g. search)
 .kxgw.targets:enlist `all;
 
-// @desc Target handlers: a component registers {[query] ...} for a non-tier target (search,
-// say); the synchronous dispatch below consults them before the tiers. A dispatch-replacing
-// component (query-scaling) routes such targets to its workers instead.
+// @desc Target handlers: a component registers {[query] ...} for a non-tier target. Two kinds:
+//
+//   GW-local  (.kxgw.addTarget)        the handler IS the implementation. It runs in the GW
+//                                      under every dispatch strategy: the synchronous dispatch
+//                                      below consults .kxgw.handlers before the tiers, and a
+//                                      dispatch-replacing component must do the same before
+//                                      its own path. Suited to answers the GW can compose
+//                                      itself (status, metadata, a wrapper around a tier query).
+//   routed    (.kxgw.addRoutedTarget)  the handler is the FALLBACK for the synchronous
+//                                      strategy, where no workers exist. A dispatch-replacing
+//                                      component (query-scaling) sends the target to its workers
+//                                      instead, so an executor must exist there
+//                                      (.qp.handlers[target]); without one the worker answers
+//                                      `error`msg!("Unknown target: <target>";""). Suited to
+//                                      work that must scale with, and be placed by, the router
+//                                      (dual-mode's searchVec/searchTokens, gpu's searchVecGpu).
+//
+// Both add the target to .kxgw.targets; .kxgw.routed lists the routed ones.
 .kxgw.handlers:(`symbol$())!();
+.kxgw.routed:`symbol$();
 .kxgw.addTarget:{[target;handler] .kxgw.handlers[target]:handler; .kxgw.targets:distinct .kxgw.targets,target};
+.kxgw.addRoutedTarget:{[target;handler] .kxgw.addTarget[target;handler]; .kxgw.routed:distinct .kxgw.routed,target};
+
+// @desc Entry points: GW functions whose return value is exactly the reply of the .kxgw.query or
+// .kxgw.queryThen call they end in. The core registers .kxgw.query, .kxgw.queryThen and
+// .restgw.query (below); a component registers its own (query-api: .api.query .api.qsql
+// .api.meta .api.compareWindows; dual-mode: .api.searchVec ...). A dispatch-replacing component
+// may suspend a client's sync message (-30!) only when that message is a DIRECT CALL of an entry
+// point — `(`.api.query; params)`, `".kxgw.query[`rdb;\"count t\"]"` — because then the dispatch
+// result is the client's whole reply. Any other message (`1+.kxgw.query[...]`, a lambda that
+// runs two queries) is evaluated with the synchronous strategy instead, so the client never
+// gets the worker's raw result in place of its own value. Register only functions that never
+// compose on the result; one that must compose uses .kxgw.queryThen.
+.kxgw.entryPoints:`symbol$();
+.kxgw.addEntryPoint:{[name] .kxgw.entryPoints:distinct .kxgw.entryPoints,name};
 
 // @desc Attempt to connect to each host:port, registering successes in CONNECTIONS.
 // Failures log a warning and are skipped; nothing is fatal so the GW can start ahead of DB processes.
@@ -104,8 +168,10 @@ CONNECTIONS:([handle:`int$()];proc:`$();alive:`boolean$());
     @[h; query; {[tier;e] `error`msg!((upper string tier)," query failed";e)}[tier]]
  };
 
-// @desc The dispatch strategy. Synchronous: one tier, or `all over every registered tier.
-// A query-routing component replaces this function (deferred-sync through a router).
+// @desc The dispatch strategy. Synchronous: a registered handler (GW-local or routed — with
+// no workers the routed handler is the implementation), else one tier, or `all over every
+// registered tier. A query-routing component replaces this function (deferred-sync through a
+// router) and keeps the GW-local handlers running in the GW.
 .kxgw.dispatch:{[target;query]
     if[target in key .kxgw.handlers; :.kxgw.handlers[target] query];
     tiers:.kxgw.tiers[];
@@ -129,8 +195,38 @@ CONNECTIONS:([handle:`int$()];proc:`$();alive:`boolean$());
     .kxgw.dispatch[target;query]
     };
 
+// @desc The marker a deferring dispatch strategy returns in place of a reply: the client has
+// been suspended and the continuation will produce the reply later. A handler returns it as
+// its tail value, unchanged; .kxgw.isDeferred tells it apart from any result.
+.kxgw.deferred:enlist[`.kxgw.deferred]!enlist 1b;
+.kxgw.isDeferred:{[r] r~.kxgw.deferred};
+
+// @desc The continuation strategy. Synchronous: dispatch, then run the continuation on the
+// result at once — the GW blocks for the query, as it does for .kxgw.query. A query-routing
+// component replaces this with a suspend-and-resume path and returns .kxgw.deferred.
+//
+// @param target  {symbol}    A tier, `all, or a component target
+// @param query   {*}         As for .kxgw.query
+// @param cb      {function}  {[result] ...}: receives the dispatch result (an `error`msg
+//                            dictionary when the tier failed, exactly as .kxgw.query returns
+//                            it) and returns the client's reply, or another .kxgw.queryThen
+// @return        {*}         cb[result] (synchronous), or .kxgw.deferred (deferring strategy)
+.kxgw.dispatchThen:{[target;query;cb] cb .kxgw.dispatch[target;query]};
+
+// @desc Continuation form of .kxgw.query: the result is handed to `cb` in the GW and cb's return
+// value is the client's reply. Use it in a GW-local handler (or an .api.* function) that needs
+// to compose on a tier result; under query-scaling the GW is not blocked while the worker runs.
+// A chain is a cb that returns another .kxgw.queryThen. An unknown target reaches cb as the
+// same `error`msg dictionary .kxgw.query returns.
+.kxgw.queryThen:{[target;query;cb]
+    if[not target in .kxgw.targets;
+        :cb `error`msg!("Unknown target: ",string[target],"; expected one of ",", " sv string .kxgw.targets;"")];
+    .kxgw.dispatchThen[target;query;cb]
+    };
+
 // @desc Alias used by REST analytics handlers — identical to `.kxgw.query`
 .restgw.query:.kxgw.query;
+.kxgw.addEntryPoint each `.kxgw.query`.kxgw.queryThen`.restgw.query;
 
 // Register the core tiers
 .kxgw.addTier[`rdb; "RDB_"; $[`rdbHost in key CLI_ARGS; CLI_ARGS[`rdbHost]; ()]; CLI_ARGS[`rdbPort]];

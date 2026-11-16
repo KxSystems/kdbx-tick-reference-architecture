@@ -59,7 +59,7 @@ when dense-search throughput or build time on the CPU is the bottleneck; not bef
 | Hook | File | Effect |
 |---|---|---|
 | `RA_EXT_HDB` (after dual-mode's) | `src/hdb-gpu-ext.q` | gates, `kx.cuvs` load (trapped), build/persist/load, `.hdb.capabilities[`cuvsCapable]`, `.hdb.searchBackends[cagra0]`, `.hdb.indexSources`, `.hdb.hooks.afterLoad`, a reader retry timer, `.hdb.cuvs.status[]` |
-| `RA_EXT_GW` (after dual-mode's) | `src/api-ext.q` | `.api.searchTargetFor` (index name → `searchVecGpu`), `.api.validateSearchParams`, `.kxgw.addTarget[`searchVecGpu]` |
+| `RA_EXT_GW` (after dual-mode's) | `src/api-ext.q` | `.api.searchTargetFor` (index name → `searchVecGpu`), `.api.validateSearchParams`, `.kxgw.addRoutedTarget[`searchVecGpu]` (routed: the designated HDB with the core alone, a `cuvsCapable` worker's `.qp.handlers` executor from `src/qp-ext.q` with query-scaling) |
 | `RA_EXT_QR` / `RA_EXT_QP_i` | `src/qr-ext.q`, `src/qp-ext.q` | (query-scaling) `.qr.targetRequires[`searchVecGpu]:`vectorCapable`cuvsCapable`; the worker executor |
 | `core_args` | `scripts/hooks.sh` | `-cuvsServe 1` on the core HDB, or on the first `CUVS_HDB_COUNT` vector worker HDBs |
 | `core_env` | `scripts/hooks.sh` + `scripts/cuvs-env.sh` | `LD_LIBRARY_PATH=<libcuvs dir>` and `OMP_NUM_THREADS/OMP_PLACES/OMP_PROC_BIND` for those processes only |

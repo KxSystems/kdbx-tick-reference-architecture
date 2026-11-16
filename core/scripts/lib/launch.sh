@@ -5,15 +5,32 @@
 #
 # Provides:
 #   ra_init                       RA_HOME / RA_CORE from this file's location; cd to RA_HOME
+#                                 (the caller's directory is kept in RA_CALLER_PWD: a relative
+#                                 -e path is resolved against it, not against RA_HOME)
 #   ra_env_compose FILE           source FILE (may be empty), then core.env, then component envs
-#   ra_resolve_components LIST    comma list (or "all") -> RA_COMPONENTS in dependency order
+#   ra_resolve_components LIST    comma list ("all" may appear in it) -> RA_COMPONENTS in
+#                                 dependency order; refuses _* (templates), deploy (packaging
+#                                 layer, not attachable) and a `requires` cycle (path printed)
+#   ra_validate_scale VALUE       -m must be a positive integer
+#   ra_scaling_components         the attached components that honour RA_SCALE (comp_<n>_scales)
 #   ra_call COMP FN [args]        call comp_<name>_FN from the component's hooks.sh if defined
 #   ra_add_ext PROC FILE          append an extension file to RA_EXT_<PROC>
 #   core_args NAME / core_launch NAME / launch_q NAME q-args...
 #   ra_port_of NAME, ra_proc_pids NAME, ra_kill NAME, ra_wait_port PORT [secs]
+#   ra_port_in_use PORT           something already listens on PORT
 #   ra_expected_processes         core names + every component's processes
+#   ra_alive_processes NAMES...   the subset of NAMES that is running (this user, checkout, port)
 #   ra_verify_processes NAMES...  two-pass liveness check (appear, settle, re-check)
 #   ra_record_topology / ra_read_topology   remember -c/-m/-s/-e in $PROCESS_LOG_DIR/.topology
+#
+# Scale and the topology record (one rule, every consumer): RA_SCALE is the single source of
+# the worker count. startup.sh sets it from -m (an explicit -m always wins) or, with no -m,
+# from the environment/default (1): a fresh start never reads the previous run's record.
+# restart.sh, monitor.sh, shutdown.sh and the component scripts (scale.sh) act on a RUNNING
+# stack, so they load RA_SCALE and the per-component counts from the record with
+# ra_read_topology (scale.sh keeps the record current). Hooks therefore read RA_SCALE and
+# RA_TOPO_<KEY> (every extra KEY=value line of the record, e.g. RA_TOPO_REST_GW_COUNT) and never
+# open the record themselves.
 #
 # Component hooks (components/<name>/scripts/hooks.sh; <name> with dashes as underscores):
 #   comp_<n>_env                 adjust launch variables (GW_RDB_PORT, RDB_HDB_PORTS, RA_EXT_*)
@@ -29,6 +46,9 @@
 #   comp_<n>_restart PROC        kill and relaunch one of its processes
 #   comp_<n>_verify              readiness wait after everything is up
 #   comp_<n>_stop                stop anything that is not a -procName q process
+#   comp_<n>_scales              return 0 if the component sizes itself from RA_SCALE (-m)
+#   comp_<n>_topology            echo KEY=value lines to add to the topology record; each comes
+#                                back as RA_TOPO_<KEY> from ra_read_topology (running stack only)
 
 CORE_PROCESSES="TP RDB HDB FH RTE GW"
 
@@ -37,17 +57,26 @@ ra_init() {
   lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   export RA_CORE="${RA_CORE:-$(dirname "$(dirname "$lib_dir")")}"
   export RA_HOME="${RA_HOME:-$(dirname "$RA_CORE")}"
+  RA_CALLER_PWD="${RA_CALLER_PWD:-$PWD}"
   cd "$RA_HOME" || { echo "Cannot cd to RA_HOME=$RA_HOME" >&2; exit 1; }
   S_FLAG="${S_FLAG:-0}"
   RA_SCALE="${RA_SCALE:-1}"
+  RA_SCALE_EXPLICIT="${RA_SCALE_EXPLICIT:-0}"
   RA_COMPONENTS="${RA_COMPONENTS:-}"
 }
 
 # ── Environment ───────────────────────────────────────────────────────────
+# A relative path given on the command line is relative to where the operator ran the script
+# (RA_CALLER_PWD), not to RA_HOME, which ra_init made the working directory.
+ra_resolve_caller_path() {
+  case $1 in /*) echo "$1" ;; *) echo "${RA_CALLER_PWD:-$PWD}/$1" ;; esac
+}
+
 ra_env_compose() {
   local user_env=$1 c
   if [ -n "$user_env" ]; then
-    [ -f "$user_env" ] || { echo "Config file not found: $user_env" >&2; exit 1; }
+    user_env=$(ra_resolve_caller_path "$user_env")
+    [ -f "$user_env" ] || { echo "Config file not found: $1 (looked for $user_env)" >&2; exit 1; }
     # shellcheck disable=SC1090
     . "$user_env"
     export RA_ENV_FILE
@@ -146,31 +175,69 @@ ra_check_component_contract() {
   done
 }
 
+# Not every directory under components/ is a runtime component: _* are templates to copy,
+# deploy is the packaging layer (Dockerfiles, Compose, Helm, Terraform). Neither can be attached.
+ra_attachable_or_die() {
+  case $1 in
+    _*)     echo "Component $1 is not attachable: components/_* are templates to copy (CONTRIBUTING.md §2.1), not components" >&2; exit 1 ;;
+    deploy) echo "Component deploy is not attachable — it is the packaging layer, not a runtime component; see components/deploy/README.md" >&2; exit 1 ;;
+  esac
+}
+
+# RA_RESOLVING holds the `requires` chain being walked (space-separated, root first) so a cycle
+# (a -> b -> a, or a component that requires itself) is reported instead of recursing forever.
+RA_RESOLVING=""
 ra_add_component() {
   local c=$1 r
   case " $RA_COMPONENTS " in *" $c "*) return 0 ;; esac
+  case " $RA_RESOLVING " in
+    *" $c "*) echo "Component requires cycle: $(echo "$RA_RESOLVING $c" | sed 's/ / -> /g') (fix .comp.requires in components/<name>/component.q)" >&2; exit 1 ;;
+  esac
+  ra_attachable_or_die "$c"
   [ -d "$RA_HOME/components/$c" ] || { echo "Unknown component: $c (no components/$c)" >&2; exit 1; }
   [ -f "$RA_HOME/components/$c/component.q" ] || { echo "Component $c has no component.q manifest" >&2; exit 1; }
   ra_check_component_contract "$c"
+  RA_RESOLVING="${RA_RESOLVING:+$RA_RESOLVING }$c"
   for r in $(ra_manifest_field "$c" requires); do ra_add_component "$r"; done
+  RA_RESOLVING="${RA_RESOLVING% $c}"; [ "$RA_RESOLVING" = "$c" ] && RA_RESOLVING=""
   RA_COMPONENTS="${RA_COMPONENTS:+$RA_COMPONENTS }$c"
 }
 
+# Every attachable component: a directory with a component.q manifest, skipping the template
+# (_*) and the packaging layer (deploy). Plain files (README.md) are not components.
+ra_all_components() {
+  local c
+  for c in "$RA_HOME"/components/*/; do
+    c=$(basename "$c")
+    case $c in _*|deploy) continue ;; esac
+    [ -f "$RA_HOME/components/$c/component.q" ] && echo "$c"
+  done
+}
+
 ra_resolve_components() {
-  local req="${1//,/ }" c
+  local req="${1//,/ }" c expanded=""
   RA_COMPONENTS=""
-  if [ "$req" = "all" ]; then
-    # Every attachable component: a directory with a component.q manifest, skipping the
-    # template (_*) and the packaging layer (deploy). Plain files (README.md) are not components.
-    req=""
-    for c in "$RA_HOME"/components/*/; do
-      c=$(basename "$c")
-      case $c in _*|deploy) continue ;; esac
-      [ -f "$RA_HOME/components/$c/component.q" ] && req="$req $c"
-    done
-  fi
-  for c in $req; do ra_add_component "$c"; done
+  RA_RESOLVING=""
+  # "all" may stand alone or sit in the list (-c all,mcp adds nothing: mcp is already in all)
+  for c in $req; do
+    if [ "$c" = "all" ]; then expanded="$expanded $(ra_all_components | tr '\n' ' ')"; else expanded="$expanded $c"; fi
+  done
+  for c in $expanded; do ra_add_component "$c"; done
   export RA_COMPONENTS
+}
+
+# -m: a positive integer (the worker count handed to components that scale)
+ra_validate_scale() {
+  case $1 in
+    ''|*[!0-9]*|0*) echo "Invalid -m '$1': the scale must be a positive integer (1, 2, 3 ...)" >&2; exit 1 ;;
+  esac
+}
+
+# The attached components that size themselves from RA_SCALE (define comp_<n>_scales)
+ra_scaling_components() {
+  local c
+  for c in $RA_COMPONENTS; do ra_call "$c" scales 2>/dev/null && echo "$c"; done
+  return 0
 }
 
 ra_source_hooks() {
@@ -301,9 +368,15 @@ ra_all_stack_pids() {
 ra_wait_port() {
   local port=$1 secs=${2:-30} i=0
   while [ "$i" -lt "$((secs*10))" ]; do
-    if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then exec 3>&- 2>/dev/null; return 0; fi
+    if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then exec 3>&-; return 0; fi
     sleep 0.1; i=$((i+1))
   done
+  return 1
+}
+
+# Something (ours or not) already accepts connections on PORT
+ra_port_in_use() {
+  if (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; then exec 3>&-; return 0; fi
   return 1
 }
 
@@ -311,6 +384,13 @@ ra_expected_processes() {
   local c
   echo "$CORE_PROCESSES"
   for c in $RA_COMPONENTS; do ra_call "$c" processes 2>/dev/null; done
+}
+
+# The subset of NAMES that is running now (one line each: "NAME port")
+ra_alive_processes() {
+  local n
+  for n in "$@"; do ra_proc_alive "$n" && echo "$n $(ra_port_of "$n" 2>/dev/null)"; done
+  return 0
 }
 
 # Two-pass verification: wait for each to appear (slow starters bind late), settle, re-check.
@@ -339,21 +419,32 @@ ra_verify_processes() {
 # ── Topology record ───────────────────────────────────────────────────────
 ra_topology_file() { echo "${RA_TOPOLOGY_FILE:-$PROCESS_LOG_DIR/.topology}"; }
 
+# Written by startup.sh only (a fresh start describes itself; it never inherits the previous
+# run's counts). Components append their own KEY=value lines through comp_<n>_topology
+# (query-scaling: REST_GW_COUNT); scale.sh rewrites SCALE and REST_GW_COUNT at runtime.
 ra_record_topology() {
+  local c
   {
     echo "COMPONENTS=$RA_COMPONENTS"
     echo "SCALE=$RA_SCALE"
     echo "SECONDARIES=$S_FLAG"
     echo "ENV_FILE=${RA_ENV_FILE:-}"
+    for c in $RA_COMPONENTS; do ra_call "$c" topology 2>/dev/null; done
   } > "$(ra_topology_file)"
 }
 
+# For the scripts that act on a running stack (restart, monitor, shutdown, scale): the attached
+# set, RA_SCALE and S_FLAG, plus every other KEY=value line exported as RA_TOPO_<KEY>.
 ra_read_topology() {
-  local f; f=$(ra_topology_file)
+  local f k v; f=$(ra_topology_file)
   [ -f "$f" ] || return 1
   RA_COMPONENTS=$(sed -n 's/^COMPONENTS=//p' "$f")
   RA_SCALE=$(sed -n 's/^SCALE=//p' "$f"); RA_SCALE=${RA_SCALE:-1}
   S_FLAG=$(sed -n 's/^SECONDARIES=//p' "$f"); S_FLAG=${S_FLAG:-0}
+  while IFS='=' read -r k v; do
+    case $k in COMPONENTS|SCALE|SECONDARIES|ENV_FILE|''|\#*|*[!A-Za-z0-9_]*) continue ;; esac
+    export "RA_TOPO_$k=$v"
+  done < "$f"
   export RA_COMPONENTS RA_SCALE
 }
 

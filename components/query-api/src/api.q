@@ -13,7 +13,8 @@
 //
 // Registry state owned here (read by the MCP server's live schema resource):
 //   .api.schema            — table -> col!typeChar (plus the virtual `date on partitioned tables)
-//   .api.tables            — allowed table names (the catalog's placement keys)
+//   .api.tables            — queryable table names (the catalog's placement keys minus its
+//                            staging tables, which no tier serves)
 //   .api.partitionedTables — the catalog's partitioned tables
 //   .api.heavyCols         — table -> columns dropped from an all-columns projection unless asked
 //                            (empty here; the dual-mode component registers its vector columns)
@@ -52,7 +53,10 @@
 
 .api.init:{[]
     if[count (key .catalog.placement) except tables[]; '"Catalog table missing from SCHEMA_DIR"];
-    .api.tables:key .catalog.placement;
+    // Queryable tables only: a staging table (empty placement — it rides the tickerplant into the
+    // RTE and is served by no tier) is not exposed, so .api.tables, .api.meta and .api.query
+    // agree on what a client may ask for
+    .api.tables:(key .catalog.placement) except .catalog.staging[];
     .api.schema:.api.tables!{(cols x)!(value meta[x])`t} each .api.tables;
     // Augment partitioned tables with the virtual `date` column. Skip any
     // listed table that isn't actually in the schema (typo / future drift).

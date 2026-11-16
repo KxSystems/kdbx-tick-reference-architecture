@@ -67,6 +67,18 @@ def set_search_available(available: bool):
 def is_search_available() -> bool:
     return _search_available
 
+# Whether the connected process has the SQL interface (.s.e); kdbx_run_sql_query is registered
+# only when it does. The reference architecture's gateway never has it (it holds no data), so
+# the tool is absent there by design — see the capability table in tools/__init__.py.
+_sql_available = False
+
+def set_sql_available(available: bool):
+    global _sql_available
+    _sql_available = available
+
+def is_sql_available() -> bool:
+    return _sql_available
+
 class McpServer:
 
     def __init__(self, config: AppSettings):
@@ -146,10 +158,14 @@ class McpServer:
 
             self.logger.info(f"KDB-X connectivity check with 'tls={self.db_config.tls}': SUCCESS - {self.db_config.host}:{self.db_config.port} is accessible. You are running {kdb_type} version: {kdb_version}")
 
-            if not conn('@[{2< count .s};(::);{0b}]').py():
-                self.logger.warning("KDB-X SQL interface check: NOT LOADED - kdbx_run_sql_query tool will be unavailable. Load via .s.init[] if needed.")
+            # The SQL tool runs .s.e on the connected process: registered only when .s.e exists
+            # there (a gateway holds no data and never loads it; the tool is absent by design)
+            sql_available = bool(conn('@[{100h=type get `.s.e};(::);{0b}]').py())
+            if not sql_available:
+                self.logger.warning("KDB-X SQL interface check: NOT LOADED - .s.e is absent on the connected process; kdbx_run_sql_query will NOT be registered (on a gateway this is expected)")
             else:
-                self.logger.info("KDB-X SQL interface check: SUCCESS - SQL interface is loaded")
+                self.logger.info("KDB-X SQL interface check: SUCCESS - .s.e is available; kdbx_run_sql_query will be registered")
+            set_sql_available(sql_available)
 
             if conn('@[{100h=type get `.api.query};(::);{0b}]').py():
                 self.logger.info("KDBX API layer check: SUCCESS - .api.query is available (looks like a GW process)")
@@ -162,7 +178,7 @@ class McpServer:
             if search_available:
                 self.logger.info("KDBX search API check: SUCCESS - .api.searchVec is available (dual-mode attached); search tools will be registered")
             else:
-                self.logger.warning("KDBX search API check: NOT LOADED - .api.searchVec is absent (attach the dual-mode component); search tools (kdbx_search, kdbx_search_tokens, kdbx_hybrid_search, kdbx_search_content, kdbx_list_indexes, kdbx_sim_search) will NOT be registered")
+                self.logger.warning("KDBX search API check: NOT LOADED - .api.searchVec is absent (attach the dual-mode component); search tools (kdbx_search, kdbx_search_tokens, kdbx_hybrid_search, kdbx_search_content, kdbx_list_indexes) will NOT be registered")
             set_search_available(search_available)
 
             # check if AI libs are loaded on KDB-X service

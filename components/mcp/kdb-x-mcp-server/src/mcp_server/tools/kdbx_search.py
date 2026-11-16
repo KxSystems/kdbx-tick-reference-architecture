@@ -20,10 +20,11 @@ MAX_ROWS_RETURNED = 1000
 # includeVector=1b to keep it. table/index coerce to symbols; vector/query/n
 # flow as natural types; `where` is cast against .api.searchVecResultSchema.
 #
-# Returns the params SERIALIZED via -8! (a byte vector pykx wraps trivially):
-# a returned params dict with a tag-dict `where` ({"in":[...]}) plus other keys
-# makes pykx's result-factory signal `nyi. _DISPATCH decodes with -9! on the GW
-# and runs .api.searchVec (sole/last expr → its -30! deferral owns the response).
+# Returns the params dict as a K object; the dispatch is then the DIRECT call
+# (".api.searchVec"; params). Under query-scaling the gateway suspends a sync
+# message (-30!) only for a direct call of a registered entry point — a wrapper
+# lambda such as `{.api.searchVec -9!x}` would run synchronously on the GW,
+# blocking it and bypassing the workers (see kdbx_query.py for the full note).
 # `ovIv` bundles (n_overfetch; includeVector; searchParams) into one arg: q
 # caps IPC calls at 8 parameters and this builder is already at the limit.
 _BUILD_PARAMS = """
@@ -38,10 +39,10 @@ _BUILD_PARAMS = """
  if[not null ov; p:p,(enlist `n_overfetch)!enlist ov];
  p:p,(enlist `includeVector)!enlist iv;
  if[count sp; p:p,(enlist `searchParams)!enlist sp];
- -8!p}
+ p}
 """
 
-_DISPATCH = "{.api.searchVec -9!x}"
+_DISPATCH = ".api.searchVec"   # direct entry-point call (deferred under query-scaling)
 
 # .aiu.search returns either:
 #   `success`result`error!(1b; <table>;     "")     — success
@@ -105,8 +106,8 @@ async def kdbx_search_impl(table: str, query: str,
                 where_arg,
                 [ov_arg, iv_arg, sp_arg],
             )
-            # params is -8!-serialized; _DISPATCH does -9! decode then
-            # .api.searchVec (sole/last expr → gateway -30! owns the response).
+            # (".api.searchVec"; params): a direct entry-point call, so under
+            # query-scaling the gateway defers it to a worker and stays free.
             result = await conn(_DISPATCH, params)
             encoded = await conn(_ENCODE, result, MAX_ROWS_RETURNED)
 

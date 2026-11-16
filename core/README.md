@@ -72,6 +72,7 @@ Running without `-e` uses the shipped defaults: everything under the checkout, r
 | TICK_PORT, RDB_PORT, HDB_PORT, GW_PORT, FH_PORT, RTE_PORT | 5010, 5011, 5012, 5013, 5014, 5016 | Process ports (GW serves q-IPC and REST on one port) |
 | FH_TIMER | 60000 | Feedhandler publish interval, ms |
 | QUERY_TIMEOUT | 60 | `-T` per-query timeout on RDB and HDB, seconds |
+| TP_RECONNECT_MS | 2000 | RDB and RTE reconnect cadence while the TP is unreachable: the housekeeping period is lowered to it on disconnect and restored on reconnect (floor 250) |
 | REALTIME_PERSIST | 1 | `0` = ephemeral: no tplog, no end-of-day save |
 | TLS_MODE, TLS_HOST, SSL_* | 0 | TLS listener mode and peer addressing, see `core/utils/tls.q` |
 | METRICS_ENABLED | 0 | `1` serves `/metrics`, `/health`, `/ready` on every process port |
@@ -109,8 +110,10 @@ q core/utils/catalog-gen.q -schemaDir samples/schemas > config/catalog.q
 ```bash
 $ ./core/scripts/startup.sh                     # shipped defaults
 $ ./core/scripts/startup.sh -e .env -s 2        # your config, 2 secondary threads per process
+$ ./core/scripts/startup.sh -e .env -c query-scaling -m 2   # attach components; -m sizes the ones that scale
+$ ./core/scripts/startup.sh -e .env -c all -n   # dry run: validate, print the header, start nothing
 Starting Tick Reference Architecture (core)...
-  Config:           [.env]
+  Config:           [/path/to/.env]
   Secondaries:      [2]
   Schema dir:       [/path/to/samples/schemas]
   Catalog:          [/path/to/config/catalog.q]
@@ -129,9 +132,16 @@ Stack started. Logs: app/proclogs/startup.log
 ```
 
 "Started" only means the fork succeeded, so startup verifies every process twice (appear,
-settle, re-check) and exits non-zero naming any that died during initialisation. Components are
-attached with `-c name[,name]` (see [ARCHITECTURE.md](../ARCHITECTURE.md)); the attached set is
-recorded in `$PROCESS_LOG_DIR/.topology` so the other scripts know it.
+settle, re-check) and exits non-zero naming any that died during initialisation; the live
+processes are left running and listed. Before anything is launched the script refuses (exit 1)
+an `-m` that is not a positive integer, a `-c` name that is unknown, a template (`_*`), `deploy`
+or part of a `requires` cycle, a stack of this checkout already running on the configured
+ports, and a port held by another process. Components are attached with `-c name[,name]` (see
+[ARCHITECTURE.md](../ARCHITECTURE.md)); `-m` is the scale handed to components that declare
+they scale (an explicit `-m` always wins, otherwise 1), and `-n` runs every check and prints
+`Would start: [...]` without starting. The attached set, scale and env file are recorded in
+`$PROCESS_LOG_DIR/.topology` so `restart.sh`, `monitor.sh`, `shutdown.sh` and the component
+scripts know the running stack; the next `startup.sh` never reads that record.
 
 ### Stop
 
@@ -154,8 +164,15 @@ file used at startup.
 ./core/scripts/restart.sh RDB -e .env
 ```
 
-The GW reconnects to a restarted database on its next timer tick (60 s) or immediately when
-asked (`.kxgw.reconnect[]`). A restarted RDB replays the tickerplant log.
+The process name and the options may come in any order (`restart.sh -e .env RDB` works), and a
+relative `-e` is resolved against the directory you run the script from. The GW reconnects to a
+restarted database on its next timer tick (60 s) or immediately when asked
+(`.kxgw.reconnect[]`). A restarted RDB replays the tickerplant log. After `restart.sh TP` the
+RDB, RTE and FH reconnect on their own: the RDB and RTE lower their housekeeping timer to
+`TP_RECONNECT_MS` (default 2000 ms) while the tickerplant is unreachable and restore it on
+reconnect, so both are resubscribed within a few seconds, and the RDB replays the day's log.
+The RTE does not replay, so raw rows the TP received while the RTE was disconnected are never
+enriched (the raw tables in the TP log are complete); keep TP restarts to quiet periods.
 
 ### Watchdog
 
@@ -220,9 +237,16 @@ are registered over IPC at runtime (`h (`.rte.addEnrichment; `myEnrich; `weather
 
 At midnight (or on `.u.endofday[]`) the TP rotates its log and broadcasts `.u.end`. The leader
 RDB saves the catalog's persisted tables as a date partition under `HDB_DIR`, clears memory,
-and tells the HDB (and every HDB peer passed in `-hdbPort`) to reload. A table that is empty at
-end of day is written only if its partition does not already exist, so a partition written by
-another loader is never truncated. With `REALTIME_PERSIST=0` nothing is written.
+and tells the HDB (and every HDB peer passed in `-hdbPort` or added with `.rdb.addHdb`) to
+reload. A table that is empty at end of day is written only if its partition does not already
+exist, so a partition written by another loader is never truncated. Before the reload signal
+the RDB runs `.rdb.fillPartitions[HDB_DIR]`: every date partition gets an empty splay for each
+catalog-partitioned table it lacks (schema from the latest partition that holds the table, sym
+file untouched, existing table dirs never touched), so a partition another writer created with
+only some of the tables cannot make `hdb` queries fail with `No such file` once the HDB takes
+its table list from the latest date. A failed save is logged as `END OF DAY SAVE FAILED`, keeps
+the rows in memory and sets `.rdb.eodFailed` (metric `rdb_eod_failed`). With
+`REALTIME_PERSIST=0` nothing is written.
 
 ## Querying
 
@@ -271,10 +295,10 @@ Components attach only through these; none of them requires editing a core file.
 | all | `.timer.funcs[`name]` | Timer functions, each protected |
 | all | `.hooks.pc[`name]:{[h] …}` | Named `.z.pc` chain |
 | all | `.metrics.collectors[`name]` | Prometheus collectors |
-| TP | `.u.hooks.sub`, `.u.broadcast[fn;args;handles]`, `.u.RDB_CONNECTIONS` / `.u.regRDB` | Post-subscription hooks, generic relay, leader/follower registry |
-| RDB | `-role`, `.rdb.eod`, `.rdb.hooks.eod`, `.rdb.hooks.afterReplay`, `.rdb.addHdb` | Role flag, replaceable end-of-day action, hooks, runtime HDB peers |
+| TP | `.u.hooks.sub`, `.u.broadcast[fn;args;handles]`, `.u.RDB_CONNECTIONS` / `.u.regRDB` | Post-subscription hooks, generic relay, leader/follower registry (a TP extension may wrap `.u.regRDB` to keep one leader; the RDB adopts the flag the TP records). Every RDB also announces its HDB reload list with `.u.rdbHdbs[pn;hosts;ports]` when a TP extension defines it (query-scaling's does) |
+| RDB | `-role`, `.rdb.eod`, `.rdb.hooks.eod`, `.rdb.hooks.afterReplay`, `.rdb.addHdb` (any role), `.rdb.fillPartitions[root]`, `.rdb.eodFailed` | Role flag, replaceable end-of-day action, hooks, runtime HDB peers (announced to the TP), partition fill for a replacement EOD (call it after writing and before the reload signals; core 1.2.0), the date of the last failed save (null when none) |
 | HDB | `.hdb.reload` / `.hdb.refresh`, `.hdb.hooks.afterLoad`, `.hdb.capabilities`, `.hdb.indexList`, `.hdb.tmo.disarm/restore` | Reload hooks, capability flags, index advertisement, long-operation timeout handling |
-| GW | `.kxgw.addTier`, `.kxgw.dispatch`, `.kxgw.targets`, `-noRest` | Tiers, replaceable dispatch strategy, extra targets, REST off-switch |
+| GW | `.kxgw.addTier`, `.kxgw.addTarget` (GW-local target), `.kxgw.addRoutedTarget` (routed target), `.kxgw.dispatch`, `.kxgw.queryThen[target;query;cb]` / `.kxgw.dispatchThen`, `.kxgw.deferred` / `.kxgw.isDeferred`, `.kxgw.addEntryPoint[name]` / `.kxgw.entryPoints`, `.kxgw.targets`, `-noRest` | Tiers; extra targets whose handler runs in the GW under every dispatch strategy (local) or is sent to a dispatch-replacing component's workers (routed: the handler is then only the synchronous fallback and the workers need an executor); replaceable dispatch strategy; the continuation form of a query (core 1.2.0: `cb[result]` is the reply, chains allowed, synchronous in the core and suspended under query-scaling) with its replaceable strategy and the marker a deferring strategy returns; the registry of functions whose return value is the `.kxgw.query` result they end in (only a direct call of one of these is suspended by a deferring strategy); REST off-switch |
 | catalog | `.catalog.addTier`, `.catalog.roles`, `.catalog.validators` | Tier and role registration, component rules |
 | scripts | `comp_<name>_*` functions in `components/<name>/scripts/hooks.sh` | Launch variables, extra args (`core_args`), per-process environment (`core_env`), own processes, restart, verify, stop |
 
@@ -317,6 +341,19 @@ q core/tests/rest-test.q -gwPort 5013 -procName rest-test
 **The e2e advances the tickerplant date and rotates its log — use a disposable stack, never
 one holding data you need.**
 
+```bash
+python3 -m unittest discover -s tests -p 'test_launcher.py'     # the lifecycle scripts without q (~10 s)
+```
+
+`tests/test_launcher.py` exercises `lib/launch.sh` and the scripts in a throwaway tree with
+faked `pgrep`/`ps`/`q`: `requires` cycle detection, `-c deploy` / `-c _*` refusal, `-m`
+validation and the scale rule (`-m` or the default, never the previous run's `.topology`),
+relative `-e` resolved against the caller's directory, the already-running and port-in-use
+refusals, options in any position, `-c all,<name>`, and `shutdown.sh` creating no
+directories. `startup.sh -n` (dry run) is what most of those tests drive: it resolves,
+composes and validates everything, prints the header and the process list, and starts nothing.
+The same rules against real stacks: `python3 components/query-scaling/tests/run_lifecycle_e2e.py`.
+
 ## Appendix
 
 ### Directory tree
@@ -331,8 +368,9 @@ core/
 │   ├── tick.q  u.q  rdb.q  hdb.q  fh.q  rte.q  gw.q  client.q
 ├── tests/
 │   ├── api-test.q  rest-test.q  e2e-test.q  run_e2e.py
+│   ├── fixtures/gw-local-target.q  gw-local-target-test.q   (GW target routing, run by components/query-scaling/tests/run_routing_e2e.py)
 └── utils/
-    ├── main.q  catalog.q  catalog-gen.q  hooks.q  logging.q  metrics.q  timer.q  tls.q
+    ├── main.q  catalog.q  catalog-gen.q  hooks.q  logging.q  metrics.q  rest.q  timer.q  tls.q
 ```
 
 ### Runtime tree

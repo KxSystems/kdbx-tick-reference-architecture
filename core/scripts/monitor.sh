@@ -23,10 +23,14 @@ set -- ${args[@]+"${args[@]}"}
 
 ENV_FILE=""
 while getopts 'e:' flag; do
-  case "$flag" in e) ENV_FILE=$OPTARG ;; *) exit 1 ;; esac
+  case "$flag" in e) ENV_FILE=$OPTARG ;; *) printf "Usage: ./core/scripts/monitor.sh [status] [-e envfile]\n" >&2; exit 1 ;; esac
 done
+shift $((OPTIND-1))
+[ $# -eq 0 ] || { echo "Unexpected argument(s): $*" >&2; printf "Usage: ./core/scripts/monitor.sh [status] [-e envfile]\n" >&2; exit 1; }
 
 ra_env_compose "$ENV_FILE"
+# The desired topology (components, RA_SCALE, per-component counts) is the record of the
+# running stack, kept current by scale.sh.
 if ! ra_read_topology; then
   echo "No topology record at $(ra_topology_file) — start the stack with startup.sh first." >&2
   exit 1

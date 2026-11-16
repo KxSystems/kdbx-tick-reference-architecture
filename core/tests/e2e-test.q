@@ -104,6 +104,14 @@ fhh "system\"t 0\";neg[TP_H][];TP_H \"::\"";
 system "sleep 0.3";
 closingCounts:.t.counts`rdb;
 closingTotal:.t.q[`rdb; "first exec consumption from select sum consumption from energy"];
+// A partition another writer created with ONE table (a batch load, a document-ingest date). The
+// HDB takes its table list from the latest partition, so after the EOD every date must carry
+// every partitioned table or hdb queries on the missing ones fail with
+// "./<date>/<table>. OS reports: No such file" (B1). The core RDB is the only writer before EOD,
+// so creating the sym file through .Q.en here is safe.
+HDB_DIR:getenv`HDB_DIR; FD:2021.06.01;
+(` sv hsym[`$HDB_DIR],(`$string FD),`energy,`) set .Q.en[hsym `$HDB_DIR] .t.q[`rdb; "0#energy"];
+.t.check["foreign one-table partition in place before EOD"; {not ()~x}; key ` sv hsym[`$HDB_DIR],(`$string FD),`energy];
 oldLog:tph ".u.L";
 .log.info["Triggering .u.endofday[] on TP..."];
 tph ".u.endofday[]";
@@ -121,6 +129,11 @@ hdbCounts:.t.counts`hdb;
 .t.check["HDB never shows the staging table"; {not `energyRaw in key x}; hdbCounts];
 .t.check["HDB energy has exactly one date column"; {1=sum `date=x}; .t.q[`hdb; "cols energy"]];
 .t.check["RDB is empty after EOD"; {0=x}; .t.q[`rdb; "count energy"]];
+.t.check["EOD filled the foreign partition: count weather on hdb answers (B1: ./<date>/weather No such file)"; {-7h=type x}; .t.q[`hdb; "count weather"]];
+.t.check["the foreign date answers for tables it never held (empty, no error)"; {all 0=x};
+    {.t.q[`hdb; "count select from ",string[x]," where date=",string FD]} each `weather`weatherHeatIndex];
+.t.check["empty stubs written on disk for the foreign date"; {all x}; {not ()~key ` sv hsym[`$HDB_DIR],(`$string FD),x} each `weather`weatherHeatIndex];
+.t.check["today's partition carries every partitioned table"; {all x}; {not ()~key ` sv hsym[`$HDB_DIR],(`$string .z.d),x} each `energy`weather`weatherHeatIndex];
 
 all5:.t.q[`all; "select from energy"];
 .t.check["all post-EOD returns a dict keyed by every tier"; {(99h=type x) and (key x)~tiers}; all5];
@@ -163,6 +176,27 @@ gwh ".kxgw.reconnect[]";
 afterRestart:.t.q[`rdb; "count energy"];
 .t.check["restarted RDB replayed today's TP log exactly"; {x~beforeRestart}; afterRestart];
 .t.check["restarted RDB re-registered as leader with the TP"; {(1=count x) and first x`leader}; tph "select from 0!.u.RDB_CONNECTIONS where alive"];
+
+// ── Phase 7c: TP restart — RDB and RTE resubscribe within the fast cadence (B6) ──
+.t.section "Phase 7c: restart.sh TP — RDB and RTE resubscribe within seconds";
+.t.waitFor:{[pred;secs] i:0; while[(i<secs*2) and not 1b~@[pred;::;{0b}]; system "sleep 0.5"; i+:1]; i<secs*2};
+rdbh:@[hopen; `$"::",getenv`RDB_PORT; {0Ni}];
+beforeTp:.t.q[`rdb; "count energy"];
+hclose tph;
+system .ra.core,"/scripts/restart.sh TP",envArg;
+t0:.z.p;
+tph:0Ni;
+.t.check["TP is back after restart.sh TP"; {x}; .t.waitFor[{tph::hopen `$"::",string TP_PORT; 1b}; 15]];
+.t.check["RDB and RTE reconnected within 20s of the restart (fast cadence, not the 60s tick)"; {x};
+    .t.waitFor[{(not null rdbh "TP_H") and not null rteh "TP_H"}; 20]];
+.t.check["reconnect took well under a 60s timer tick"; {x<45}; (.z.p-t0)%1e9];
+.t.check["TP has the RDB back on energy and the RTE back on energyRaw"; {all 0<x}; tph "(count .u.w`energy; count .u.w`energyRaw)"];
+.t.check["RDB re-registered with the restarted TP as leader"; {(1=count x) and first x`leader}; tph "select from 0!.u.RDB_CONNECTIONS where alive"];
+.t.check["RDB replayed today's log after the TP restart: counts unchanged, no duplicates"; {x~beforeTp}; .t.q[`rdb; "count energy"]];
+.t.check["RDB housekeeping period restored after the reconnect"; {x~60000i}; rdbh "system\"t\""];
+.t.check["RTE housekeeping period restored after the reconnect"; {x~60000i}; rteh "system\"t\""];
+.t.check["RDB no longer in fast-reconnect mode"; {x~0b}; rdbh ".rdb.tpFastReconnect[]"];
+hclose rdbh;
 
 // ── Phase 8: monitor.sh relaunches a killed process ──────────────────────
 .t.section "Phase 8: monitor.sh";

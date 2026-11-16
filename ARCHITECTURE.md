@@ -1,8 +1,11 @@
 # KDB-X Tick Reference Architecture: Core and Pluggable Components
 
-Status: vision and inventory. No code in this repository has been changed to match
-this document yet. [IMPLEMENTATION.md](IMPLEMENTATION.md) lists the concrete changes
-needed to realise it.
+Status: the vision and inventory written on 2026-10-14 and the decisions of 2026-10-22. The
+core and the nine components have since been built (core 1.2.0; every component harness green
+on macOS, the Linux pass and CAGRA on the L4 recorded in `reports/`); the progress log in
+[IMPLEMENTATION.md](IMPLEMENTATION.md) records what landed and when, and §5.2 and §7 below are
+kept current. The inventories in §2 and §3 describe the sources as they were measured and are
+left as written.
 
 ## 1. The pivot
 
@@ -274,13 +277,13 @@ them; it never edits a core file.
 | All | `.hooks.pc[`name]:{[h] ...}` chain so `.z.pc` can be extended without being replaced | TP shed subscribers, TP RDB failover, HDB `-T` restore |
 | All | `.metrics.collectors[`name]` (exists in dual-mode) | every component |
 | TP (`u.q`) | `.u.hooks.sub`, `.u.hooks.pc`, generic `.u.broadcast[fn;args;handles]` | intraday-writedown (`regShed/broadcastWatermark`), query-scaling (`RDB_CONNECTIONS`) |
-| RDB | role flag `-role leader|follower|writedown`; `.rdb.hooks.afterReplay`, `.rdb.hooks.eod` | intraday-writedown (flush/merge EOD), query-scaling (follower, EOD peer broadcast) |
+| RDB | role flag `-role leader|follower|writedown|chained`; `.rdb.eod` (replaceable), `.rdb.hooks.afterReplay`, `.rdb.hooks.eod`, `.rdb.addHdb` (any role, announced to the TP), `.rdb.fillPartitions[root]` (core 1.2.0: a replacement EOD completes every partition before the reload signals), `.rdb.eodFailed` | intraday-writedown (flush/merge EOD, fill), query-scaling (follower, EOD peer broadcast, HDB-list union on failover) |
 | HDB | `.hdb.reload[]`/`.hdb.refresh[]` (exist), `.hdb.hooks.afterLoad`, `.hdb.capabilities` dictionary (`vectorCapable`, `cuvsCapable`, ...), `.hdb.indexList` default empty | dual-mode, gpu, batch-ingest |
-| GW | **tier registry** `.kxgw.tiers` (`` `rdb`hdb `` by default; a component adds `` `idb ``), `` `all `` fan-out over every registered tier (see §9.3), **dispatch strategy** `.kxgw.dispatch` (sync default; query-scaling replaces it with the deferred-sync/QR path), `.kxgw.targets` allowlist | intraday-writedown, query-scaling, query-api, dual-mode |
+| GW | **tier registry** `.kxgw.tiers` (`` `rdb`hdb `` by default; a component adds `` `idb ``), `` `all `` fan-out over every registered tier (see §9.3), **target registry** `.kxgw.addTarget[target;handler]` (GW-local: the handler runs in the GW under every dispatch strategy) and `.kxgw.addRoutedTarget[target;handler]` (routed: the synchronous strategy runs the handler; a dispatch-replacing component sends the target to its workers, which must hold an executor — query-scaling's `.qp.handlers`), **dispatch strategy** `.kxgw.dispatch` (sync default; query-scaling replaces it with the deferred-sync/QR path and keeps GW-local handlers running in the GW), **continuation** `.kxgw.queryThen[target;query;cb]` with its strategy `.kxgw.dispatchThen` and marker `.kxgw.deferred` / `.kxgw.isDeferred` (core 1.2.0: a GW-local handler composes on a tier result without blocking a deferring GW), **entry-point registry** `.kxgw.addEntryPoint[name]` / `.kxgw.entryPoints` (a deferring strategy suspends a client's sync message only when it is a direct call of a registered entry point; everything else runs synchronously so it keeps its own value), `.kxgw.targets` allowlist | intraday-writedown, query-scaling, query-api, dual-mode, gpu, mcp (direct entry-point calls) |
 | Catalog | `config/catalog.q` (mandatory, see §9.4): `.catalog.tiers` appended by tier-adding components, `.catalog.validators` for component rules, `.catalog.roles` for component table roles | intraday-writedown, dual-mode |
 | FH | `.fh.upsert.*` namespace loaded from `FH_ANALYTIC_DIR` | samples only |
 | RTE | registration API (`.rte.addEnrichment/.rte.addSubscription/.rte.pub`) and the `<X>Raw` → `.rte.enrich.<X>` convention, both supported | samples only |
-| Scripts | `core/scripts/lib/launch.sh` functions (`launch_q`, `proc_alive`, `kill_proc`, `wait_ready`), component `scripts/hooks.sh` providing `component_start`, `component_stop`, `component_restart`, `component_status` | every component |
+| Scripts | `core/scripts/lib/launch.sh` functions (`launch_q`, `ra_add_ext`, `ra_proc_pids`, `ra_kill`, `ra_wait_port`, `ra_read_topology`), component `scripts/hooks.sh` providing `comp_<name>_env`, `pre_core`, `core_args`, `core_env`, `start`, `processes`, `port`, `owns`, `restart`, `verify`, `stop`, `scales`, `topology` (CONTRIBUTING.md §2.6) | every component |
 
 ### 5.3 Self-containment rules
 
@@ -514,11 +517,11 @@ intraday-writedown shapes.
 
 | Combination | Equivalent to | Status |
 | --- | --- | --- |
-| core | `tick/` | exists (needs hardening backports) |
-| core + intraday-writedown | `tick-x/` | exists as a copy; to be re-expressed as a component |
-| core + query-scaling | dual-mode `-p realtime,query` with `VECTOR_HDB_COUNT=0` | exists inside dual-mode; to be extracted |
-| core + query-api + batch-ingest + dual-mode | dual-mode without triplets | new combination; dual-mode code supports it in principle (single HDB is the writer) |
-| core + query-scaling + query-api + batch-ingest + dual-mode (+ doc-ingest, gpu, mcp) | the dual-mode reference | exists in the dual-mode repository |
+| core | `tick/` | built and hardened; `core/tests/run_e2e.py` 69/69 (2026-11-05) |
+| core + intraday-writedown | `tick-x/` | component built; harness 60/60 (2026-11-05); `tick-x/` kept until the deletion decision |
+| core + query-scaling | dual-mode `-p realtime,query` with `VECTOR_HDB_COUNT=0` | component built; harness 79/79, routing 55/55 and 62/62 (2026-11-05) |
+| core + query-api + batch-ingest + dual-mode | dual-mode without triplets | built; dual-mode harness 84/84 plain, 84/84 strict (2026-11-05), the single HDB is the writer |
+| core + query-scaling + query-api + batch-ingest + dual-mode (+ doc-ingest, gpu, mcp) | the dual-mode reference | built; dual-mode `--scaled` 87/87, doc-ingest 69/69 and 71/71 scaled, mcp 73/73 and 79/79 with dual-mode (2026-11-05); gpu 61/61 and 66/66 on the L4 (2026-10-30); the oracle passed against the composed stack on 2026-10-29 (`tests/oracle/`), not yet rerun on core 1.2.0 |
 | core + intraday-writedown + query-scaling | IDB as a third peer of every QP (`-idbPort` from the intraday hooks); `all` through the router keyed `rdb idb hdb` | routes and composes (oracle api-test 68/68), **with a caveat**: the worker RDB replicas are followers and do not shed on the flush watermark, so after the first intraday flush `all` double counts rows present in both `rdb` and `idb` (measured in `reports/2026-10-30-attach-validation.md`); running the replicas in the chained role is the fix and remains future |
 | core + intraday-writedown + dual-mode | vectors on HDB, text streaming through IDB | future |
 
@@ -742,9 +745,12 @@ What this repository adds to that pattern:
 
 - the symlink generator also links every `arch/*.drawio.png` and every
   `components/*/arch/*.png` automatically, so no hand-maintained image list;
-- the nav has a fixed skeleton (Home, Architecture, Core, Components, Samples, Deploy,
-  Reference) and one entry per component README; `tests/test_components.py` fails when a
-  component README is missing from the nav;
+- the nav has a fixed skeleton (Home, Architecture, Core, Operations, Contributing,
+  Components, Samples, Reference); the Components section is generated at build time by
+  `scripts/mkdocs_hooks.py` (a MkDocs `hooks:` entry) from `components/*/README.md`, titled
+  by each README's H1 and ordered by the catalogue table in `components/README.md`, so
+  adding a component never edits `mkdocs.yml`; `tests/test_components.py` fails when a
+  component README would not be picked up (missing file or title);
 - every component README has a required **"Value to the system"** section, written for a
   reader deciding whether to attach the component, and a **"Composed with"** section that
   states what changes when it is combined with each other component;

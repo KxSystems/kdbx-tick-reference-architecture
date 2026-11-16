@@ -1,7 +1,7 @@
 #!/bin/bash
 # Scale the query path at runtime: worker triplets (RDB_i + HDB_i + QP_i) and REST adapters.
 #
-# Usage: ./components/query-scaling/scripts/scale.sh <action> [N] [-e envfile]
+# Usage: ./components/query-scaling/scripts/scale.sh <action> [N] [-e envfile]   (options in any order)
 #   up [N]        add N worker triplets (default 1)
 #   down [N]      remove the last N triplets
 #   to N          scale to exactly N triplets
@@ -9,19 +9,31 @@
 #   status        show the running counts and port allocation
 #
 # New HDBs are registered with the leader RDB for end-of-day reloads (.rdb.addHdb). The counts
-# are recorded in $PROCESS_LOG_DIR/.topology so monitor.sh and restart.sh follow them.
+# are recorded in $PROCESS_LOG_DIR/.topology (SCALE, REST_GW_COUNT) so monitor.sh and restart.sh
+# follow them while the stack runs. The record describes the RUNNING stack only: the next
+# startup.sh sizes itself from its own -m (or the default), not from this record.
 # shellcheck disable=SC1091
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../../core/scripts/lib/launch.sh"
 ra_init
 
-action=$1; shift || true
-count=1
-if [ -n "${1:-}" ] && [ -z "${1//[0-9]/}" ]; then count=$1; shift; fi
+usage() { sed -n '2,11p' "$0" >&2; exit 1; }
+action=""
+count=""
 ENV_FILE=""
-while getopts 'e:' flag; do
-  case "$flag" in e) ENV_FILE=$OPTARG ;; *) exit 1 ;; esac
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -e) [ $# -ge 2 ] || usage; ENV_FILE=$2; shift 2 ;;
+    -e*) ENV_FILE=${1#-e}; shift ;;
+    -*) echo "Unknown option: $1" >&2; usage ;;
+    *)
+      if [ -z "$action" ]; then action=$1
+      elif [ -z "$count" ] && [ -z "${1//[0-9]/}" ]; then count=$1
+      else echo "Unexpected argument: $1" >&2; usage; fi
+      shift ;;
+  esac
 done
-[ -n "$action" ] || { sed -n '2,11p' "$0"; exit 1; }
+[ -n "$action" ] || usage
+count=${count:-1}
 
 ra_env_compose "$ENV_FILE"
 ra_read_topology || { echo "No topology record — start the stack first" >&2; exit 1; }

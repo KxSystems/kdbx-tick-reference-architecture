@@ -32,12 +32,17 @@ comp_mcp_owns() {
   case "$1" in MCP) return 0 ;; *) return 1 ;; esac
 }
 
+# restart.sh MCP: mcp.sh restart (scoped to this stack's pid file / MCP_PORT), then the same
+# /health wait as startup, so the caller gets a serving server back, not a starting one
 comp_mcp_restart() {
   # shellcheck disable=SC2046
-  "$RA_HOME/$MCP_DIR/scripts/mcp.sh" restart $(comp_mcp_i_envflag)
+  "$RA_HOME/$MCP_DIR/scripts/mcp.sh" restart $(comp_mcp_i_envflag) || return 1
+  comp_mcp_verify
 }
 
-# Readiness: /health on the server's own port (the HTTP transport); stdio has no listener
+# Readiness: /health on the server's own port (the HTTP transport); stdio has no listener.
+# Returns 1 when the server is still not answering after the wait (startup.sh reports and
+# continues; restart.sh's caller sees the status).
 comp_mcp_verify() {
   [ "${MCP_AUTOSTART:-1}" = "1" ] || return 0
   [ "${MCP_TRANSPORT:-streamable-http}" = "streamable-http" ] || return 0
@@ -48,6 +53,7 @@ comp_mcp_verify() {
     sleep 1; i=$((i+1))
   done
   echo "NOT READY (first start syncs the venv and loads the embedding model; see $PROCESS_LOG_DIR/MCP_*.log)." >&2
+  return 1
 }
 
 comp_mcp_stop() {

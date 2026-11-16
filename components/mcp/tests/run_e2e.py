@@ -34,8 +34,9 @@ env['DM_E2E_DUAL'] = '1' if dual else '0'
 if dual:
     print(f"corpus embedding: {'real model via ' + py if real else 'no Python with sentence-transformers + pypdf (corpus phase skipped)'}")
 comps = 'mcp' + (',dual-mode' if dual else '')
+# MCP_PORT_B: a second free port for the two-stacks-from-one-checkout phase (B4 scoping)
 cmd = [sys.executable, str(ROOT / 'core/tests/run_e2e.py'), '-c', comps, '--suite', str(HERE / 'e2e-test.q'),
-       '--port', 'MCP_PORT',
+       '--port', 'MCP_PORT', '--port', 'MCP_PORT_B',
        '--env', 'FH_TIMER=1000', '--env', 'HF_HUB_OFFLINE=1', '--env', 'TRANSFORMERS_OFFLINE=1',
        '--env', 'EMBED_MODEL=sentence-transformers/all-MiniLM-L6-v2', '--env', 'EMBED_DIMS=384', '--env', 'EMBED_METRIC=CS',
        '--env', 'EMBED_DEVICE=cpu',

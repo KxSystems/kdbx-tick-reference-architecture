@@ -30,11 +30,14 @@ uv run mcp-server
 | kdbx_search_tokens | Tokenize locally, BM25 search | dual-mode |
 | kdbx_hybrid_search | Reciprocal-rank fusion of the two | dual-mode |
 | kdbx_search_content | Dense hits joined back to the content role (text, provenance) | dual-mode |
-| kdbx_sim_search | Generic vector helper for a direct KDB-X backend | a direct `.ai` backend |
+| `kdbx_sim_search.py` module (`kdbx_similarity_search`, raw-table `kdbx_hybrid_search`) | `.ai.flat.search` on the connected process | a direct `.ai` backend (never the gateway) |
 
-Search tools are registered only when `.api.searchVec` exists on the gateway; the
-`kdbx://schemas` resource is read live from the deployment catalog (`.catalog.roles` for the
-content/vectors roles). The [query guidance](src/mcp_server/resources/kdbx_query_guidance.txt)
+Each module is registered only when the capability its `REQUIRES_<CAP>` flag names is present
+on the connected process (`SEARCH` = `.api.searchVec`, `SQL` = `.s.e`, `AI_LIBS` = `.ai`; the
+table is `src/mcp_server/tools/__init__.py`), so against this architecture's gateway the
+search tools appear with dual-mode and `kdbx_run_sql_query` and the raw-table module never do.
+The `kdbx://schemas` resource is read live from the deployment catalog (`.catalog.roles` for
+the content/vectors roles). The [query guidance](src/mcp_server/resources/kdbx_query_guidance.txt)
 describes arguments, result shapes and errors; `target` is `rdb`, `hdb` or `all` (every
 registered tier). Tools are discovered from the modules in `src/mcp_server/tools/`.
 

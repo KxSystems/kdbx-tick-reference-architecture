@@ -12,4 +12,7 @@
 system"l ",.ra.path"components/query-api/src/api.q";
 system"l ",.ra.path"components/query-api/src/api-cmp.q";
 .api.init[];
+// Every entry point ends in .kxgw.query and never composes on its result, so a direct call of
+// one is a message the deferred-sync GW may suspend (core 1.2.0 .kxgw.addEntryPoint)
+.kxgw.addEntryPoint each `.api.query`.api.qsql`.api.meta`.api.compareWindows;
 .log.info["Query API installed: .api.query .api.qsql .api.meta .api.compareWindows"];

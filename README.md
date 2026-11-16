@@ -15,7 +15,8 @@ Each reference architecture contains a detailed README on how to deploy the arch
   query scaling, the structured query API, batch ingest, dual mode (text + vectors), document
   ingest, GPU search, the MCP server, and deployment templates. [OPERATIONS.md](./OPERATIONS.md)
   is the operator's guide (prerequisites, attach recipe, ports, verified compositions);
-  [ARCHITECTURE.md](./ARCHITECTURE.md) the design
+  [ARCHITECTURE.md](./ARCHITECTURE.md) the design; [CONTRIBUTING.md](./CONTRIBUTING.md) how to
+  add a component or change the core
 
 The two original stacked variants remain runnable until the component set replaces them:
 
@@ -30,25 +31,24 @@ The two original stacked variants remain runnable until the component set replac
 ## Repository Structure
 
 <details>
-<summary>Initial Directory Tree</summary>
+<summary>Directory Tree</summary>
 
 ```
 kdbx-tick-reference-architecture/
-├── app/
-│   ├── hdb/
-│   ├── idb/
-│   ├── proclogs/
-│   └── tplogs/
-├── arch/
-│   ├── tick-x.drawio.png
-│   └── tick.drawio.png
+├── app/                   runtime data when no -e file is given (hdb/ idb/ proclogs/ tplogs/), gitignored
+├── arch/                  one .drawio.png per component plus core and composed (arch/compose.sh); tick, tick-x
+├── config/catalog.q       the deployment catalog for the shipped samples
+├── core/                  the hardened tick stack: src/ utils/ scripts/ tests/ VERSION (see core/README.md)
+├── components/            one directory per pluggable component (see components/README.md)
+├── reports/               dated work reports
 ├── samples/
 │   ├── analytics/
 │   ├── data/
 │   ├── enrichments/
+│   ├── env/core.env
 │   ├── schemas/
-│   └── sample_env
-├── tests/                 cross-level disposable runner (run-e2e.sh) + integration checks
+│   └── sample_env         legacy tick/ and tick-x/ env
+├── tests/                 contract tests, unit runner (unit/), oracle (oracle/), legacy run-e2e.sh
 ├── tick/
 │   ├── README.md
 │   ├── scripts/

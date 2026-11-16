@@ -42,9 +42,9 @@ tiers:gwh ".kxgw.tiers[]";
 
 // ── Phase 1: registry ────────────────────────────────────────────────────
 .t.section "Phase 1: API registry";
-.t.check[".api.tables equals the catalog placement keys"; {x~`energyRaw`energy`weather`weatherHeatIndex}; gwh ".api.tables"];
+.t.check[".api.tables is the catalog placement keys minus the staging table (no tier serves energyRaw)"; {x~`energy`weather`weatherHeatIndex}; gwh ".api.tables"];
 .t.check["energy schema carries the virtual date column"; {`date in key x}; gwh ".api.schema`energy"];
-.t.check["energyRaw (staging, not partitioned) has no virtual date column"; {not `date in key x}; gwh ".api.schema`energyRaw"];
+.t.check["energyRaw (staging) is not in the schema registry either"; {not `energyRaw in key x}; gwh ".api.schema"];
 .t.check[".api.partitionedTables is the catalog's list"; {x~`energy`weather`weatherHeatIndex}; gwh ".api.partitionedTables"];
 .t.check[".api.heavyCols is empty on the core"; {0=count x}; gwh ".api.heavyCols"];
 
@@ -90,6 +90,7 @@ qb:.t.call[`.api.query; `table`target`by`aggs!(`energy;`rdb;`sym;`avgC`n!((`avg;
 .t.section "Phase 4: .api.meta";
 .t.check["meta without a table lists the hdb tables"; {(98h=type x) and `energy in x`table}; .t.call[`.api.meta; ()!()]];
 .t.check["meta of energy includes the date and consumption columns"; {all `date`consumption in x`c}; .t.call[`.api.meta; (enlist `table)!enlist `energy]];
+.t.check["meta of the staging table is refused like any unknown table (consistent with .api.tables)"; {.t.isErr[x] and (x`error) like "Unknown table: energyRaw*"}; .t.call[`.api.meta; (enlist `table)!enlist `energyRaw]];
 
 // ── Phase 5: compareWindows after EOD ────────────────────────────────────
 .t.section "Phase 5: .api.compareWindows";

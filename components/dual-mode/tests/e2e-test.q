@@ -215,6 +215,40 @@ if[SCALED;
     .t.check["searches still succeed through the router"; {1b~x`success}; .t.sv `vector`n!(qvec; 3)];
     hclose qrh];
 
+// ── Phase 7: end of day, then an HDB restart keeps the persisted index (B1 + B2) ──
+.t.section "Phase 7: end of day, then HDB restart keeps the persisted index";
+TP_PORT:"I"$first CLI_ARGS[`tpPort];
+tph:@[hopen; `$"::",string TP_PORT; {.log.error["Cannot connect to TP"]; 0Ni}];
+// the writer HDB: the core HDB alone, HDB_0 (first worker triplet, +1) with query-scaling
+writerPort:$[SCALED; 1+"I"$getenv`PARALLEL_PORT_RANGE_START; HDB_PORT];
+writerName:$[SCALED; "HDB_0"; "HDB"];
+wh:@[hopen; `$"::",string writerPort; {0Ni}];
+.t.dial:{[p] if[not null wh; @[hclose; wh; ::]]; wh::hopen `$"::",string p; wh};
+idxBefore:wh "count .hdb.aiu.indexedIDs";
+.t.check["writer HDB index holds every chunk before EOD"; {x=nChunks+n2}; idxBefore];
+.t.check["the index is not flagged degraded before EOD"; {x~""}; wh ".hdb.aiu.degraded"];
+tph ".u.endofday[]"; system "sleep 4";
+.t.check["after EOD every partitioned table answers on hdb: content, vectors, energy, weather"; {all -7h=type each x};
+    {.t.q[`hdb; "count ",string x]} each `content`vectors`energy`weather];
+.t.check["today's partition carries content/vectors stubs"; {all x}; {not ()~key ` sv hsym[`$HDB_DIR],(`$string .z.d),x} each `content`vectors];
+.t.check["the document dates carry the structured tables"; {all x};
+    raze {[d] {[d;t] not ()~key ` sv hsym[`$HDB_DIR],(`$string d),t}[d] each `energy`weather} each (D1;D2)];
+// Phase 5 re-chunks the same PDF pages for D2, so the probe's D2 copy (same text, so the same
+// vector, a date-dependent vectorID) ties with it in an unfiltered search; filter to D1 to name
+// the probe exactly.
+.t.svProbe:{[] r:.t.sv `vector`n`where!(qvec; 5; (enlist `date)!enlist D1); (1b~r`success) and (first (r`result)`vectorID)~probeVid};
+.t.check["search (filtered to the probe's date) still finds the probe chunk first after EOD"; {x}; .t.waitFor[.t.svProbe; 30]];
+@[hclose; wh; ::]; wh:0Ni;
+system .ra.core,"/scripts/restart.sh ",writerName,envArg; system "sleep 3";
+.t.check["restarted writer HDB is back and vector-capable within 90s"; {x};
+    .t.waitFor[{1b~.t.dial[writerPort] ".hdb.capability`vectorCapable"}; 90]];
+.t.check["the persisted index was kept, not rebuilt empty: row count unchanged (B2)"; {x=idxBefore}; wh "count .hdb.aiu.indexedIDs"];
+.t.check["the index is not flagged degraded after the restart"; {x~""}; wh ".hdb.aiu.degraded"];
+.t.check["the BM25 index was kept too"; {x=idxBefore}; wh "count .hdb.bm25.vectorIDs"];
+if[not SCALED; gwh ".kxgw.reconnect[]"];
+.t.check["search through the GW (filtered to the probe's date) finds the probe chunk first after the restart"; {x}; .t.waitFor[.t.svProbe; 90]];
+@[hclose; wh; ::]; @[hclose; tph; ::];
+
 system "rm -rf ",WORK;
 .t.section "Summary";
 -1 "RESULT pass=",string[.t.pass]," fail=",string[.t.fail]," skip=",string .t.skip;

@@ -46,10 +46,13 @@ validation work before dispatch. There are no new processes or settings.
 
 `scripts/hooks.sh` attaches `src/gw-ext.q` to the GW (`RA_EXT_GW`). At the GW's extension
 point it loads the schema files (checked against the catalog), `src/api.q` and
-`src/api-cmp.q`, and runs `.api.init[]`. `.api.validateTarget` accepts whatever
-`.kxgw.targets` holds, so tiers and targets added by other components are accepted
-automatically; `.api.query` on `all` fans out only over the tiers the catalog places the
-table on.
+`src/api-cmp.q`, runs `.api.init[]`, and registers `.api.query`, `.api.qsql`, `.api.meta` and
+`.api.compareWindows` as gateway entry points (`.kxgw.addEntryPoint`, core 1.2.0).
+`.api.validateTarget` accepts whatever `.kxgw.targets` holds, so tiers and targets added by
+other components are accepted automatically; `.api.query` on `all` fans out only over the tiers
+the catalog places the table on. `.api.tables` lists the queryable tables: every catalog
+placement except the staging tables (`.catalog.staging[]`), so `energyRaw` is not advertised
+and `.api.meta` / `.api.query` on it answer "Unknown table".
 
 ```bash
 ./core/scripts/startup.sh -e .env -c query-api
@@ -92,9 +95,12 @@ Validation failures signal; over IPC the caller receives the message as an error
 
 ## Composed with
 
-- **query-scaling**: no change. `.api.*` ends in `.kxgw.query`, whose dispatch the router
-  component replaces; the deferred response is owned by the gateway as before. The
-  `--scaled` run of this component's test proves it.
+- **query-scaling**: a direct call of `.api.query`, `.api.qsql`, `.api.meta` or
+  `.api.compareWindows` is suspended and run on a worker, because the four are registered
+  entry points; the deferred response is owned by the gateway as before. A client lambda that
+  computes on one of their results runs synchronously on the gateway instead (correct, with a
+  warning in the GW log). The `--scaled` run of this component's test proves it: 60/60 on
+  2026-11-05, and the GW log of that run carried no "Synchronous .kxgw.query" warning.
 - **intraday-writedown**: `all` fans out over `rdb`, `idb` and `hdb` with the `date` predicate
   kept only on `hdb`.
 - **dual-mode**: registers `.api.searchVec`, `.api.searchTokens`, `.api.listIndexes` and its

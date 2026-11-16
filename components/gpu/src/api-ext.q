@@ -36,8 +36,9 @@ if[not `searchVec in key `.api; .ra.fatal["gpu api-ext.q needs the dual-mode com
 // @desc Backend-aware ROUTING (not execution): the GPU index name selects the GPU target
 .api.searchTargetFor:{[params] $[.api.cuvsIndexName~params`index; `searchVecGpu; `searchVec]};
 
-// Core synchronous dispatch: the hdb tier's HDB is the designated GPU server (query-scaling's
-// dispatch routes the same target through the router instead)
-.kxgw.addTarget[`searchVecGpu; {[p] .kxgw.i.one[`hdb; (`.hdb.search; p)]}];
+// ROUTED target: under the core's synchronous dispatch the hdb tier's HDB is the designated GPU
+// server; under query-scaling the GW skips this handler and the router places the target on a
+// cuvsCapable worker, whose executor is .qp.handlers[`searchVecGpu] in src/qp-ext.q
+.kxgw.addRoutedTarget[`searchVecGpu; {[p] .kxgw.i.one[`hdb; (`.hdb.search; p)]}];
 
 .log.info["gpu: GPU search routing installed — index ",string[.api.cuvsIndexName]," -> target searchVecGpu"];

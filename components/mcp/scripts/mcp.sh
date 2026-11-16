@@ -11,6 +11,14 @@
 #   EMBED_MODEL/EMBED_DIMS/EMBED_QUERY_PREFIX/EMBED_DEVICE, HF_HUB_OFFLINE, TRANSFORMERS_OFFLINE
 # The server runs from components/mcp/kdb-x-mcp-server with uv (`uv sync` once to create its
 # .venv, gitignored). Pid file and log live in PROCESS_LOG_DIR (MCP.pid, MCP_<timestamp>.log).
+#
+# Scope. stop and status act on THIS stack's server only: the pid in this stack's pid file
+# ($PROCESS_LOG_DIR/MCP.pid), or — when the pid file is missing or stale — the process listening
+# on this stack's MCP_PORT, and only if that process is this user's and runs this checkout's
+# server binary. There is no pattern kill: several stacks run from one checkout (different -e
+# files, different MCP_PORT and PROCESS_LOG_DIR) and a `pgrep -f .venv/bin/mcp-server` would
+# match every one of them. The stdio transport has no port, so there the pid file is the only
+# handle.
 set -uo pipefail
 # shellcheck disable=SC1091
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../../core/scripts/lib/launch.sh"
@@ -37,18 +45,51 @@ ra_env_compose "$ENV_FILE"       # re-source so the attached components' envs ar
 . "$RA_HOME/components/mcp/component.env"
 
 SERVER_DIR="$RA_HOME/components/mcp/kdb-x-mcp-server"
+SERVER_BIN="$SERVER_DIR/.venv/bin/mcp-server"
 LOG_DIR="${PROCESS_LOG_DIR:-$RA_HOME/app/proclogs}"
 mkdir -p "$LOG_DIR"
 PIDFILE="$LOG_DIR/MCP.pid"
 UV="${MCP_UV:-uv}"
 
-# The pid file alone is not proof: a recycled pid must also be OUR server binary
+# Is PID this user's process running THIS checkout's server binary? (a pid file can hold a
+# recycled pid; a port can be held by anything)
+is_ours() {
+  local pid=$1
+  [ -n "$pid" ] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  [ "$(ps -o uid= -p "$pid" 2>/dev/null | tr -d ' ')" = "$(id -u)" ] || return 1
+  case " $(ps -o args= -p "$pid" 2>/dev/null) " in *"$SERVER_BIN"*) return 0 ;; *) return 1 ;; esac
+}
+
+# The pid file alone is not proof: the pid must also be our server
 is_running() {
   local pid
   [ -f "$PIDFILE" ] || return 1
   pid=$(cat "$PIDFILE" 2>/dev/null) || return 1
-  kill -0 "$pid" 2>/dev/null || return 1
-  case " $(ps -o args= -p "$pid" 2>/dev/null) " in *"$SERVER_DIR/.venv/bin/mcp-server"*) return 0 ;; *) return 1 ;; esac
+  is_ours "$pid"
+}
+
+# The pid listening on this stack's MCP_PORT (HTTP transport only; stdio has no listener).
+# lsof on macOS and most Linux hosts, ss where lsof is absent. Prints nothing when no one listens.
+port_pid() {
+  [ "${MCP_TRANSPORT:-streamable-http}" = "streamable-http" ] || return 1
+  local pid=""
+  if command -v lsof >/dev/null 2>&1; then
+    pid=$(lsof -nP -iTCP:"$MCP_PORT" -sTCP:LISTEN -t 2>/dev/null | head -1)
+  elif command -v ss >/dev/null 2>&1; then
+    pid=$(ss -ltnpH "sport = :$MCP_PORT" 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1)
+  fi
+  [ -n "$pid" ] || return 1
+  echo "$pid"
+}
+
+# Resolve this stack's server: the pid file first, else the listener on MCP_PORT when it is
+# ours. Prints "<pid> <how>" (how: pidfile | port) or nothing.
+find_server() {
+  local pid
+  if is_running; then echo "$(cat "$PIDFILE") pidfile"; return 0; fi
+  if pid=$(port_pid) && is_ours "$pid"; then echo "$pid port"; return 0; fi
+  return 1
 }
 
 # Export the server's settings into the CURRENT shell (called inside the launch subshell only).
@@ -69,10 +110,16 @@ server_env() {
 }
 
 start() {
-  if is_running; then echo "MCP already running (pid $(cat "$PIDFILE"))"; return 0; fi
+  local found
+  if found=$(find_server); then
+    echo "MCP already running (pid ${found%% *}) on ${MCP_HOST}:${MCP_PORT}"
+    # a server found through its port has no (valid) pid file: adopt it so stop/status are direct
+    [ "${found##* }" = "port" ] && echo "${found%% *}" > "$PIDFILE"
+    return 0
+  fi
   [ -d "$SERVER_DIR" ] || { echo "ERROR: MCP server directory not found: $SERVER_DIR" >&2; return 1; }
   command -v "$UV" >/dev/null 2>&1 || { echo "ERROR: uv not found (MCP_UV=$UV); install uv to run the MCP server" >&2; return 1; }
-  if [ ! -x "$SERVER_DIR/.venv/bin/mcp-server" ]; then
+  if [ ! -x "$SERVER_BIN" ]; then
     echo "Creating the MCP server venv (uv sync, first start only)..."
     ( cd "$SERVER_DIR" && "$UV" sync --frozen --no-dev ) || { echo "ERROR: uv sync failed" >&2; return 1; }
   fi
@@ -80,7 +127,7 @@ start() {
   # The subshell exec's into the server, so $! is the server's pid and ALL of its descriptors
   # point at the log/devnull: nothing inherits a caller's pipe (a leaked write end would keep
   # `startup.sh | ...` waiting for EOF forever). nohup makes it survive the caller's terminal.
-  ( cd "$SERVER_DIR" && server_env && exec nohup "$SERVER_DIR/.venv/bin/mcp-server" ) >> "$log" 2>&1 < /dev/null &
+  ( cd "$SERVER_DIR" && server_env && exec nohup "$SERVER_BIN" ) >> "$log" 2>&1 < /dev/null &
   echo $! > "$PIDFILE"
   sleep 1
   if is_running; then
@@ -93,29 +140,41 @@ start() {
   fi
 }
 
+# Stop this stack's server only (see "Scope" above). A listener on MCP_PORT that is not our
+# server is reported and left alone.
 stop() {
-  local stopped=0 pid
-  if is_running; then
-    pid=$(cat "$PIDFILE")
+  local found pid how i
+  if found=$(find_server); then
+    pid=${found%% *}; how=${found##* }
+    [ "$how" = "port" ] && echo "MCP pid file missing or stale; stopping the server on port ${MCP_PORT} (pid $pid)"
     if kill "$pid" 2>/dev/null; then
-      stopped=1
-      local i=0
+      i=0
       while [ "$i" -lt 20 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.25; i=$((i+1)); done
       kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
     fi
+    rm -f "$PIDFILE"
+    echo "MCP stopped"
+    return 0
   fi
   rm -f "$PIDFILE"
-  # a server started outside the pid file from THIS checkout's venv
-  for pid in $(pgrep -u "$(id -un)" -f -- "$SERVER_DIR/.venv/bin/mcp-server" 2>/dev/null); do
-    kill "$pid" 2>/dev/null && stopped=1
-  done
-  [ "$stopped" -eq 1 ] && echo "MCP stopped" || echo "MCP not running"
+  if pid=$(port_pid); then
+    echo "MCP not running (port ${MCP_PORT} is held by pid $pid, which is not this checkout's MCP server — left alone)"
+  else
+    echo "MCP not running"
+  fi
 }
 
 status() {
-  if is_running; then echo "MCP running (pid $(cat "$PIDFILE")) on ${MCP_HOST}:${MCP_PORT}"
-  elif pgrep -u "$(id -un)" -f -- "$SERVER_DIR/.venv/bin/mcp-server" >/dev/null 2>&1; then echo "MCP running (no pid file)"
-  else echo "MCP not running"; return 1; fi
+  local found pid
+  if found=$(find_server); then
+    pid=${found%% *}
+    if [ "${found##* }" = "pidfile" ]; then echo "MCP running (pid $pid) on ${MCP_HOST}:${MCP_PORT}"
+    else echo "MCP running (pid $pid on port ${MCP_PORT}, no pid file)"; fi
+    return 0
+  fi
+  if pid=$(port_pid); then echo "MCP not running (port ${MCP_PORT} is held by pid $pid, not this checkout's MCP server)"
+  else echo "MCP not running"; fi
+  return 1
 }
 
 case "$ACTION" in

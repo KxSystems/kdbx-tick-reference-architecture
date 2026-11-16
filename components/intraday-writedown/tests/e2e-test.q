@@ -27,6 +27,7 @@ FH_PORT: "I"$first CLI_ARGS[`fhPort];
 IDB_PORT:"I"$getenv`IDB_PORT;
 CRDB_PORT:"I"$getenv`CHAINED_RDB_PORT;
 IDB_DIR:getenv`IDB_DIR;
+HDB_DIR:getenv`HDB_DIR;
 envArg:$[`envFile in key CLI_ARGS; " -e ",first CLI_ARGS`envFile; ""];
 if[any null (IDB_PORT;CRDB_PORT); -2 "IDB_PORT and CHAINED_RDB_PORT must be set in the environment"; exit 2];
 
@@ -104,6 +105,13 @@ system .ra.core,"/scripts/restart.sh CHAINED_RDB",envArg; system "sleep 3"; gwh 
 
 // ── Phase 6: EOD ─────────────────────────────────────────────────────────
 .t.section "Phase 6: EOD merges both tiers";
+// A partition another writer created with ONE table (B1, merge path). The writedown RDB flushes
+// every minute through .Q.en, so the sym file is not touched here: the empty sym column is
+// enumerated against the domain already on disk and written as is.
+FD:2021.06.01;
+sym:get ` sv hsym[`$HDB_DIR],`sym;
+(` sv hsym[`$HDB_DIR],(`$string FD),`energy,`) set update sym:`sym$sym from .t.q[`rdb; "0#energy"];
+.t.check["foreign one-table partition in place before EOD"; {not ()~x}; key ` sv hsym[`$HDB_DIR],(`$string FD),`energy];
 closingCounts:(.t.counts`rdb)+.t.counts`idb;
 closingTotal:(.t.q[`rdb; "first exec consumption from select sum consumption from energy"])+.t.q[`idb; "first exec consumption from select sum consumption from energy"];
 oldLog:tph ".u.L";
@@ -118,6 +126,10 @@ hdbCounts:.t.counts`hdb;
 .t.check["staging dir cleared"; {0=count x}; @[key; hsym `$IDB_DIR,"/today"; {()}]];
 .t.check["watermark removed"; {()~x}; key hsym `$IDB_DIR,"/.watermark"];
 .t.check["HDB energy has exactly one date column"; {1=sum `date=x}; .t.q[`hdb; "cols energy"]];
+.t.check["EOD merge filled the foreign partition: count weather on hdb answers (B1)"; {-7h=type x}; .t.q[`hdb; "count weather"]];
+.t.check["the foreign date answers for the tables the merge never wrote there (empty, no error)"; {all 0=x};
+    {.t.q[`hdb; "count select from ",string[x]," where date=",string FD]} each `weather`weatherHeatIndex];
+.t.check["empty stubs written on disk for the foreign date"; {all x}; {not ()~key ` sv hsym[`$HDB_DIR],(`$string FD),x} each `weather`weatherHeatIndex];
 
 // ── Phase 7: REST suite ──────────────────────────────────────────────────
 .t.section "Phase 7: rest-test.q with -tiers";

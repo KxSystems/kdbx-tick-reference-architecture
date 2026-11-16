@@ -14,7 +14,9 @@
 // EOD flow (.rdb.eod, called by the core's .u.end):
 //   1. flush the remaining in-memory rows as the final int-partition
 //   2. merge every int-partition under <IDB_DIR>/today/ into a sorted `p#sym date partition
-//   3. clear the staging dir and the watermark, signal every HDB peer and the IDB to reload
+//   3. clear the staging dir and the watermark; .rdb.fillPartitions so every date partition
+//      carries every partitioned table (empty stubs for tables with no rows today and for
+//      tables other writers hold on other dates); signal every HDB peer and the IDB to reload
 //
 // Extra CLI args: -idbDir <dir> -idbPort <port> [-idbHost <host>] -flushIntvMin <minutes>
 
@@ -119,6 +121,10 @@ MAIN_FLAG:1b;
         system"rm -rf ",1_string .rdb.tmp;
         ];
     @[{system "rm -f ",1_string .rdb.watermarkFile};(::);{[e]}];
+    // Every partition must carry every partitioned table (the HDB takes its table list from the
+    // latest one): write empty stubs for the tables this merge skipped (nothing flushed today)
+    // and for tables other writers hold on other dates, BEFORE the reload below exposes the day.
+    @[{.rdb.fillPartitions x}; .rdb.hdb; {.log.error["EOD: partition fill failed (HDB queries may error until .Q.chk runs): ",x]}];
     // Reload the HDB and every peer, then the IDB (staging is gone, so it loads empty)
     @[;"system \"l .\"";{[e] .log.warn["HDB reload after EOD failed: ",e]}] each .tls.dial'[.rdb.hdbHosts; CLI_ARGS[`hdbPort]];
     .rdb.sigIDB[];
@@ -129,8 +135,13 @@ MAIN_FLAG:1b;
 // After every replay drop everything already persisted so the next flush only writes new rows
 .rdb.hooks.afterReplay[`watermark]:{[] .rdb.applyWatermark[]};
 
-// Flush on the housekeeping timer, which runs every flushIntv minutes in this role
-.timer.funcs[`rdbFlush]:{[] .rdb.flush[]};
+// Flush on the housekeeping timer, which runs every flushIntv minutes in this role. The entry
+// rate-limits itself to one flush per interval (1 s of tick jitter allowed) so a faster timer —
+// the core lowers \t to TP_RECONNECT_MS while the TP is unreachable — does not fragment the
+// staging dir into one tiny int-partition per tick.
+.rdb.lastFlushTick:0Np;
+.rdb.i.flushDue:{[now] (null .rdb.lastFlushTick) or now >= .rdb.lastFlushTick + (.rdb.flushIntv*0D00:01) - 0D00:00:01};
+.timer.funcs[`rdbFlush]:{[] if[.rdb.i.flushDue .z.p; .rdb.lastFlushTick:.z.p; .rdb.flush[]]};
 system"t ",string `long$.rdb.flushIntv * 60000;
 
 .log.info[("Writedown role | flush every [%d] min | staging=[%s] | IDB=[%s]"; .rdb.flushIntv; string .rdb.tmp; string .rdb.idb)];

@@ -14,7 +14,9 @@
 //   Phase 5  — runtime scaling: scale.sh up 1 -> third worker registered and the leader's EOD
 //              reload list widened; scale.sh down 1
 //   Phase 6  — end of day through the leader reaches every worker HDB
-//   Phase 7  — leader failover: killing the leader RDB promotes a follower (MAIN_FLAG)
+//   Phase 7  — leader failover: killing the leader RDB promotes a follower (MAIN_FLAG);
+//              restart.sh RDB rejoins as a follower (one leader), and the next end of day is
+//              saved once and reaches the core HDB and every worker HDB
 //
 // Usage (from project root, env from the harness):
 //   q components/query-scaling/tests/e2e-test.q -gwPort P -tpPort P -fhPort P -rtePort P -procName e2e [-envFile /abs/path]
@@ -158,7 +160,31 @@ ph:hopen `$"::",string rdbPort "J"$-1#string promoted;
 .t.check["promoted follower has MAIN_FLAG set"; {x}; ph "MAIN_FLAG"];
 hclose ph;
 .t.restart"RDB"; system "sleep 2";
-.t.check["restarted leader re-registers (note: promoted follower keeps MAIN_FLAG; see README)"; {`RDB in exec procName from x}; select from 0!tph ".u.RDB_CONNECTIONS" where alive];
+.t.check["restarted -role leader RDB re-registers"; {`RDB in exec procName from x}; select from 0!tph ".u.RDB_CONNECTIONS" where alive];
+// B3: the TP registry is authoritative — the restarted RDB rejoins as a follower, the promoted
+// RDB keeps the role, and the next end of day is saved once and reloads every HDB
+alive:select from 0!tph ".u.RDB_CONNECTIONS" where alive;
+.t.check["exactly one alive leader after restart.sh RDB"; {1=sum x`leader}; alive];
+/ the promoted follower is the first alive candidate in handle order (RDB_0 or RDB_1, whichever
+/ connected to the TP first), so the check names it rather than assuming RDB_0
+.t.check["the promoted follower is still the only leader"; {(promoted in `RDB_0`RDB_1) and (enlist promoted)~exec procName from x where leader}; alive];
+.t.check["restarted RDB is registered as a follower"; {not any exec leader from x where procName=`RDB}; alive];
+rc:hopen `$"::",string LEADER_PORT; r0:hopen `$"::",string rdbPort 0; r1:hopen `$"::",string rdbPort 1;
+rdbs:(rc;r0;r1);
+.t.check["MAIN_FLAG matches the registry: restarted RDB 0b, only the promoted follower 1b"; {x~(`RDB`RDB_0`RDB_1)=promoted}; {x "MAIN_FLAG"} each rdbs];
+hdbBefore:.t.cnt`hdb;
+fhh "system\"t 1000\""; .t.waitFor[{all 0<{x "count energy"} each rdbs}; 15];
+fhh "system\"t 0\";neg[TP_H][];TP_H \"::\""; system "sleep 1";
+.t.check["every RDB holds the same new rows before the second EOD"; {x}; .t.waitFor[{(1=count distinct c) and 0<first c:{x "count energy"} each rdbs}; 10]];
+closing2:rc "count energy";
+tph ".u.endofday[]"; system "sleep 4";
+hc:hopen `$"::",getenv`HDB_PORT; h0:hopen `$"::",string hdbPort 0; h1:hopen `$"::",string hdbPort 1;
+.t.check["core HDB, HDB_0 and HDB_1 all hold the new count after EOD"; {x}; .t.waitFor[{all (hdbBefore+closing2)={x "count energy"} each (hc;h0;h1)}; 10]];
+.t.check["rdb count is 0 on every RDB after EOD"; {all 0=x}; {x "count energy"} each rdbs];
+.t.check["repeated hdb-tier counts agree (no stale HDB in rotation)"; {(1=count distinct x) and (hdbBefore+closing2)=first x}; .t.cnt each 6#`hdb];
+.t.check["no RDB recorded a failed end-of-day save (.rdb.eodFailed null)"; {all null x}; {x ".rdb.eodFailed"} each rdbs];
+.t.check["no RDB log has END OF DAY SAVE FAILED"; {0=count x}; system "grep -l 'END OF DAY SAVE FAILED' ",getenv[`PROCESS_LOG_DIR],"/RDB*.log 2>/dev/null; true"];
+hclose each rdbs,(hc;h0;h1);
 
 fhh (system;"t ",string originalTimer);
 system "rm -rf ",tmpDir;
