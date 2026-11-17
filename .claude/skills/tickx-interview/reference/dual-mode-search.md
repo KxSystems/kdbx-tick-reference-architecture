@@ -27,7 +27,8 @@ separate vector tables?**
   / `sym` and a post-search `where`) → the shipped roles as-is, `SEARCH_PARAM_MODE=permissive`
   (default): a client with only a vector gets `table=vectors`, `index=hnsw0`.
 - Several corpora that must be separate tables → `SEARCH_PARAM_MODE=strict` (every call names
-  `table` and `index`; omission → `Missing required param: table|index`) and explicit role names
+  `table` and `index`; omission → `` `error`msg!("Missing required param: table|index";"") ``
+  returned by the entry point, never a signal) and explicit role names
   in `config/catalog.q`: `.catalog.roles[`vectors]:`<table>` / `.catalog.roles[`content]:`<table>`
   set before `catalog-ext.q` runs, with a schema file defining tables of those names on
   `SCHEMA_DIR`. **Open item to record:** `hdb-ext.q` builds one index set per `.dm.vectors`

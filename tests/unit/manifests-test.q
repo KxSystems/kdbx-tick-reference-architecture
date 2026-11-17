@@ -73,8 +73,22 @@ check:{[n]
 check each names;
 
 .ut.feature "cross-component";
-.ut.skip["every manifest is loadable q (\\l components/<name>/component.q)"; "runtime finding M1 (reports/2026-10-30-contract-unit.md): hyphenated names are bare symbol literals, which q parses as a subtraction; only sed/Python readers work today"];
-.ut.err["(M1 repro) loading components/batch-ingest/component.q with \\l signals"; {system"l ",compDir,"/batch-ingest/component.q"}; "ingest"];
+// M1 (decided: D1 option (a) in reports/2026-11-04-unit-findings-requirements.md): the manifests
+// stay sed/Python-readable DATA and the template documents that they are not loadable q — a
+// hyphenated name is a bare symbol literal that q parses as a subtraction. The three readers
+// (launch.sh's ra_manifest_field, tests/test_components.py, this suite's `manifest`) parse every
+// manifest; \l is not one of them, and that is asserted as the documented behaviour, not pinned
+// as a gap.
+.ut.err["(M1, by decision) a manifest is data, not loadable q: \\l on batch-ingest's signals"; {system"l ",compDir,"/batch-ingest/component.q"}; "ingest"];
+.ut.true["(M1) the template says so (not loadable q, never \\l)"; {ls:read0 hsym `$compDir,"/_template/component.q"; (any ls like "*not loadable q*") and any ls like "*Never `\\l` a manifest*"}];
+// ra_manifest_field as the launcher runs it (sourced launch.sh), one field of one manifest; the
+// field's words come back on system's stdout (a `> file` redirect inside system is not reliable)
+sedField:{[n;f]
+    r:system"RA_HOME=",.ut.home," bash -c '. \"$RA_HOME/core/scripts/lib/launch.sh\"; ra_manifest_field ",n," ",string[f],"' 2>/dev/null";
+    s:$[0=count r; ""; trim first r];
+    $[0=count s; `symbol$(); `$" " vs s]};
+.ut.match["(M1) the launcher's sed reader agrees with this suite on every manifest's name"; {{(sedField[x;`name]; (),(manifest x)`name)} each names}; {2#enlist (),(manifest x)`name} each names];
+.ut.match["(M1) ...and on every manifest's requires"; {{(sedField[x;`requires]; (),(manifest x)`requires)} each names}; {2#enlist (),(manifest x)`requires} each names];
 .ut.match["(M1) the hyphen rewrite the suite applies"; {fixSyms "enlist `query-api"}; "enlist (`$\"query-api\")"];
 .ut.match["(M1) consecutive symbols are joined with a comma"; {value fixSyms "`query-api`batch-ingest"}; `$("query-api";"batch-ingest")];
 .ut.match["(M1) symbol lists without hyphens evaluate unchanged"; {value fixSyms "`IDB`CHAINED_RDB"}; `IDB`CHAINED_RDB];

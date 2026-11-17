@@ -187,12 +187,12 @@ class McpServer:
 
                 # check if KDB-X version supports loading AI libs as a module
                 if kdb_type == "KDB-X" and version.parse(kdb_version) < version.parse("0.1.2"):
-                    self.logger.warning("KDB-X AI Libs check: NOT AVAILABLE - AI-powered tools (similarity_search, hybrid_search) will be disabled.")
+                    self.logger.warning("KDB-X AI Libs check: NOT AVAILABLE - AI-powered tools (kdbx_similarity_search, kdbx_raw_hybrid_search) will be disabled.")
                     self.logger.warning(f"To use AI tools, you need at least KDB-X version '0.1.2'. Your version is '{kdb_version}'. Please update to the latest KDB-X version.")
                 elif kdb_type == "KDB+":
-                    self.logger.warning("KDB-X AI Libs check: NOT AVAILABLE - AI-powered tools (similarity_search, hybrid_search) are only available in KDB-X.")
+                    self.logger.warning("KDB-X AI Libs check: NOT AVAILABLE - AI-powered tools (kdbx_similarity_search, kdbx_raw_hybrid_search) are only available in KDB-X.")
                 else:
-                    self.logger.warning("KDB-X AI Libs check: NOT LOADED - AI-powered tools (similarity_search, hybrid_search) will be disabled.")
+                    self.logger.warning("KDB-X AI Libs check: NOT LOADED - AI-powered tools (kdbx_similarity_search, kdbx_raw_hybrid_search) will be disabled.")
                     self.logger.warning(r"To enable AI tools, load the KDB-X AI libraries by running: .ai:use`kx.ai in your KDB-X Session and then restart the MCP server")
             else:
                 self.logger.info("KDB-X AI Libs check: SUCCESS - AI Libs are loaded, AI tools will be available")

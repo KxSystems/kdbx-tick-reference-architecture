@@ -21,14 +21,15 @@ if[not `searchVec in key `.api; .ra.fatal["gpu api-ext.q needs the dual-mode com
     sp:params`searchParams;
     spk:$[11h=type key sp; key sp; `$key sp];
     unknown:spk except .api.cuvsSearchParamKeys;
-    if[count unknown; '"Unknown searchParams key(s): ",(" " sv string unknown)," — allowed: "," " sv string .api.cuvsSearchParamKeys];
+    // plain ASCII in the messages: they travel through the MCP server
+    if[count unknown; '"Unknown searchParams key(s): ",(" " sv string unknown)," - allowed: "," " sv string .api.cuvsSearchParamKeys];
     sp:spk!value sp;
     if[`algo in spk;
         if[10h=type sp`algo; sp[`algo]:`$sp`algo];
-        if[not (sp`algo) in .api.cuvsSearchAlgoEnum; '"Invalid searchParams`algo — allowed: "," " sv string .api.cuvsSearchAlgoEnum]];
+        if[not (sp`algo) in .api.cuvsSearchAlgoEnum; '"Invalid searchParams`algo - allowed: "," " sv string .api.cuvsSearchAlgoEnum]];
     if[`hashmap_mode in spk;
         if[10h=type sp`hashmap_mode; sp[`hashmap_mode]:`$sp`hashmap_mode];
-        if[not (sp`hashmap_mode) in .api.cuvsHashmapModeEnum; '"Invalid searchParams`hashmap_mode — allowed: "," " sv string .api.cuvsHashmapModeEnum]];
+        if[not (sp`hashmap_mode) in .api.cuvsHashmapModeEnum; '"Invalid searchParams`hashmap_mode - allowed: "," " sv string .api.cuvsHashmapModeEnum]];
     params[`searchParams]:sp;
     params
  };

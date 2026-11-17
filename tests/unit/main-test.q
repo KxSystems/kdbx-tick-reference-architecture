@@ -11,7 +11,10 @@
 setenv[`RA_HOME; .ut.home];
 setenv[`CATALOG_FILE; .ut.home,"/tests/unit/fixtures/catalog.q"];
 setenv[`RA_EXT_ALL; ""]; setenv[`RA_EXT_UT_MAIN; ""];
-tmp:.ut.tmpdir[];
+// q truncates signalled text at 254 chars, and the fatal messages end in a path plus the part asserted:
+// keep the scratch dir short (pid-scoped, removed at the end) so the result doesn't depend on the checkout depth.
+tmp:"/tmp/utm",string .z.i; system"rm -rf ",tmp; system"mkdir -p ",tmp;
 LOADED:@[{system"l ",.ut.home,"/core/utils/main.q"; 1b}; ::; {LOADERR::x; 0b}];
 if[not LOADED; .ut.skip["main.q did not load (kx.log missing?)"; "main.q load failed: ",LOADERR]];
 if[LOADED; system"l ",.ut.home,"/tests/unit/fixtures/main-cases.q"];
+system"rm -rf ",tmp;

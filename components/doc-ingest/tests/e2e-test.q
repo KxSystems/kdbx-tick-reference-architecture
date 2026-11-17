@@ -13,6 +13,8 @@
 //   Phase 4  — wire parity: the PyKX client script (how the NVIDIA blueprint talks to a KDB-X
 //              target) when a Python with pykx is available
 //   Phase 5  — lifecycle: restart.sh INGEST comes back with the persisted collection catalogue
+//   Phase 5b — a persisted catalogue the listener cannot load makes it read-only: registrations
+//              stay in memory and the file is never overwritten; restoring the file recovers
 //   Phase 6  — (scaled runs) the refresh fanned out: a worker HDB serves today's rows
 //
 // Usage: q components/doc-ingest/tests/e2e-test.q -gwPort P -tpPort P -fhPort P -rtePort P -procName e2e [-envFile ...]
@@ -42,9 +44,9 @@ dims:"J"$getenv`EMBED_DIMS;
 ok:{[r] 0=first r};
 .t.q:{[target;query] gwh (`.kxgw.query; target; query)};
 .t.call:{[fn;arg] @[gwh; (fn; arg); {`error`msg!(x;"")}]};
-.t.waitFor:{[pred;secs] i:0; while[(i<secs*2) and not 1b~@[pred;::;{0b}]; system "sleep 0.5"; i+:1]; i<secs*2};
-.t.hdbCount:{[t] .t.q[`hdb; "count select from ",string[t]," where date=.z.d, sourceType=`doc"]};
-.t.vecCount:{[] .t.q[`hdb; "count select from vectors where date=.z.d, sym=`embed"]};
+.t.waitFor:{[pred;secs] dl:.z.p+`timespan$1e9*secs; while[not ok:1b~@[pred;::;{0b}]; if[.z.p>dl; :0b]; system "sleep 0.5"]; ok};   / wall-clock deadline, not an iteration count
+.t.hdbCount:{[t] .t.q[`hdb; "count select from ",string[t]," where date=.z.D, sourceType=`doc"]};
+.t.vecCount:{[] .t.q[`hdb; "count select from vectors where date=.z.D, sym=`embed"]};
 err:{[call] @[{ih x}; call; {x}]};
 oneHot:{[dims;i] "e"$i=til dims};
 
@@ -113,8 +115,8 @@ rs2:ih (`.rag.search;coll;q1;30;());
 .t.section "Phase 3: partitions and index refresh";
 .t.check["content partition for today holds the 3 doc rows"; {x=3}; .t.hdbCount[`content]];
 .t.check["vectors partition for today holds the 3 chunks"; {x=3}; .t.vecCount[]];
-.t.check["content.vectorID backfilled on every doc row"; {x=3}; .t.q[`hdb; "count select from content where date=.z.d, sourceType=`doc, 0<count each vectorID"]];
-.t.check["dense vectors carry EMBED_DIMS entries"; {all x=dims}; .t.q[`hdb; "exec distinct count each denseVector from select denseVector from vectors where date=.z.d, sym=`embed"]];
+.t.check["content.vectorID backfilled on every doc row"; {x=3}; .t.q[`hdb; "count select from content where date=.z.D, sourceType=`doc, 0<count each vectorID"]];
+.t.check["dense vectors carry EMBED_DIMS entries"; {all x=dims}; .t.q[`hdb; "exec distinct count each denseVector from select denseVector from vectors where date=.z.D, sym=`embed"]];
 .t.check["the writer HDB appended the chunks to hnsw0 (incremental)"; {x};
     .t.waitFor[{3<=$[SCALED; "J"$first exec dims from .t.call[`.api.listIndexes;()!()] where index=`hnsw0; hdbh "count .hdb.aiu.indexedIDs"]}; 30] or SCALED];
 svr:.t.call[`.api.searchVec; `vector`n!(q1; 3)];
@@ -123,9 +125,9 @@ svr:.t.call[`.api.searchVec; `vector`n!(q1; 3)];
 idx:.t.call[`.api.listIndexes; ()!()];
 .t.check[".api.listIndexes shows hnsw0"; {(98h=type x) and `hnsw0 in x`index}; idx];
 if[not .t.skipIf[not tok; "BM25: token bags written and the chunk retrieves itself through .api.searchTokens (tokenizer disabled)"];
-    bags:.t.q[`hdb; "exec count each tokens from select tokens from vectors where date=.z.d, sym=`embed"];
+    bags:.t.q[`hdb; "exec count each tokens from select tokens from vectors where date=.z.D, sym=`embed"];
     .t.check["token bags present on every ingested chunk"; {all x>0}; bags];
-    bag:.t.q[`hdb; "exec first tokens from select tokens from vectors where date=.z.d, vectorID like \"",string[id2],"\""];
+    bag:.t.q[`hdb; "exec first tokens from select tokens from vectors where date=.z.D, vectorID like \"",string[id2],"\""];
     st:.t.call[`.api.searchTokens; `tokens`n!(bag; 3)];
     .t.check["searchTokens returns vectorID/date/score rows"; {(98h=type x) and all `vectorID`date`score in cols x}; st];
     .t.check["BM25 ranks the id2 chunk first"; {x~string id2}; first st`vectorID];
@@ -146,11 +148,39 @@ if[not .t.skipIf[not havePykx; "ingest-parity.py (no Python with pykx: set INGES
 
 // ── Phase 5: lifecycle ───────────────────────────────────────────────────
 .t.section "Phase 5: restart keeps the collection catalogue";
+pid0:ih ".z.i";
 hclose ih;
 system .ra.core,"/scripts/restart.sh INGEST",envArg;
 .t.check["INGEST back after restart.sh within 60s"; {x}; .t.waitFor[{`pong~(ih::hopen `$"::",string INGEST_PORT) (`.rag.ping;`)}; 60]];
+// without this the phase passes vacuously when restart.sh finds nothing to kill (the new
+// process fails to bind and the old one keeps answering)
+.t.check["the listener is a new process (restart.sh killed the old one)"; {not x~pid0}; ih ".z.i"];
 .t.check["collection catalogue persisted across the restart"; {(`$coll) in x}; ih (`.rag.listCollections;`)];
 .t.check["search still answers after the restart"; {uid in x`ids}; ih (`.rag.search;coll;q1;30;())];
+
+// ── Phase 5b: a catalogue that fails to load is kept, never overwritten ──
+// The persisted file is replaced by text q cannot read; the restarted listener must come up
+// read-only, keep serving registrations from memory, and leave the file alone when it saves.
+.t.section "Phase 5b: an unreadable catalogue is kept, not overwritten";
+catFile:getenv[`HDB_DIR],"/ingestState/collections";
+catBak:catFile,".e2e-bak";
+junk:enlist "junk written by the doc-ingest e2e suite";
+.t.check["the persisted catalogue file exists"; {not ()~key x}; hsym `$catFile];
+system "cp ",catFile," ",catBak;
+(hsym `$catFile) 0: junk;
+hclose ih;
+system .ra.core,"/scripts/restart.sh INGEST",envArg;
+.t.check["INGEST back after the restart with the corrupt catalogue"; {x}; .t.waitFor[{`pong~(ih::hopen `$"::",string INGEST_PORT) (`.rag.ping;`)}; 60]];
+.t.check["the catalogue is read-only for this run"; {1b~x}; ih ".ingest.catalogueReadOnly"];
+.t.check["nothing was loaded (no collection listed)"; {0=count x}; ih (`.rag.listCollections;`)];
+.t.check["createCollection still registers in memory"; {`hnsw~x}; ih (`.rag.createCollection; coll; dims; (); "hnsw"; "CS")];
+.t.check["the corrupt file was NOT overwritten by that save"; {x~junk}; read0 hsym `$catFile];
+.t.check["search still answers (the collection is served from memory)"; {uid in x`ids}; ih (`.rag.search;coll;q1;30;())];
+system "mv ",catBak," ",catFile;
+hclose ih;
+system .ra.core,"/scripts/restart.sh INGEST",envArg;
+.t.check["INGEST back after the catalogue was restored"; {x}; .t.waitFor[{`pong~(ih::hopen `$"::",string INGEST_PORT) (`.rag.ping;`)}; 60]];
+.t.check["the restored catalogue loads and is writable again"; {x~(1b;0b)}; ((`$coll) in ih (`.rag.listCollections;`); ih ".ingest.catalogueReadOnly")];
 
 // ── Phase 6: scaled fan-out ──────────────────────────────────────────────
 if[SCALED;

@@ -19,7 +19,7 @@ PY
 run_dir=$(mktemp -d "${TMPDIR:-/tmp}/rte-${level}.XXXXXX")
 config=$run_dir/env
 cat > "$config" <<CONFIG
-. "$(pwd)/samples/sample_env"
+. "$(pwd -P)/samples/sample_env"
 export TPLOG_DIR="$run_dir/tplogs"
 export HDB_DIR="$run_dir/hdb"
 export IDB_DIR="$run_dir/idb"

@@ -10,7 +10,7 @@ sampleDataDir:getenv `SAMPLE_DATA;
 .fh.parse.energy:{[csvFile]
     raw:("IDTF";enlist ",") 0: `$(sampleDataDir,"/structured/",csvFile);
     raw:`idx`date`timeWindow`consumption xcol raw;
-    t:update time:(count date)#.z.n, sym:`$string idx from raw;
+    t:update time:(count date)#.z.N, sym:`$string idx from raw;
     `time`sym`consumption#t
     };
 
@@ -18,7 +18,7 @@ sampleDataDir:getenv `SAMPLE_DATA;
 .fh.parse.weather:{[csvFile]
     raw:("SZFFFF";enlist ",") 0: `$(sampleDataDir,"/structured/",csvFile);
     raw:`location`dateTime`temp`humidity`precipitation`windSpeed xcol raw;
-    t:update time:(count dateTime)#.z.n, sym:location from raw;
+    t:update time:(count dateTime)#.z.N, sym:location from raw;
     `time`sym`dateTime`temp`humidity`precipitation`windSpeed#t
     };
 

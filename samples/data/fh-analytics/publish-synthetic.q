@@ -9,12 +9,12 @@
 // 15-minute timeWindow (.rte.enrich.energy) and republishes to `energy`.
 .fh.upsert.energySynthetic:{[]
     neg[TP_H] (".u.upd"; `energyRaw;
-        (enlist .z.n; enlist `BLOWER78_1; enlist 50f + rand 100f));
+        (enlist .z.N; enlist `BLOWER78_1; enlist 50f + rand 100f));
     };
 
 // One weather observation per tick, published final — the registered heat-index enrichment
 // adds weatherHeatIndex beside it.
 .fh.upsert.weatherSynthetic:{[]
     neg[TP_H] (".u.upd"; `weather;
-        (enlist .z.n; enlist `SanDiego; enlist .z.z; enlist 20f + rand 10f; enlist 40f + rand 30f; enlist rand 5f; enlist rand 20f));
+        (enlist .z.N; enlist `SanDiego; enlist .z.Z; enlist 20f + rand 10f; enlist 40f + rand 30f; enlist rand 5f; enlist rand 20f));
     };

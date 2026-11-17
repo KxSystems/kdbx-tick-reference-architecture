@@ -112,18 +112,29 @@ if[not all (.ingest.content;.ingest.vectors) in tables`.; .ra.fatal["doc-ingest:
 .ingest.toSym:{[x] $[10h=abs type x; `$x; -11h=type x; x; `$string x]};
 .ingest.mval:{[m;k]                                     / value for key k (symbol or string key), as a string
     if[not 99h=type m; :""];
-    ks:key m;
-    .ingest.asStr $[k in ks; m k; (`$string k) in ks; m `$string k; ""]
+    // keys arrive as symbols (q client) or strings (PyKX): both the dict's keys and k are
+    // compared as symbols (D2: the string-key fallback re-cast k to a symbol and looked THAT
+    // up again, so a string-keyed dict always read as "")
+    ks:key m; ks:$[11h=type ks; ks; `$.ingest.asStr each ks];
+    i:ks?.ingest.toSym k;
+    $[i<count ks; .ingest.asStr (value m) i; ""]
  };
 .ingest.pj:{[s] s:.ingest.asStr s; $[10h=type s; @[.j.k; s; ()!()]; ()!()]};   / JSON string -> dict (empty on failure)
+// sf / lf: the guards are nested, not `and`: q's `and` evaluates both sides, so a non-dict
+// reached `key d` and signalled 'type instead of returning "" / 0Nj (D3)
 .ingest.sf:{[d;f]                                       / dict field as string
-    if[not (99h=type d) and f in key d; :""];
+    if[not 99h=type d; :""];
+    if[not f in key d; :""];
     v:d f; $[10h=abs type v; v; -11h=type v; string v; .Q.s1 v]
  };
 .ingest.lf:{[d;f]                                       / dict field as long (0Nj if absent or bad)
-    if[not (99h=type d) and f in key d; :0Nj];
-    @[{"j"$x}; d f; 0Nj]
+    if[not 99h=type d; :0Nj];
+    if[not f in key d; :0Nj];
+    v:d f;
+    // text is PARSED, never cast per character ("j"$"3" was 51 and "j"$"many" its codes, D1)
+    $[10h=abs type v; .ingest.i.parseLong v; @[{"j"$x}; v; 0Nj]]
  };
+.ingest.i.parseLong:{[s] s:(),s; r:"J"$s; $[null r; "j"$"F"$s; r]};   / "3" -> 3, "3.0" -> 3, "many" -> 0Nj
 .ingest.i.normaliseIds:{[ids]
     if[10h=type ids; '"IDs must be a list, not a single string"];
     texts:.ingest.asStr each ids;
@@ -140,19 +151,41 @@ if[not all (.ingest.content;.ingest.vectors) in tables`.; .ra.fatal["doc-ingest:
 .ingest.catalogueDir :.Q.dd[HDB_DIR; `ingestState];
 .ingest.catalogueFile:.Q.dd[.ingest.catalogueDir; `collections];
 
+// The persisted file is never replaced by a table that was not loaded from it. A load that FAILS
+// (the file exists but cannot be read, or holds something that is not a catalogue) leaves the
+// in-memory table empty and marks the catalogue READ-ONLY for this run: .ingest.saveCollections
+// refuses and logs an error, so the next createCollection cannot overwrite the persisted
+// catalogue with a near-empty one. Registrations made meanwhile live in memory only; repairing
+// or removing the file and restarting INGEST clears the flag. The write itself is atomic (temp
+// file + rename), so a crash mid-save leaves the previous file intact. Both return 1b on success.
+.ingest.catalogueReadOnly:0b;
+.ingest.i.isCatalogue:{[t] $[not 99h=type t; 0b; not 98h=type key t; 0b; (cols .ingest.collections)~cols t]};   / $[..] not `and`: cols on a non-table signals
+
 .ingest.saveCollections:{[]
+    if[.ingest.catalogueReadOnly;
+        .log.error["ingest: NOT persisting the collection catalogue: ",(1_string .ingest.catalogueFile)," could not be loaded at startup, so writing the in-memory table would replace it. Collections registered since then are in memory only; repair or remove the file and restart INGEST"];
+        :0b];
     .[{[d;f]
         system"mkdir -p ",1_string d;
         tmp:`$string[f],".tmp";
         tmp set .ingest.collections;
         system"mv ",(1_string tmp)," ",1_string f;
+        1b
      }; (.ingest.catalogueDir; .ingest.catalogueFile);
-     {[e] .log.warn["ingest: failed to persist collection catalogue: ",e]}]
+     {[e] .log.warn["ingest: failed to persist collection catalogue: ",e]; 0b}]
  };
 .ingest.loadCollections:{[]
-    @[{[f] if[()~key f; :()]; .ingest.collections:get f};
-      .ingest.catalogueFile;
-      {[e] .log.warn["ingest: failed to load persisted collection catalogue: ",e]}]
+    f:.ingest.catalogueFile;
+    if[()~key f; .ingest.catalogueReadOnly:0b; :1b];              / fresh root: nothing persisted yet
+    r:@[{(1b; get x)}; f; {(0b; x)}];
+    if[r 0; if[not .ingest.i.isCatalogue r 1; r:(0b; "not a collection catalogue (type ",.Q.s1[type r 1],")")]];
+    if[not r 0;
+        .ingest.catalogueReadOnly:1b;
+        .log.error["ingest: failed to load persisted collection catalogue ",(1_string f),": ",r[1],". The catalogue is READ-ONLY for this run (saves are refused so the file is not overwritten); repair or remove it and restart INGEST"];
+        :0b];
+    .ingest.collections:r 1;
+    .ingest.catalogueReadOnly:0b;
+    1b
  };
 
 // ── .rag.* contract ──────────────────────────────────────────────────────
@@ -176,7 +209,7 @@ if[not all (.ingest.content;.ingest.vectors) in tables`.; .ra.fatal["doc-ingest:
     mt:.ingest.toSym $[0=count metric; string EMBED_METRIC; metric];
     if[not it in `hnsw; '"Only the configured HNSW index is supported by this adapter"];
     if[mt<>EMBED_METRIC; '"Collection metric must match EMBED_METRIC"];
-    `.ingest.collections upsert (cname; d; mt; it; .z.p);
+    `.ingest.collections upsert (cname; d; mt; it; .z.P);
     .ingest.saveCollections[];
     .log.info[("registered collection %s (dim=%d metric=%s index=%s)"; string cname; d; string mt; string it)];
     it
@@ -185,7 +218,8 @@ if[not all (.ingest.content;.ingest.vectors) in tables`.; .ra.fatal["doc-ingest:
 .rag.addMetadataSchema:{[cname;schemaJson] '"Server-side metadata schemas are not supported"};
 
 // insert[cname; ids; vecs; docs; metas] -> count inserted. One content row (sourceType=`doc)
-// and one vectors row per record, written for date .z.d, then every HDB is refreshed.
+// and one vectors row per record, written for the local date .z.D and stamped .z.N (the TP's
+// clock: local, like every feed of this tree), then every HDB is refreshed.
 .rag.insert:{[cname;ids;vecs;docs;metas]
     cname:.ingest.toSym cname;
     ids:(),ids;
@@ -203,11 +237,11 @@ if[not all (.ingest.content;.ingest.vectors) in tables`.; .ra.fatal["doc-ingest:
     srcs :.ingest.pj each .ingest.mval[;`source] each metas;
     cms  :.ingest.pj each .ingest.mval[;`content_metadata] each metas;
     cmRaw:.ingest.mval[;`content_metadata] each metas;   / raw JSON kept verbatim in content.metadata
-    now:.z.p; dt:.z.d;
-    cv:([] time:n#.z.n; sym:n#`embed; vectorID:ids;
+    now:.z.P; dt:.z.D;
+    cv:([] time:n#.z.N; sym:n#`embed; vectorID:ids;
         denseVector:vecs; denseModel:n#EMBED_MODEL;
         tokens:.ingest.tokenize each docs; tokenModel:n#EMBED_MODEL);
-    ch:([] time:n#.z.n; sym:n#cname;
+    ch:([] time:n#.z.N; sym:n#cname;
         sourceID:.ingest.sf[;`source_id] each srcs;
         recordID:ids; eventTime:n#now; content:docs;
         vectorID:enlist each ids;
@@ -257,7 +291,9 @@ if[not all (.ingest.content;.ingest.vectors) in tables`.; .ra.fatal["doc-ingest:
     res:.[{[h;qv;kk] h(`.api.searchVec; `vector`table`index`n`query!(qv;.ingest.vectors;`hnsw0;kk;""))};
         (h;qv;kk);
         {[e] .log.error["rag.search .api.searchVec failed: ",e]; .ingest.dropGw[]; (::)}];
-    if[not (99h=type res) and `result in key res; :.rag.emptyHit];
+    // nested, not `and`: the trap above returns (::) and `key (::)` signals (the D3 shape)
+    if[not 99h=type res; :.rag.emptyHit];
+    if[not `result in key res; :.rag.emptyHit];
     tbl:res`result;
     if[not 98h=type tbl; :.rag.emptyHit];
     vids:tbl`vectorID;
@@ -266,21 +302,35 @@ if[not all (.ingest.content;.ingest.vectors) in tables`.; .ra.fatal["doc-ingest:
     cq:({[t;vids;dts;cn] select vectorID, content, sourceID, sourceURI, chunkType, page, metadata
             from t where date in dts, sym=cn, sourceType=`doc, {any x in y}[;vids] each vectorID};
         .ingest.content; vids; dts; .ingest.toSym cname);
-    ch:@[{[h;cq] h(`.kxgw.query;`hdb;cq)}[h]; cq; {[e] .log.warn["rag.search content join failed: ",e]; ([])}];
-    // The GW reports a failed query by RETURNING `error`msg, so degrade to "no provenance"
-    if[not 98h=type ch;
-        msg:$[(99h=type ch) and `msg in key ch; .ingest.asStr ch`msg; .Q.s1 ch];
-        .log.warn["rag.search content join returned no table (",msg,") — returning hits without document text/provenance"];
-        ch:([])];
-    keep:where vids in raze ch`vectorID;
-    tbl:tbl keep; vids:vids keep;
-    lk:$[count ch; (first each ch`vectorID)!ch; (enlist "")!enlist ()!()];
-    docOf:{[lk;v] r:lk v; $[99h=type r; r`content; ""]};
-    metaOf:{[lk;v] r:lk v;
+    ch:@[{[h;cq] h(`.kxgw.query;`hdb;cq)}[h]; cq; {[e] `error`msg!("signalled";e)}];
+    // A join that fails — the call signals, or the GW RETURNS its `error`msg dict — degrades to
+    // "no provenance": every hit is kept with empty text and empty provenance (D4: filtering the
+    // hits against the empty join dropped them all, contradicting this very message), and the
+    // warning carries the GW's `error text, not its usually empty `msg (D5)
+    joined:98h=type ch;
+    if[not joined;
+        .log.warn["rag.search content join failed (",.ingest.i.gwErrText[ch],") — returning hits without document text/provenance"];
+        ch:.rag.emptyJoin];
+    // A join that answered drops the hits it has no content row for (a chunk whose text is gone)
+    if[joined; keep:where vids in raze ch`vectorID; tbl:tbl keep; vids:vids keep];
+    docOf:{[ch;v] r:.rag.i.joinRow[ch;v]; $[99h=type r; r`content; ""]};
+    metaOf:{[ch;v] r:.rag.i.joinRow[ch;v];
         if[not 99h=type r; :`source`content_metadata!("{}";"{}")];
         src:.j.j `source_id`source_name`source_type!(.ingest.asStr r`sourceID; .ingest.asStr r`sourceURI; string r`chunkType);
         `source`content_metadata!(src; .ingest.asStr r`metadata)};
-    `ids`distances`docs`metas!(vids; "e"$tbl`distance; docOf[lk;] each vids; metaOf[lk;] each vids)
+    `ids`distances`docs`metas!(vids; "e"$tbl`distance; docOf[ch;] each vids; metaOf[ch;] each vids)
+ };
+// The content join's shape with no rows (what a failed join degrades to)
+.rag.emptyJoin:([] vectorID:(); content:(); sourceID:(); sourceURI:(); chunkType:`symbol$(); page:`long$(); metadata:());
+// The content row of hit v in the join (its vectorID cells are one-element lists), :: when absent.
+// The empty join is guarded first: `()?"c2"` finds each CHARACTER and gives a list, not an index.
+.rag.i.joinRow:{[ch;v] if[0=count ch; :(::)]; i:(first each ch`vectorID)?v; $[i<count ch; ch i; (::)]};
+// The text of a GW `error`msg!(text;detail) answer (or of a signal trapped into that shape);
+// any other non-table answer is rendered as is
+.ingest.i.gwErrText:{[r]
+    if[not 99h=type r; :.Q.s1 r];
+    e:$[`error in key r; .ingest.asStr r`error; ""]; m:$[`msg in key r; .ingest.asStr r`msg; ""];
+    $[(0=count e) and 0=count m; .Q.s1 r; 0=count m; e; 0=count e; m; e,": ",m]
  };
 
 // ── Gateway connection (for .rag.search / .rag.getDocuments*) ────────────
@@ -362,6 +412,7 @@ if[not system"t"; system"t 60000"];
 .metrics.collectors[`ingest]:{[]
     raze (
         .metrics.g[`ingest_collections;     "Registered ingest collections (.ingest.collections).";count .ingest.collections];
+        .metrics.g[`ingest_catalogue_readonly; "1 if the persisted collection catalogue failed to load and saves are refused (.ingest.catalogueReadOnly).";.ingest.catalogueReadOnly];
         .metrics.g[`ingest_tokenizer_ready; "1 if the ingest-time tokenizer initialised (INGEST_TOKENIZE and model load succeeded).";.ingest.tok.enabled];
         .metrics.g[`ingest_gw_connected;    "1 if the lazily-opened GW handle is currently open.";not null .ingest.gwH]
     )

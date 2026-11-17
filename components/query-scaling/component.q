@@ -11,6 +11,6 @@
 .comp.extends:`TP`RDB`GW;
 .comp.env:`QR_PORT`REST_PORT`REST_GW_COUNT`PARALLEL_PORT_RANGE_START`REQ_TIMEOUT`MAX_QUEUE_DEPTH;
 .comp.tiers:`symbol$();
-.comp.version:"0.1.0";
+.comp.version:"0.2.0";
 .comp.core:"1.0.0";
 .comp.modules:enlist `kx.rest;

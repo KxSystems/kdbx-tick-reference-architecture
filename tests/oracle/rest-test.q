@@ -107,7 +107,7 @@ skip["content rdb filter by sym returns matching rows"; "no /content/rdb route i
 -1 "\n=== /content/hdb ===\n";
 run["content hdb endpoint reachable";
     reachableOrNoData;
-    .t.httpGet["/content/hdb?d=",string .z.d]];
+    .t.httpGet["/content/hdb?d=",string .z.D]];
 
 // ── /trade/rdb ──────────────────────────────────────────────────────────
 -1 "\n=== /energy/rdb (reference: /trade/rdb) ===\n";
@@ -129,7 +129,7 @@ run["trade rdb filter by client narrows results";
 -1 "\n=== /energy/hdb (reference: /trade/hdb) ===\n";
 run["trade hdb endpoint reachable";
     reachableOrNoData;
-    .t.httpGet["/energy/hdb?d=",string .z.d]];
+    .t.httpGet["/energy/hdb?d=",string .z.D]];
 
 // ── Unknown path ────────────────────────────────────────────────────────
 -1 "\n=== 404 path ===\n";

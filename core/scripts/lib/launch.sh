@@ -54,10 +54,15 @@ CORE_PROCESSES="TP RDB HDB FH RTE GW"
 
 ra_init() {
   local lib_dir
-  lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  export RA_CORE="${RA_CORE:-$(dirname "$(dirname "$lib_dir")")}"
-  export RA_HOME="${RA_HOME:-$(dirname "$RA_CORE")}"
-  RA_CALLER_PWD="${RA_CALLER_PWD:-$PWD}"
+  # Physical paths only (pwd -P): the processes show their resolved paths in their command lines
+  # (macOS /tmp -> /private/tmp), and ra_proc_pids matches $RA_HOME/ textually.
+  lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+  RA_CORE="${RA_CORE:-$(dirname "$(dirname "$lib_dir")")}"
+  RA_CORE="$(cd "$RA_CORE" && pwd -P)" || { echo "Cannot resolve RA_CORE=$RA_CORE" >&2; exit 1; }
+  RA_HOME="${RA_HOME:-$(dirname "$RA_CORE")}"
+  RA_HOME="$(cd "$RA_HOME" && pwd -P)" || { echo "Cannot resolve RA_HOME=$RA_HOME" >&2; exit 1; }
+  export RA_CORE RA_HOME
+  RA_CALLER_PWD="${RA_CALLER_PWD:-$(pwd -P)}"
   cd "$RA_HOME" || { echo "Cannot cd to RA_HOME=$RA_HOME" >&2; exit 1; }
   S_FLAG="${S_FLAG:-0}"
   RA_SCALE="${RA_SCALE:-1}"
@@ -80,7 +85,7 @@ ra_env_compose() {
     # shellcheck disable=SC1090
     . "$user_env"
     export RA_ENV_FILE
-    RA_ENV_FILE="$(cd "$(dirname "$user_env")" && pwd)/$(basename "$user_env")"
+    RA_ENV_FILE="$(cd "$(dirname "$user_env")" && pwd -P)/$(basename "$user_env")"
   fi
   # shellcheck disable=SC1091
   . "$RA_HOME/samples/env/core.env"

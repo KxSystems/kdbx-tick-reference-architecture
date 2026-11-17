@@ -1,14 +1,48 @@
+from pathlib import Path
 from typing import Literal
-from pydantic import SecretStr, Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import SecretStr, Field, field_validator
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
-class KDBConfig(BaseSettings):
+# The server's own `.env` (README: `cp sample_env .env` in kdb-x-mcp-server/). Resolved from this
+# file, not from the working directory: run from the repository root the server used to read the
+# stack's env file there (`LOG_LEVEL=debug`, `GW_PORT`, ...), whose unprefixed names are not meant
+# for it. mcp.sh cd's into the server directory, so for the lifecycle scripts nothing changes.
+SERVER_DIR = Path(__file__).resolve().parents[2]
+ENV_FILE = SERVER_DIR / ".env"
+
+
+class PrefixedSettings(BaseSettings):
+    """BaseSettings whose dotenv source sees only this model's own `<env_prefix>*` variables.
+
+    pydantic-settings copies every dotenv variable it cannot match to a field into the model's
+    input under its own lower-cased name whenever `extra` is not "forbid", so an unprefixed
+    `LOG_LEVEL=debug` in a shared `.env` landed on `ServerConfig.log_level` in spite of the
+    `KDBX_MCP_` prefix (and `debug` then failed the Literal). Dropping the unprefixed names from
+    the dotenv source before it is read keeps the prefix authoritative; the process environment
+    source never had the problem (it matches prefixed names only).
+    """
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        prefix = dotenv_settings._apply_case_sensitive(dotenv_settings.env_prefix)
+        dotenv_settings.env_vars = {k: v for k, v in dotenv_settings.env_vars.items() if k.startswith(prefix)}
+        return (init_settings, env_settings, dotenv_settings, file_secret_settings)
+
+
+class KDBConfig(PrefixedSettings):
     """KDB- X database connection settings"""
 
     model_config = SettingsConfigDict(
         env_prefix="KDBX_DB_",
         frozen=True,
-        env_file='.env',
+        env_file=ENV_FILE,
         extra="ignore",
     )
 
@@ -58,14 +92,20 @@ class KDBConfig(BaseSettings):
 
 
 
-class ServerConfig(BaseSettings):
+class ServerConfig(PrefixedSettings):
     """MCP server configuration and transport settings."""
 
     model_config = SettingsConfigDict(
         env_prefix="KDBX_MCP_",
-        env_file='.env',
+        env_file=ENV_FILE,
         extra="ignore",
     )
+
+    # `debug`, `Info`, ... are accepted and normalised (setup_logging upper-cases anyway)
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _upper_log_level(cls, v):
+        return v.upper() if isinstance(v, str) else v
 
     server_name: str = Field(
         default="KDBX_MCP_Server",

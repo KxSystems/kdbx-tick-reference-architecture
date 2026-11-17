@@ -10,7 +10,7 @@
 # Paths are derived from ROOT_DIR. ROOT_DIR defaults to the directory the script
 # was launched from (the project root), so absolute paths hold even after the q
 # processes cd into the HDB root at connect time.
-export ROOT_DIR="${ROOT_DIR:-$(pwd)}"
+export ROOT_DIR="${ROOT_DIR:-$(pwd -P)}"
 export SCHEMA_DIR=$ROOT_DIR/samples/schemas
 export SAMPLE_DATA=$ROOT_DIR/samples/data
 export TPLOG_DIR=$ROOT_DIR/app/tplogs

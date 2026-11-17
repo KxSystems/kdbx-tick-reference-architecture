@@ -1,13 +1,23 @@
 // components/query-api/tests/unit/api-stub.q — loads components/query-api/src/api.q and
 // api-cmp.q standalone: the deployment catalog, logging and the gateway dispatch are stubbed,
-// and three in-memory tables stand in for the schema files the GW reads from SCHEMA_DIR.
+// and four in-memory tables stand in for the schema files the GW reads from SCHEMA_DIR
+// (content is hdb-only, weatherHeatIndex rdb-only, so placement rules can be asserted).
 // Not a suite (no -test.q suffix): loaded by the query-api, dual-mode and gpu unit suites.
 //
 // After loading: LAST holds the (target; query) of the most recent .kxgw.query call (the stub
 // records instead of sending and returns `dispatched); LOGS holds every .log.* message.
-.catalog.placement:`trade`quote`content!(`rdb`hdb;`rdb`hdb;enlist `hdb);
+// .ut.errDict[name; input; pat] asserts the entry-point error contract: the input RETURNS
+// `error`msg!(text;"") (a signal is recorded as an evaluation error) and text matches the glob.
+.ut.errDict:{[name;input;pat]
+    .ut.i.run[name;input;{[pat;r]
+        $[not 99h=type r;        (0b;"expected an `error`msg dictionary, got ",.Q.s1 r);
+          not `error`msg~key r;  (0b;"expected keys `error`msg, got ",.Q.s1 key r);
+          not ""~r`msg;          (0b;"expected msg \"\", got ",.Q.s1 r`msg);
+          .ut.like[r`error;pat]; (1b;"");
+                                 (0b;"error '",(r`error),"' does not match ",pat)]}[pat]]};
+.catalog.placement:`trade`quote`content`weatherHeatIndex!(`rdb`hdb;`rdb`hdb;enlist `hdb;enlist `rdb);
 .catalog.partitioned:`trade`quote`content;
-.catalog.streaming:`trade`quote;
+.catalog.streaming:`trade`quote`weatherHeatIndex;
 .catalog.staging:{[] key[.catalog.placement] where 0=count each value .catalog.placement};   / as core/utils/catalog.q
 if[not `roles in key `.catalog; .catalog.roles:(`symbol$())!`symbol$()];
 .catalog.allowed:{[t;target] if[not t in key .catalog.placement; :0b]; p:.catalog.placement t; $[target=`all; 0<count p; target in p]};
@@ -33,6 +43,7 @@ LAST:();
 trade:([] time:`timespan$(); sym:`symbol$(); price:`float$(); size:`long$(); day:`date$());
 quote:([] time:`timespan$(); sym:`symbol$(); bid:`float$(); ask:`float$());
 content:([] time:`timespan$(); sym:`symbol$(); vectorID:(); content:(); eventTime:`timestamp$());
+weatherHeatIndex:([] time:`timespan$(); sym:`symbol$(); heatIndex:`float$());
 system"l ",.ut.home,"/components/query-api/src/api.q";
 system"l ",.ut.home,"/components/query-api/src/api-cmp.q";
 .api.init[];

@@ -6,6 +6,7 @@ import pykx as kx
 
 from mcp_server.utils.kdbx import async_kdbx_connection
 from mcp_server.utils.toon import render_tool_output
+from mcp_server.utils.errors import REASON_Q, VALIDATION, error_response, exception_response
 
 logger = logging.getLogger(__name__)
 
@@ -20,8 +21,9 @@ _BUILD_PARAMS = """
    ()!()]}
 """
 
-# Encode a kdb table result as JSON via .j.j. The result of .api.meta is
-# always a regular (98h) table — either the tables list or unkeyed meta.
+# Encode a kdb table result as JSON via .j.j. The result of .api.meta is a regular (98h)
+# table — either the tables list or unkeyed meta — or the `error`msg dictionary every entry
+# point returns on a rejected request (the reason text is error[: msg], utils/errors.py).
 # Guard `key r` behind a `99h=type r` check — q's `and` is not short-circuit
 # so the original `(99h=type r) and `error in key r` would signal 'type when
 # r is a regular table (98h).
@@ -29,10 +31,12 @@ _ENCODE = """
 {[r]
  $[99h=type r;
    $[`error in key r;
-     `ok`message!(0b; "GW error: ", $[10h=type r`error; r`error; -3!r`error]);
+     `ok`message!(0b; (__REASON__) r);
      `ok`data!(1b; .j.j r)];
    `ok`data!(1b; .j.j r)]}
-"""
+""".replace("__REASON__", REASON_Q)
+
+_HINTS = {VALIDATION: "Call kdbx_meta() with no arg to list available tables."}
 
 
 async def kdbx_meta_impl(table: Optional[str] = None) -> Dict[str, Any]:
@@ -68,7 +72,7 @@ async def kdbx_meta_impl(table: Optional[str] = None) -> Dict[str, Any]:
         if not bool(encoded['ok']):
             msg = encoded['message']
             msg_str = msg.decode('utf-8') if isinstance(msg, (bytes, bytearray)) else str(msg)
-            return {"status": "error", "message": msg_str}
+            return error_response(msg_str, hints=_HINTS)
 
         data_py = encoded['data'].py()
         data_str = data_py.decode('utf-8') if isinstance(data_py, (bytes, bytearray)) else str(data_py)
@@ -86,15 +90,7 @@ async def kdbx_meta_impl(table: Optional[str] = None) -> Dict[str, Any]:
 
     except Exception as e:
         logger.error(f"kdbx_meta failed: {e}")
-        msg = str(e)
-        if "Unknown table" in msg or "must be a symbol" in msg:
-            return {
-                "status": "error",
-                "error_type": "validation",
-                "message": msg,
-                "hint": "Call kdbx_meta() with no arg to list available tables.",
-            }
-        return {"status": "error", "message": msg}
+        return exception_response(e, hints=_HINTS)
 
 
 def register_tools(mcp_server):
@@ -125,7 +121,8 @@ def register_tools(mcp_server):
             With a `table`:     {"status": "success", "table": "energy",
                                  "meta": [{"c": "time", "t": "n", ...}, ...],
                                  "indexes": [...]}  # only if the table carries one
-            On error:           {"status": "error", "message": "..."}
+            On error:           {"status": "error", "error_type": "validation|unavailable|timeout|runtime",
+                                 "message": "...", "hint": "..."}
 
         When a specific table is requested, registered search indexes on that
         table (HNSW, BM25, etc.) are attached under `indexes`, so a single

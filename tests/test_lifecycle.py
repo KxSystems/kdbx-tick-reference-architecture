@@ -18,13 +18,19 @@ class Lifecycle(unittest.TestCase):
                     f'91002) echo "q {level}/src/gw.q -p 6013 -procName GW" ;;\n'
                     '91003) echo "q unrelated/src/gw.q -p 7013 -procName GW" ;;\nesac\n')
                 (folder / 'q').write_text('#!/bin/sh\nexit 0\n')
+                # the legacy scripts default every directory under ROOT/app: keep the test out of the checkout
+                lenv = folder / 'test_env'
+                lenv.write_text(f'. "{ROOT}/samples/sample_env"\n' + ''.join(
+                    f'export {k}="{folder}/{d}"\n' for k, d in (('TPLOG_DIR', 'tplogs'), ('HDB_DIR', 'hdb'),
+                                                               ('PROCESS_LOG_DIR', 'proclogs'), ('IDB_DIR', 'idb'))))
+                (folder / 'proclogs').mkdir()
                 for name in ('ps', 'pgrep', 'q'):
                     (folder / name).chmod(0o755)
                 log = folder / 'killed'
                 envfile = folder / 'bashenv'
                 envfile.write_text('kill() { printf "%s\\n" "$*" >> "$KILL_LOG"; }\n')
                 env = dict(os.environ, PATH=tmp+':'+os.environ['PATH'], BASH_ENV=str(envfile), KILL_LOG=str(log))
-                subprocess.run(['bash', str(ROOT / level / 'scripts' / action), *extra], cwd=ROOT, env=env, check=True, capture_output=True)
+                subprocess.run(['bash', str(ROOT / level / 'scripts' / action), *extra, '-e', str(lenv)], cwd=ROOT, env=env, check=True, capture_output=True)
                 self.assertEqual(log.read_text().splitlines(), ['-9 91001'])
 
     def test_shutdown_is_scoped(self):

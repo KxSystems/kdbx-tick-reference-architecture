@@ -1,4 +1,3 @@
-import json
 import logging
 from typing import Any, Dict
 
@@ -6,6 +5,8 @@ import pykx as kx
 
 from mcp_server.utils.kdbx import async_kdbx_connection
 from mcp_server.utils.toon import render_tool_output
+from mcp_server.utils.errors import (ENCODE, VALIDATION, decode, decoded_error_response,
+                                     error_response, exception_response, tiers_response)
 
 logger = logging.getLogger(__name__)
 MAX_ROWS_RETURNED = 1000
@@ -16,9 +17,20 @@ MAX_ROWS_RETURNED = 1000
 # a fast-fail with a friendlier error before the round-trip.
 _ALLOWED_PREFIXES = ("select ", "exec ")
 
-# Encode result. .api.qsql has resolved by the time we hit this, so plain
-# sync evaluation — no -30! involved.
-_ENCODE = "{[r;m] `rowCount`data!(count r; .j.j m sublist r)}"
+# Classify the shape on the gateway, truncate and JSON-encode (utils/errors.py ENCODE): a
+# table, or the `error`msg dictionary .api.qsql returns for a rejected or failed query.
+# .api.qsql has resolved by the time we hit this, so plain sync evaluation — no -30! involved.
+_ENCODE = ENCODE
+
+
+def _validation_hint(msg: str) -> str:
+    if "Invalid target" in msg or "Unknown target" in msg:
+        return "target must be one of: rdb, hdb"
+    return ("This tool runs read-only q-SQL `select`/`exec` only. "
+            "Mutation, IPC, file I/O, and shell-escape primitives are blocked.")
+
+
+_HINTS = {VALIDATION: _validation_hint}
 
 
 def _is_qsql_select(query: str) -> bool:
@@ -28,23 +40,15 @@ def _is_qsql_select(query: str) -> bool:
 
 async def run_q_sql_query_impl(query: str, target: str = "rdb") -> Dict[str, Any]:
     if not isinstance(query, str) or not query.strip():
-        return {"status": "error", "message": "query must be a non-empty string"}
+        return error_response("query must be a non-empty string", error_type=VALIDATION,
+                              hint="Pass the q-SQL text in `query`.")
 
     if target not in ("rdb", "hdb"):
-        return {
-            "status": "error",
-            "error_type": "validation",
-            "message": f"Invalid target: {target!r}",
-            "hint": "target must be one of: rdb, hdb",
-        }
+        return error_response(f"Invalid target: {target!r}", hints=_HINTS)
 
     if not _is_qsql_select(query):
-        return {
-            "status": "error",
-            "error_type": "validation",
-            "message": "Only q-SQL select/exec queries are allowed.",
-            "hint": "Query must begin with `select ` or `exec ` (q-SQL is case-sensitive).",
-        }
+        return error_response("Only q-SQL select/exec queries are allowed.", error_type=VALIDATION,
+                              hint="Query must begin with `select ` or `exec ` (q-SQL is case-sensitive).")
 
     try:
         async with async_kdbx_connection() as conn:
@@ -56,13 +60,20 @@ async def run_q_sql_query_impl(query: str, target: str = "rdb") -> Dict[str, Any
             )
             encoded = await conn(_ENCODE, result, MAX_ROWS_RETURNED)
 
-        total = int(encoded["rowCount"])
+        decoded = decode(encoded)
+        if decoded["shape"] == "error":
+            # .api.qsql RETURNED the error dictionary (rejected query, failed tier); an older
+            # gateway signals instead and lands in the except below — same classification
+            logger.warning(f"q-SQL query rejected or failed: {decoded['error']} {decoded['msg']}")
+            return decoded_error_response(decoded, hints=_HINTS)
+        if decoded["shape"] == "tiers":   # not reachable with target rdb/hdb; kept for a tier!query dict
+            return tiers_response(decoded, MAX_ROWS_RETURNED, hints=_HINTS)
+
+        total = decoded["total"]
         if total == 0:
             return {"status": "success", "data": [], "message": "No rows returned"}
 
-        data_py = encoded["data"].py()
-        data_str = data_py.decode("utf-8") if isinstance(data_py, (bytes, bytearray)) else str(data_py)
-        rows = json.loads(data_str)
+        rows = decoded["rows"]
         if total > MAX_ROWS_RETURNED:
             logger.info(f"q-SQL query returned {total} rows; truncated to {MAX_ROWS_RETURNED}")
             return {
@@ -74,24 +85,9 @@ async def run_q_sql_query_impl(query: str, target: str = "rdb") -> Dict[str, Any
         return {"status": "success", "data": rows}
 
     except Exception as e:
-        msg = str(e)
-        logger.error(f"q-SQL query failed: {msg}")
-        if "Forbidden" in msg or "Only select/exec" in msg or "Parse error" in msg:
-            return {
-                "status": "error",
-                "error_type": "validation",
-                "message": msg,
-                "hint": "This tool runs read-only q-SQL `select`/`exec` only. "
-                        "Mutation, IPC, file I/O, and shell-escape primitives are blocked.",
-            }
-        if "Invalid target" in msg:
-            return {
-                "status": "error",
-                "error_type": "validation",
-                "message": msg,
-                "hint": "target must be one of: rdb, hdb",
-            }
-        return {"status": "error", "message": msg}
+        # an old gateway's signal or a connection failure: classified like a returned error
+        logger.error(f"q-SQL query failed: {e}")
+        return exception_response(e, hints=_HINTS)
 
 
 def register_tools(mcp_server):
@@ -127,7 +123,8 @@ def register_tools(mcp_server):
 
         Returns:
             {"status": "success", "data": [...rows...], "message": "..."} on success,
-            or {"status": "error", "message": "..."} on failure. Capped at 1000 rows.
+            or {"status": "error", "error_type": "validation|unavailable|timeout|runtime",
+            "message": "...", "hint": "..."} on failure. Capped at 1000 rows.
         """
         return render_tool_output(await run_q_sql_query_impl(query=query, target=target))
 

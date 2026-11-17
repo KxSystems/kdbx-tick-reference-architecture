@@ -9,6 +9,8 @@ from mcp_server.utils.embeddings import kdbx_embed_query
 from mcp_server.utils.where import wrap_where_strings
 from mcp_server.utils.validate import warn_if_no_date_filter
 from mcp_server.utils.toon import render_tool_output
+from mcp_server.utils.errors import (ENCODE, REASON_Q, VALIDATION, decode, decoded_error_response,
+                                     error_response, exception_response)
 
 logger = logging.getLogger(__name__)
 REQUIRES_SEARCH = True   # registered only when .api.searchVec exists on the gateway (dual-mode)
@@ -43,10 +45,12 @@ _ENCODE_SEARCH = """
        `ok`rowCount`data!(1b; count r`result; .j.j m sublist r`result);
        `ok`message!(0b; r`error)];
      $[`error in key r;
-       `ok`message!(0b; "GW error: ", $[10h=type r`error; r`error; -3!r`error]);
+       `ok`message!(0b; (__REASON__) r);
        `ok`message!(0b; "Unexpected dict response from .api.searchVec")]];
    `ok`message!(0b; "Unexpected response shape from .api.searchVec")]}
-"""
+""".replace("__REASON__", REASON_Q)
+
+_HINTS = {VALIDATION: "Check kdbx://schemas and kdbx_list_indexes for valid index names."}
 
 # Build the content-lookup .api.query params. `date` MUST be the FIRST key in the
 # where dict: content is date-partitioned and q applies where sub-phrases
@@ -77,7 +81,9 @@ _BUILD_CHAT_PARAMS = """
  `table`target`where!(.catalog.roles`content;`hdb;w)}
 """
 
-_ENCODE_CHAT = "{[r;m] `rowCount`data!(count r; .j.j m sublist r)}"
+# the content lookup is a plain .api.query: the shared envelope tells a table from the
+# `error`msg dictionary a rejected or failed lookup returns
+_ENCODE_CHAT = ENCODE
 
 
 def _decode(x: Any) -> str:
@@ -177,8 +183,8 @@ async def kdbx_search_content_impl(
             search_enc = await conn(_ENCODE_SEARCH, search_res, MAX_ROWS_RETURNED)
 
             if not bool(search_enc["ok"]):
-                return {"status": "error", "table": content_table, "searchTable": search_table,
-                        "message": _decode(search_enc["message"])}
+                return error_response(_decode(search_enc["message"]), hints=_HINTS,
+                                      table=content_table, searchTable=search_table)
 
             search_rows = json.loads(_decode(search_enc["data"]))
             if not search_rows:
@@ -203,7 +209,10 @@ async def kdbx_search_content_impl(
             chat_res = await conn(".api.query", cp)         # sole expr → -30! owns it
             chat_enc = await conn(_ENCODE_CHAT, chat_res, MAX_ROWS_RETURNED)
 
-        chat_rows = json.loads(_decode(chat_enc["data"]))
+        chat = decode(chat_enc)
+        if chat["shape"] != "table":
+            return decoded_error_response(chat, hints=_HINTS, table=content_table, searchTable=search_table)
+        chat_rows = chat["rows"]
         records = _fuse(search_rows, chat_rows, projection)
 
         out: Dict[str, Any] = {
@@ -215,7 +224,7 @@ async def kdbx_search_content_impl(
             "messageCount": len(records),
             "records": records,
         }
-        if int(chat_enc["rowCount"]) > MAX_ROWS_RETURNED:
+        if chat["total"] > MAX_ROWS_RETURNED:
             out["message"] = (
                 f"content lookup hit the {MAX_ROWS_RETURNED}-row cap — "
                 f"narrow the date range or lower n"
@@ -224,19 +233,9 @@ async def kdbx_search_content_impl(
 
     except Exception as e:
         logger.error(f"kdbx_search_content failed: {e}")
-        msg = str(e)
-        if "EMBED_MODEL" in msg:
-            return {"status": "error", "error_type": "config", "message": msg,
-                    "hint": "Set EMBED_MODEL (and EMBED_DIMS) to match the indexer."}
-        if any(s in msg for s in (
-            "Unknown table", "Missing required param", "must be a symbol",
-            "index not found", "does not exist", "Unknown where col",
-            "Unknown filter operator",
-        )):
-            return {"status": "error", "error_type": "validation", "table": content_table,
-                    "message": msg,
-                    "hint": "Check kdbx://schemas and kdbx_list_indexes for valid index names."}
-        return {"status": "error", "table": content_table, "message": msg}
+        if "EMBED_MODEL" in str(e):
+            return error_response(str(e), error_type="config", hint="Set EMBED_MODEL (and EMBED_DIMS) to match the indexer.")
+        return exception_response(e, hints=_HINTS, table=content_table)
 
 
 def register_tools(mcp_server):

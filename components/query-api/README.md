@@ -74,7 +74,9 @@ h (`.api.compareWindows; `table`target`dateCol`current`prior`aggs!(`energy;`hdb;
 ```
 
 **`.api.query`** validates `table` (registry), `target` (`.kxgw.targets`), placement
-(`.catalog.allowed`), filter columns and operators, projected columns, by columns and
+(`.catalog.allowed`), the parameter keys themselves (`table target where cols by aggs
+includeHeavy`; any other key — `limit`, a typo — is rejected naming it and the allowed set,
+never silently ignored), filter columns and operators, projected columns, by columns and
 aggregations (`avg sum min max count dev var first last med`, column or `i`), then requires a
 `date` filter for partitioned tables on `hdb`/`all` and builds `({[t;w;g;c] ?[t;w;g;c]}; tab;
 where; by; cols)` for the target. On `all` it builds one leg per placed tier and sends a
@@ -85,13 +87,40 @@ walks the tree: inline lambdas and primitives must be identical to an allowliste
 symbol in applied position must be a table, the `by` marker, a schema column (for `exec col
 from t`) or a function declared in `.api.qsqlAllowedNamespaces`, file and handle symbols are
 rejected, and higher-order functions may not apply a symbol. `.api.qsqlRefreshAllowed[]`
-picks up newly loaded analytics namespaces.
+picks up newly loaded analytics namespaces. Placement then applies to every table the query
+reads (the table slot of the outer select and of any nested select): an unknown one is
+"Unknown table", one the catalog does not place on the target is rejected with `.api.query`'s
+text, and `all` fans out only to the tiers every table read is placed on (a `tier!query`
+dictionary is checked per tier).
 
-**`.api.meta`** runs on the hdb tier (the authoritative on-disk shape).
+**`.api.meta`** describes a table from the hdb tier when the catalog places it there (the
+authoritative on-disk shape), otherwise from the first tier it is placed on; without a `table`
+key (`()!()` or `(::)`) it lists the hdb tier's tables.
 **`.api.compareWindows`** builds two `.api.query` legs, joins them per group on the database,
-computes deltas, applies an optional direction filter, sort and limit, as one parse tree.
+computes deltas, applies an optional direction filter, sort and limit, as one parse tree; the
+table must be placed on the target (the same rejection as `.api.query`) and `all` runs on the
+placed tiers only.
 
-Validation failures signal; over IPC the caller receives the message as an error string.
+### Error contract
+
+An entry point never signals to the client. A validation failure is **returned** as
+`` `error`msg!(text;"") `` — the shape `.kxgw.query` returns for an unknown target — and a tier
+or worker runtime failure keeps the tier's shape, `` `error`msg!("RDB query failed";"type") ``.
+A direct q caller checks `` `error in key r `` (a successful reply is a table, a keyed table or,
+for `all`, a `tier!result` dictionary with no `` `error `` key); the MCP server classifies the
+`error` text. Message texts are plain ASCII (`"Unknown table: nosuch"`, `"Table is not
+available on requested target: content"`, `"Missing required param: table"`, `"Only select/exec
+queries allowed; got head: !"`, `"Invalid kdb+ literal 'x' for type 'd' - produced null"`).
+
+The guarantee comes from one place: every entry point (`.api.query`, `.api.qsql`, `.api.meta`,
+`.api.compareWindows`, and dual-mode's `.api.searchVec`, `.api.searchTokens`,
+`.api.listIndexes`, `.api.searchConfig`) is a one-line trampoline through `.api.i.guard`, which
+traps the signalling body (`.api.i.query` ...) and returns the dictionary. The validation
+helpers (`.api.validateTable`, `.api.i.castScalar`, `.api.validateSearchParams` ...) still
+signal, which is what a component overriding one of them should do too: the boundary converts
+it. A GW-local target that composes with `.kxgw.queryThen` is the one place a client can still
+receive a signal — from the continuation — as [CONTRIBUTING.md](../../CONTRIBUTING.md)
+describes.
 
 ## Composed with
 
@@ -125,8 +154,13 @@ python3 components/query-api/tests/run_e2e.py              # core + query-api
 python3 components/query-api/tests/run_e2e.py --scaled     # core + query-api + query-scaling (-m 2)
 ```
 
-The e2e covers the registry, every `.api.query` rule and rejection, `all` legs, q-SQL
-acceptance and rejection, `.api.meta` and `.api.compareWindows` after an end of day.
+The e2e covers the registry, every `.api.query` rule and rejection (each returned as the
+`` `error`msg `` dictionary, never a signal), `all` legs, q-SQL acceptance and rejection,
+`.api.meta` ((::) and `()!()`), placement on `.api.qsql` / `.api.meta` / `.api.compareWindows`
+for a table the runner's catalog places on `rdb` only (`e2e-results/catalog-rdb-only.q`:
+`weatherHeatIndex`), `.api.compareWindows` after an end of day, and a garbage-in pass over
+every entry point proving none signals. The unit suites (`tests/unit/`, `.ut.errDict`) pin the
+same contract without a stack.
 
 ## Diagram
 

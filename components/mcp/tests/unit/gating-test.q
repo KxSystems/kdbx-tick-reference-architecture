@@ -32,6 +32,9 @@ searchMods:("kdbx_search";"kdbx_search_tokens";"kdbx_hybrid_search";"kdbx_search
 .ut.true["the registry probes exactly SEARCH, SQL and AI_LIBS"; {all has[registry] each ("*'SEARCH': server.is_search_available*";"*'SQL': server.is_sql_available*";"*'AI_LIBS': server.is_ai_libs_available*")}];
 .ut.match["every flag a tool module declares is a capability the registry probes"; {(distinct raze declared each tool each modules) except `SEARCH`SQL`AI_LIBS}; `symbol$()];
 .ut.true["an unknown capability is refused (fail loud), not treated as present"; {has[registry; "*unknown capability*"] and has[registry; "*NOT registered*"]}];
+toolFns:{[m] l:tool m; l:l where .ut.like[;"    async def kdbx_*"] each l; {(x?"(")#x} each 14_/:l};   / names of the tool functions a module defines
+.ut.true["every tool function name is unique across the modules (FastMCP silently keeps only the first of a clash)"; {n:raze toolFns each modules; (count n)=count distinct n}];
+.ut.true["the tool-name uniqueness check sees the tools (not vacuous)"; {(count raze toolFns each modules)>=10}];
 .ut.true["the gate is generic: the registry has no per-module special case"; {not has[registry; "*REQUIRES_SEARCH*"]}];
 .ut.true["kdbx_sim_search no longer checks AI libs itself (the registry does)"; {not has[tool "kdbx_sim_search"; "*is_ai_libs_available()*"]}];
 
@@ -63,14 +66,32 @@ restartBody:{[ls] s:first where ls like "comp_mcp_restart() {*"; e:s+first where
 .ut.true["a failed mcp.sh restart returns before the wait"; {any restartBody like "*|| return 1*"}];
 .ut.true["comp_mcp_verify returns 1 when /health never answers"; {b:{[ls] s:first where ls like "comp_mcp_verify() {*"; e:s+first where (s _ ls) like "}*"; (s+1)_(e#ls)} hooks; any b like "*NOT READY*"; any b like "*return 1*"}];
 
+.ut.feature "settings.py: the server reads its own .env, and only its prefixed names";
+settings:rd srv,"/src/mcp_server/settings.py";
+.ut.true["env_file is resolved from the server directory, never the working directory"; {has[settings; "*ENV_FILE = SERVER_DIR / \".env\"*"] and not has[settings; "*env_file='.env'*"]}];
+.ut.true["both settings models read ENV_FILE"; {2=sum settings like "*env_file=ENV_FILE*"}];
+.ut.true["the dotenv source is filtered to the model's env_prefix (pydantic-settings copies unprefixed extras onto same-named fields)"; {has[settings; "*k.startswith(prefix)*"] and has[settings; "*def settings_customise_sources*"]}];
+.ut.true["log_level is upper-cased before validation (a lowercase level is accepted)"; {has[settings; "*field_validator(\"log_level\", mode=\"before\")*"]}];
+
 .ut.feature "python unit tests of the gate (mcp-tests/test_gating.py)";
 pyv:srv,"/.venv/bin/python";
+// PYTHONPATH=<srv>/src: the venv's editable .pth points at the checkout it was built in; a private copy
+// symlinking that venv must still test ITS source (see AGENT.md section 5)
 $[()~key hsym `$pyv;
     .ut.skip["test_gating.py passes under the server venv"; "server venv not built (uv sync on first mcp.sh start)"];
     // the command's output goes through a file: q's system does not hand back what a child
     // writes to an inherited stderr, and unittest reports on stderr
     [outf:first system "mktemp ",.ut.tmpdir[],"/gating.XXXXXX";
-     rc:system "env true; ",pyv," -m unittest discover -s ",srv,"/mcp-tests -p test_gating.py > ",outf," 2>&1; echo EXIT=$?";
+     rc:system "env true; PYTHONPATH=",srv,"/src ",pyv," -m unittest discover -s ",srv,"/mcp-tests -p test_gating.py > ",outf," 2>&1; echo EXIT=$?";
      out:read0 hsym `$outf;
      .ut.match["test_gating.py passes under the server venv (last two lines: OK, EXIT=0)"; {(last out; first rc)}; ("OK";"EXIT=0")];
      .ut.true["it ran the registration, declaration, default-probe and dispatch cases (>= 18 tests)"; {l:first out where .ut.like[;"Ran * test*"] each out; t:4_l; 18<="J"$(t?" ")#t}]]];
+
+.ut.feature "python unit tests of the settings sources (mcp-tests/test_settings.py)";
+$[()~key hsym `$pyv;
+    .ut.skip["test_settings.py passes under the server venv"; "server venv not built (uv sync on first mcp.sh start)"];
+    [outf:first system "mktemp ",.ut.tmpdir[],"/settings.XXXXXX";
+     rc:system "env true; PYTHONPATH=",srv,"/src ",pyv," -m unittest discover -s ",srv,"/mcp-tests -p test_settings.py > ",outf," 2>&1; echo EXIT=$?";
+     out:read0 hsym `$outf;
+     .ut.match["test_settings.py passes under the server venv (last two lines: OK, EXIT=0)"; {(last out; first rc)}; ("OK";"EXIT=0")];
+     .ut.true["it ran the env-file location, prefix filter, log-level case and hostile-cwd import cases (>= 9 tests)"; {l:first out where .ut.like[;"Ran * test*"] each out; t:4_l; 9<="J"$(t?" ")#t}]]];

@@ -2,6 +2,8 @@
 # components/mcp/scripts/mcp.sh — start / stop / restart / status of the MCP server.
 #
 # Usage: ./components/mcp/scripts/mcp.sh {start|stop|restart|status} [-e envfile]
+# The action is required: no action, or an unknown one, prints the usage text on stderr and exits 1
+# (it does not default to start).
 #
 # Composes the same environment as the lifecycle scripts (your -e file, samples/env/core.env, the
 # attached components' fragments) and derives the server's KDBX_* settings from it, so the MCP
@@ -24,8 +26,13 @@ set -uo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../../core/scripts/lib/launch.sh"
 ra_init
 
-ACTION="${1:-start}"
-shift || true
+USAGE="Usage: $0 {start|stop|restart|status} [-e envfile]"
+ACTION="${1:-}"
+case "$ACTION" in
+  start|stop|restart|status) ;;
+  *) echo "$USAGE" >&2; exit 1 ;;
+esac
+shift
 ENV_FILE=""
 while getopts 'e:' flag; do
   case "$flag" in e) ENV_FILE=$OPTARG ;; *) exit 1 ;; esac
@@ -107,6 +114,11 @@ server_env() {
   export EMBED_QUERY_PREFIX="${EMBED_QUERY_PREFIX-}"
   [ -n "${EMBED_DEVICE:-}" ] && export EMBED_DEVICE
   export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}" TRANSFORMERS_OFFLINE="${TRANSFORMERS_OFFLINE:-1}" PYKX_LICENSED=true
+  # The venv's editable install (.pth) points at the checkout the venv was built in. A private
+  # copy of the tree symlinks that venv, so without this the copy would run the CHECKOUT's
+  # mcp_server. PYTHONPATH precedes site-packages, so this tree's src always wins; in the
+  # checkout itself both resolve to the same directory.
+  export PYTHONPATH="$SERVER_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
 }
 
 start() {
@@ -182,5 +194,5 @@ case "$ACTION" in
   stop)    stop ;;
   restart) stop; sleep 1; start ;;
   status)  status ;;
-  *) echo "Usage: $0 {start|stop|restart|status} [-e envfile]" >&2; exit 1 ;;
+  *) echo "$USAGE" >&2; exit 1 ;;
 esac

@@ -20,8 +20,18 @@
 //                            (empty here; the dual-mode component registers its vector columns)
 //
 // Targets are the GW's registered tiers plus `all (.kxgw.targets); placement comes from the
-// deployment catalog (.catalog.allowed). Every entry point ends in .kxgw.query so it works with
-// the core's synchronous dispatch and with query-scaling's deferred-sync dispatch unchanged.
+// deployment catalog (.catalog.allowed) and is enforced by every entry point: a table is sent
+// only to a tier the catalog places it on, and `all fans out over the placed tiers only. Every
+// entry point ends in .kxgw.query so it works with the core's synchronous dispatch and with
+// query-scaling's deferred-sync dispatch unchanged.
+//
+// Error contract (the gateway's): an entry point NEVER signals to the client. A validation
+// failure is returned as `error`msg!(text;"") — the shape .kxgw.query returns for an unknown
+// target — and a tier or worker runtime failure keeps the shape the tier gives it,
+// `error`msg!("RDB query failed";"type"). A direct caller tests `error in key r; the MCP
+// server maps the text to its error classes. The validation helpers below still signal (a
+// signal short-circuits the rest of a check with a clear message); the entry points are
+// trampolines through .api.i.guard, the single boundary that turns a signal into the dict.
 
 // Schema registry: table -> dict of (col -> type char)
 .api.schema:()!();
@@ -69,6 +79,21 @@
         .api.tables; .api.partitionedTables inter .api.tables)];
  };
 
+// ── Entry-point boundary ─────────────────────────────────────────────────
+// The one place a signal becomes the client's `error`msg!(text;"") dictionary. Every entry point
+// (.api.query, .api.qsql, .api.meta, .api.compareWindows, and dual-mode's search entry points)
+// is `{[args] .api.i.guard[.api.i.<body>; enlist args]}`: the body validates with signalling
+// helpers and ends in .kxgw.query; the guard traps the body with `.`, so a signal anywhere in it
+// — a validation helper, a type error on garbage input, a dispatch that cannot reach the router
+// — is returned, never raised. A body that completes returns the .kxgw.query reply untouched
+// (under query-scaling that is the .kxgw.deferred marker: the client's message is already
+// suspended with -30!, which a trap around the call does not disturb). A tier's own failure
+// arrives through .kxgw.i.one as `error`msg!("RDB query failed";"type") and passes through.
+.api.i.fail:{[e] `error`msg!(e;"")};
+.api.i.guard:{[body;args] .[body; args; .api.i.fail]};
+// Render a parameter key for a message: symbols plain, anything else as q would print it
+.api.i.str:{[x] $[-11h=type x; string x; 10h=type x; x; .Q.s1 x]};
+
 // ── Validation ───────────────────────────────────────────────────────────
 
 .api.validateTable:{[tab]
@@ -105,7 +130,7 @@
     ];
  };
 
-// Hard rule: queries against a date-partitioned table on `target=hdb/both`
+// Hard rule: queries against a date-partitioned table on `target=hdb`
 // must include a `date` predicate. Without one, q walks every partition on
 // disk before the where-clause runs — fatal for chatbot latency on a
 // multi-year HDB. Enforced HERE (q-side) so direct q clients can't bypass
@@ -203,10 +228,11 @@
     // (back-tick empty / null-guid), and passthrough types (string columns,
     // " ") return the char vector itself — `null` on that is a bool vector.
     // Nested if: q's `and` is not short-circuit, and `null r` on a passthrough
-    // char vector is itself a bool vector.
+    // char vector is itself a bool vector. Plain ASCII in the message: an em dash was
+    // garbled on its way through the MCP server.
     if[ty in "pmdznuvt";
         if[null r;
-            '"Invalid kdb+ literal '",v,"' for type '",enlist[ty],"' — produced null"]];
+            '"Invalid kdb+ literal '",v,"' for type '",enlist[ty],"' - produced null"]];
     r
  };
 
@@ -370,7 +396,7 @@
 // Structured query - validates inputs then dispatches via .kxgw.query.
 // Params dict:
 //   `table   (sym, required)      - table name (must exist in schema registry)
-//   `target  (sym, required)      - `rdb `hdb `both
+//   `target  (sym, required)      - `rdb or `hdb (`both is rejected: one tier per call)
 //   `where   (dict, optional)     - col!value filters. Three accepted shapes:
 //                                     1. Bare scalar      - equality
 //                                     2. Bare 2-elt list  - within range (legacy)
@@ -389,6 +415,11 @@
 //                                   0b: they're dropped so the big columns never
 //                                   cross the wire. No effect when `cols` is set
 //                                   (list a heavy column there to get it).
+// Any other key is rejected (.api.queryParams), so a misspelt or unsupported key — `limit`,
+// which the MCP server applies on its side — fails loudly instead of being ignored.
+//
+// Returns the .kxgw.query result, or `error`msg!(text;"") for a validation failure (never
+// signals: see .api.i.guard).
 //
 // Usage:
 //   h (`.api.query; `table`target!(`energy;`rdb))
@@ -400,9 +431,14 @@
 //   h (`.api.query; `table`target`cols!(`energy;`hdb;`time`consumption))
 //   h (`.api.query; `table`target`by`aggs!(`energy;`rdb;`sym;
 //       `avgC`n!((`avg;`consumption);(`count;`i))))
-.api.query:{[params]
+.api.queryParams:`table`target`where`cols`by`aggs`includeHeavy;
+.api.query:{[params] .api.i.guard[.api.i.query; enlist params]};
+.api.i.query:{[params]
+    if[not 99h=type params; '"params must be a dict"];
     if[not `table in key params; '"Missing required param: table"];
     if[not `target in key params; '"Missing required param: target"];
+    if[count bad:(key params) except .api.queryParams;
+        '"Unknown param(s): ",(" " sv .api.i.str each bad),"; allowed: "," " sv string .api.queryParams];
     tab:params`table;
     target:params`target;
     .api.validateTable[tab];
@@ -443,7 +479,7 @@
  };
 
 // ── Free-form q-SQL passthrough ──────────────────────────────────────────
-// Dispatch a parsed select/exec against rdb/hdb/both. Lighter than .api.query
+// Dispatch a parsed select/exec against rdb or hdb. Lighter than .api.query
 // (no schema validation), heavier than raw .kxgw.query (each query must parse
 // to a read-only select).
 //
@@ -592,9 +628,12 @@
       ()]
  };
 
-// Resolve names to values, dropping any this q build doesn't define.
+// Resolve names to values, dropping any this q build doesn't define. The trap handler receives
+// the error TEXT, so it is the handler that drops the name (Q1: @[value;x;::] kept the text on
+// the list as a string) and warns with it — a missing optional module must not stop the GW
+// (decision D2, reports/2026-11-04-unit-findings-requirements.md).
 .api.i.resolveFnNames:{[names]
-    r:{@[value; x; ::]} each names;
+    r:{@[value; x; {[n;e] .log.warn["qsql allowlist: dropping unresolved function name ",.Q.s1[n]," (",e,")"]; (::)}[x]]} each names;
     r where not (::)~/: r
  };
 
@@ -623,7 +662,11 @@
 .api.i.nsFns:{[nss]
     raze {[ns]
         d:@[value; ns; ()!()];
-        $[99h=type d; (value d) where (type each value d) in 100 101 102 103 104 105 106 107h; ()]
+        if[not 99h=type d; :()];
+        // the namespace dictionary's empty-symbol entry is :: (101h): excluded by key, as
+        // .api.i.nsFnSyms does, so the identity primitive is never allowlisted (Q2)
+        nm:key d; v:value d;
+        v where (0<count each string nm) and (type each v) in 100 101 102 103 104 105 106 107h
      } each nss
  };
 
@@ -658,7 +701,8 @@
 // runtime-defined table.
 .api.qsqlSelectHead: first parse "select from x";
 
-// Validate one query string: must parse, must be a select/exec, must pass the allowlist walk
+// Validate one query string: must parse, must be a select/exec, must pass the allowlist walk.
+// Returns the parse tree (for the placement check).
 .api.i.qsqlValidate:{[query]
     if[not 10h=type query; '"query must be a string"];
     pt:@[parse;query;{'"Parse error: ",x}];
@@ -666,18 +710,69 @@
     if[not head ~ .api.qsqlSelectHead;
        '"Only select/exec queries allowed; got head: ",.Q.s1 head];
     .api.qsqlCheck pt;
-    query
+    pt
  };
 
-.api.qsql:{[target;query]
+// ── Placement of a free-form query ───────────────────────────────────────
+// The tables a validated select/exec reads are the table slot (element 1) of every select node
+// in the tree: the outer one, a select nested in the table slot (`select from select from t`)
+// and one nested in a where clause (`... where p in exec p from q`). A symbol directly in the
+// slot is the table named — known or not, it is checked, so `select from nosuch` is rejected
+// here with "Unknown table" instead of failing on the tier. Inside a table-slot EXPRESSION
+// (`5#trade`, the `by`-after-`from` form (`trade;(`by;`sym))) a symbol counts only when it
+// names a registered table: the others are function names or the `by marker.
+.api.i.isSelect:{[x] $[0h=type x; (1<count x) and (first x)~.api.qsqlSelectHead; 0b]};
+.api.i.qsqlTables:{[pt]
+    if[99h=type pt; :distinct raze .api.i.qsqlTables each value pt];
+    if[not 0h=type pt; :`$()];
+    own:$[.api.i.isSelect pt; .api.i.tableSlot pt 1; `$()];
+    distinct own,raze .api.i.qsqlTables each pt
+ };
+.api.i.tableSlot:{[s] $[-11h=type s; enlist s; .api.i.tableRefs s]};
+.api.i.tableRefs:{[x]
+    $[-11h=type x;        $[x in .api.tables; enlist x; `$()];
+      .api.i.isSelect x;  .api.i.qsqlTables x;
+      0h=type x;          distinct raze .api.i.tableRefs each x;
+      99h=type x;         distinct raze .api.i.tableRefs each value x;
+      `$()]
+ };
+// Every table read must be known and placed on the tier the query goes to (the rejection and
+// its text are .api.query's)
+.api.i.qsqlAllowed:{[tier;tabs]
+    {[tier;t]
+        .api.validateTable t;
+        if[not .catalog.allowed[t;tier]; '"Table is not available on requested target: ",string t]
+     }[tier] each tabs;
+ };
+// The tiers an `all query fans out to: those the catalog places every table it reads on
+// (every registered tier when it names none)
+.api.i.qsqlTiers:{[tabs]
+    .api.validateTable each tabs;
+    tiers:.kxgw.tiers[];
+    placed:tiers where {[tabs;tier] all .catalog.allowed[;tier] each tabs}[tabs] each tiers;
+    if[0=count placed; '"Table is not available on requested target: "," " sv string tabs];
+    placed
+ };
+
+// Free-form select/exec on one target. Returns the .kxgw.query result, or `error`msg!(text;"")
+// for a validation failure (never signals: see .api.i.guard).
+.api.qsql:{[target;query] .api.i.guard[.api.i.qsql; (target;query)]};
+.api.i.qsql:{[target;query]
     .api.validateTarget[target];
     // `all accepts one string for every tier, or a tier!string dictionary
     if[99h=type query;
         if[not target=`all; '"A tier!query dictionary is only valid with target `all"];
         if[count bad:((),key query) except .kxgw.tiers[]; '"Unknown tier(s): "," " sv string bad];
-        .api.i.qsqlValidate each value query;
+        pts:.api.i.qsqlValidate each value query;
+        .api.i.qsqlAllowed'[(),key query; .api.i.qsqlTables each pts];
         :.kxgw.query[`all;query]];
-    .api.i.qsqlValidate query;
+    tabs:.api.i.qsqlTables .api.i.qsqlValidate query;
+    if[target=`all;
+        // One string for every placed tier: the plain string when that is every registered
+        // tier (the core's fan-out), else the same string keyed by the placed tiers
+        tiers:.api.i.qsqlTiers tabs;
+        :.kxgw.query[`all; $[tiers~.kxgw.tiers[]; query; tiers!count[tiers]#enlist query]]];
+    .api.i.qsqlAllowed[target;tabs];
     .kxgw.query[target;query]
  };
 
@@ -758,29 +853,37 @@
  };
 
 // ── Meta entry point ─────────────────────────────────────────────────────
-// .api.meta gives MCP / q clients a structured way to introspect HDB tables.
+// .api.meta gives MCP / q clients a structured way to introspect the tables.
 // Two modes:
-//   no `table key       — list HDB tables (one row, one column `tables` is a sym list)
+//   no `table key       — list the hdb tier's tables (one column `table, a sym list); the
+//   ((::) or ()!())       argument may be (::) or an empty dictionary
 //   `table=<sym>        — return meta of that table (cols, t, f, a) as a regular
 //                         (un-keyed) table so .j.j on the MCP side is straightforward
 //
-// Dispatched via .kxgw.query[`hdb;...] so the answer reflects the HDB
-// (which is the source of truth — RDB has the same shape but in-memory).
+// Placement: the meta of a table comes from the hdb tier when the catalog places it there
+// (the on-disk shape is the source of truth), otherwise from the first tier it is placed on
+// (an rdb-only table has no partition to describe). An unknown table is rejected like
+// everywhere else. Returns the .kxgw.query result, or `error`msg!(text;"") for a validation
+// failure (never signals: see .api.i.guard).
 //
 // Usage:
 //   h (`.api.meta; ()!())
 //   h (`.api.meta; (enlist `table)!enlist `energy)
-.api.meta:{[params]
+.api.meta:{[params] .api.i.guard[.api.i.meta; enlist params]};
+.api.i.meta:{[params]
     if[(99h<>type params) and not (::)~params; '"params must be a dict"];
-    hasT:(99h=type params) and `table in key params;
+    // nested conditional, not `and`: q's `and` evaluates both sides and `key (::)` signals
+    hasT:$[99h=type params; `table in key params; 0b];
     if[hasT;
         if[not -11h=type params`table; '"table must be a symbol"];
         .api.validateTable[params`table]];
+    tier:`hdb;
+    if[hasT; placed:.api.tiersFor params`table; tier:$[`hdb in placed; `hdb; first placed]];
     // Both branches use the `(fn; arg)` parse-tree form so q-IPC evaluates the
-    // call on HDB instead of echoing the lambda back unevaluated. `::` is a
+    // call on the tier instead of echoing the lambda back unevaluated. `::` is a
     // no-op arg the niladic branch ignores.
     q:$[hasT;
         ({[t] 0!meta t}; params`table);
         ({[x] ([] table:tables`.)}; ::)];
-    .kxgw.query[`hdb; q]
+    .kxgw.query[tier; q]
  };

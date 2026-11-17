@@ -43,7 +43,7 @@ Measured by `diff` between the two directories (2026-10-14, branch `main`):
 
 | File | Delta | What changed |
 | --- | --- | --- |
-| `src/rdb.q` | 122 → 271 lines | Role flip from "ingest + serve + EOD" to **writedown role**: periodic `.rdb.flush` writes rows older than `now - FLUSH_INTV_MIN` to `<IDB_DIR>/today/<i>/<table>/`, drops them, persists a watermark atomically, signals IDB; `.u.end` becomes final flush + sorted `p#sym` merge of int-partitions into the HDB date partition; `.rdb.applyWatermark` after replay prevents re-flush; UTC flush cutoff. |
+| `src/rdb.q` | 122 → 271 lines | Role flip from "ingest + serve + EOD" to **writedown role**: periodic `.rdb.flush` writes rows older than `now - FLUSH_INTV_MIN` to `<IDB_DIR>/today/<i>/<table>/`, drops them, persists a watermark atomically, signals IDB; `.u.end` becomes final flush + sorted `p#sym` merge of int-partitions into the HDB date partition; `.rdb.applyWatermark` after replay prevents re-flush; flush cutoff on the TP's local clock (`.z.P` time of day, floored at midnight), never UTC. |
 | `src/chainedrdb.q` | new, 165 lines | **Query-role RDB**: parallel TP subscriber, registers via `.u.regShed`, sheds `time < W` on `.rdb.shedTo` push and a periodic backstop, `.u.end` clears memory only. |
 | `src/idb.q` | new, 76 lines | **Intraday DB**: loads schemas, `cd`s to HDB root for the sym domain, `.idb.reload[]` razes `today/<i>/<table>` slices into memory; called by the RDB after each flush and at EOD. |
 | `src/u.q` | 60 → 78 lines | TP gains `shedSubs`, `.u.regShed`, `.u.broadcastWatermark` and `.z.pc` cleanup of shed subscribers. This is the only change to the tickerplant's pub/sub core. |
@@ -75,8 +75,8 @@ file by the component it will belong to.
 
 | Area | dual-mode files | Notes |
 | --- | --- | --- |
-| Tickerplant | `src/tick.q`, `src/u.q` | kdb-tick with `-noPersist`, `.u.RDB_CONNECTIONS` leader/follower failover in `.z.pc`, Prometheus collectors. |
-| RDB | `src/r.q` (leader role, `MAIN_FLAG`) | Catalog-driven subscription list, tolerant `upd`, EOD restricted to tables with rows or missing partitions (`.rdb.i.eodTables`), trapped tplog replay, `-noPersist`. |
+| Tickerplant | `src/tick.q`, `src/u.q` | kdb-tick with `-noPersist`, the RDB registry `.u.RDB_CONNECTIONS` (role, end-of-day priority, readiness, leader flag; `.u.regRDB`, `.u.rdbReady`, `.u.eodAck` for an electing extension to wrap), Prometheus collectors. |
+| RDB | `src/r.q` (leader role, `MAIN_FLAG`) | Catalog-driven subscription list, tolerant `upd`, EOD restricted to tables with rows or missing partitions (`.rdb.i.eodTables`), trapped tplog replay (`.rdb.replayOk`), `-noPersist`; the leader action `.rdb.eod`, the follower action `.rdb.eodClear`, and the fenced entry `.u.endAs` that holds the closing day (`.rdb.held`) until the leader confirms. |
 | HDB | `src/hdb.q` lines 1–12 and 455–640 (no `-buildIndex`) | `.hdb.reload`/`.hdb.refresh`, `-T` disarm/restore with `.z.pc` safety net, `.db.execAsync`, metrics. |
 | FH | `src/fh.q` + `samples/data/fh-analytics/publish-trade.q` | Loads a directory of `.fh.upsert.*` publishers; `.Q.trp`-protected timer; FH_TIMER default guard. |
 | RTE | `src/rte.q` | `<X>Raw` → `<X>` convention with `.rte.enrich.<table>` hook from `RTE_ENRICH_FILE`. Tick's RTE instead has a registration API (`.rte.addEnrichment/.rte.addSubscription/.rte.pub`). Both are valid; see §6. |
@@ -91,7 +91,7 @@ file by the component it will belong to.
 | Query router | `src/qr.q` | `WORKERS` registry keyed by handle, FIFO `QUEUE`, `MAX_PER_WORKER=1`, `MAX_QUEUE_DEPTH` backpressure, round-robin over eligible workers, `.qr.canServe[target;vc;cc]` capability routing, `.qr.complete` drains the queue, 60 s inflight reset, `.qr.dequeue` on timeout or cancel. |
 | Deferred-sync gateway | `src/gw.q` | `REQUESTS` table, `-30!` suspend/resume, `.kxgw.query/.kxgw.callback/.kxgw.cancel`, `REQ_TIMEOUT` sweep, fail-all-inflight on QR loss, QR reconnect timer, `.kxgw.targets` allowlist. |
 | Query processor | `src/qp.q` | Registers with QR, opens its paired RDB and HDB, executes `` `rdb/`hdb `` or fans out `` `both `` via `.db.execAsync` + `.qp.collectResult`, callbacks to GW with `.qp.sendResult`, 5 s capability re-probe and re-register. |
-| Read replicas | `src/r.q` follower role (`RDB_N`), `src/hdb.q` data-only (`HDB_N`) | Followers register as non-leader in `.u.RDB_CONNECTIONS`; leader broadcasts `\l .` to every `-hdbPort` peer at EOD; `.rdb.addHdb` + `utils/add-hdb-peer.q` widen the list at runtime. |
+| Read replicas | `src/r.q` follower role (`RDB_N`), `src/hdb.q` data-only (`HDB_N`) | Followers register at end-of-day priority 100 (the core RDB at 0) in `.u.RDB_CONNECTIONS`; the TP elects the leader by priority among the replayed RDBs and fences end of day (`.u.endAs`, confirmed by `.u.eodAck`); the leader broadcasts `\l .` to every `-hdbPort` peer at EOD; `.rdb.addHdb` + `utils/add-hdb-peer.q` widen the list at runtime. |
 | REST adapter pool | `src/rest-gw.q`, `samples/analytics/*.q` | N processes on `-p rp,PORT` (SO_REUSEPORT), kx.rest, each endpoint calls `.restgw.query` → GW sync IPC. Same `.endpoints` registration format as tick's GW. |
 | Scripts | `scripts/scale.sh` (triplets and REST_GWs up/down/to/status), `restart.sh` (triplet names), `monitor.sh` (topology from `-m`), `utils/wait-ready.q` | Port scheme `PARALLEL_PORT_RANGE_START + 3i (+1, +2)`. |
 | Tests | `tests/api-test.q` (72 checks), `tests/load-test.sh`, `tests/client.q`, `tests/rest-test.q` | |
@@ -206,7 +206,7 @@ kdbx-tick-reference-architecture/
 ├── core/                        # the hardened basic tick architecture (today's tick/)
 │   ├── README.md
 │   ├── src/        tick.q u.q rdb.q hdb.q fh.q rte.q gw.q client.q
-│   ├── utils/      main.q catalog.q catalog-gen.q logging.q timer.q metrics.q tls.q hooks.q
+│   ├── utils/      main.q catalog.q catalog-gen.q logging.q timer.q metrics.q tls.q hooks.q sub.q
 │   ├── scripts/    startup.sh shutdown.sh restart.sh monitor.sh rotate-logs.sh fh-timer.sh lib/
 │   └── tests/      api-test.q rest-test.q e2e-test.q
 └── components/
@@ -247,6 +247,11 @@ A component is attachable when it satisfies all of the following.
 .comp.modules:`symbol$();                          / KDB-X modules it loads beyond the core's
 ```
 
+The manifest is data, not a q script: a hyphenated name (`` `batch-ingest ``) is a bare symbol literal
+that q would parse as a subtraction, so it is never loaded with `\l`. It is read line by line by the
+launcher (`ra_manifest_field`, sed), by `tests/test_components.py` and by `tests/unit/manifests-test.q`
+(which rewrites `` `a-b `` to `` `$"a-b" `` before evaluating a value). Decision of 2026-11-17: keep this form.
+
 The manifest is read by the core launcher to order startup, by the core GW to register
 tiers, and by the docs/test tooling to check that nothing undeclared is touched.
 
@@ -274,10 +279,11 @@ them; it never edits a core file.
 | --- | --- | --- |
 | All | `-ext <file> [<file> ...]` CLI arg: extension files loaded after the core script's definitions, before the final `system"t"` | every component |
 | All | `.timer.funcs[`name]` (exists today), protected `.z.ts` | every component |
-| All | `.hooks.pc[`name]:{[h] ...}` chain so `.z.pc` can be extended without being replaced | TP shed subscribers, TP RDB failover, HDB `-T` restore |
+| All | `.hooks.pc[`name]:{[h] ...}` chain so `.z.pc` can be extended without being replaced | TP shed subscribers, TP RDB election on close, HDB `-T` restore |
 | All | `.metrics.collectors[`name]` (exists in dual-mode) | every component |
+| All (`sub.q`) | the shared TP subscriber (core 1.4.0): `.sub.add[name;opts]` (tables, syms, handler, replay `log`/`none`/`custom`, reset, onEnd, onConnect/onDisconnect, required, maxRetries, connect), `.sub.extend[name;table;syms]`, `.sub.remove[name]`, `.sub.status[]`, `.sub.h[name]`, `.sub.connect` / `.sub.reconnect`; one `.hooks.pc` and one `.timer.funcs` entry for every subscription, the root `upd` routed by subscription, `.u.end` chained to each `onEnd`, the `sub_*` metrics | RTE (replay `none`); a component's stateful process (`core/tests/fixtures/sub-fixture.q` is the model). The RDB roles keep their own connect and `.u.rep` for now |
 | TP (`u.q`) | `.u.hooks.sub`, `.u.hooks.pc`, generic `.u.broadcast[fn;args;handles]` | intraday-writedown (`regShed/broadcastWatermark`), query-scaling (`RDB_CONNECTIONS`) |
-| RDB | role flag `-role leader|follower|writedown|chained`; `.rdb.eod` (replaceable), `.rdb.hooks.afterReplay`, `.rdb.hooks.eod`, `.rdb.addHdb` (any role, announced to the TP), `.rdb.fillPartitions[root]` (core 1.2.0: a replacement EOD completes every partition before the reload signals), `.rdb.eodFailed` | intraday-writedown (flush/merge EOD, fill), query-scaling (follower, EOD peer broadcast, HDB-list union on failover) |
+| RDB | role flag `-role leader|follower|writedown|chained`; end-of-day priority `-eodPriority` / `.rdb.eodPriority` (core 1.3.0); `.rdb.eod` (the leader action, replaceable), `.rdb.eodClear` (the follower action), `.rdb.eodPast` (a closed day this RDB never held), `.rdb.hooks.afterReplay`, `.rdb.hooks.eod`, `.rdb.addHdb` (any role, announced to the TP), `.rdb.fillPartitions[root]` (core 1.2.0: a replacement EOD completes every partition before the reload signals), `.rdb.eodFailed`, `.rdb.tpDate`, `.rdb.held` / `.rdb.eodConfirmed`, `.u.endAs` | intraday-writedown (flush/merge EOD, priority 0, staging stamped by day, fill), query-scaling (follower at 100, the election and the fenced end of day on the TP, HDB-list union on promotion) |
 | HDB | `.hdb.reload[]`/`.hdb.refresh[]` (exist), `.hdb.hooks.afterLoad`, `.hdb.capabilities` dictionary (`vectorCapable`, `cuvsCapable`, ...), `.hdb.indexList` default empty | dual-mode, gpu, batch-ingest |
 | GW | **tier registry** `.kxgw.tiers` (`` `rdb`hdb `` by default; a component adds `` `idb ``), `` `all `` fan-out over every registered tier (see §9.3), **target registry** `.kxgw.addTarget[target;handler]` (GW-local: the handler runs in the GW under every dispatch strategy) and `.kxgw.addRoutedTarget[target;handler]` (routed: the synchronous strategy runs the handler; a dispatch-replacing component sends the target to its workers, which must hold an executor — query-scaling's `.qp.handlers`), **dispatch strategy** `.kxgw.dispatch` (sync default; query-scaling replaces it with the deferred-sync/QR path and keeps GW-local handlers running in the GW), **continuation** `.kxgw.queryThen[target;query;cb]` with its strategy `.kxgw.dispatchThen` and marker `.kxgw.deferred` / `.kxgw.isDeferred` (core 1.2.0: a GW-local handler composes on a tier result without blocking a deferring GW), **entry-point registry** `.kxgw.addEntryPoint[name]` / `.kxgw.entryPoints` (a deferring strategy suspends a client's sync message only when it is a direct call of a registered entry point; everything else runs synchronously so it keeps its own value), `.kxgw.targets` allowlist | intraday-writedown, query-scaling, query-api, dual-mode, gpu, mcp (direct entry-point calls) |
 | Catalog | `config/catalog.q` (mandatory, see §9.4): `.catalog.tiers` appended by tier-adding components, `.catalog.validators` for component rules, `.catalog.roles` for component table roles | intraday-writedown, dual-mode |
@@ -345,8 +351,10 @@ dual-mode proved out and that belongs to every deployment regardless of componen
   watchdog with lock and pause file, log rotation, restart by process name, and
   **macOS and Linux portability** (`ps -o comm=`, `grep -E`, no `/proc`).
 - **Persistence**: `-noPersist` for ephemeral demos.
-- **Leader/follower RDB registration** in the TP (`.u.RDB_CONNECTIONS`): the data
-  structure is cheap and generic; the failover action stays with query-scaling.
+- **RDB registration** in the TP (`.u.RDB_CONNECTIONS`: role, end-of-day priority,
+  readiness, leader flag, plus the `.u.rdbReady` / `.u.eodAck` messages): the data structure
+  and the protocol are cheap and generic; the election and the fenced end of day stay with
+  query-scaling.
 - **Query tiers**: `` `rdb `` and `` `hdb `` plus `` `all `` (replaces `` `both ``, no
   alias; returns a dictionary keyed by every registered tier so components can add tiers
   without breaking callers; see §9.3).
@@ -374,7 +382,9 @@ Core processes extended: `TP` (shed-subscriber registry and watermark relay), `G
 Mechanics (unchanged from tick-x): periodic flush to `<IDB_DIR>/today/<i>/`, atomic
 watermark file, watermark relayed through the TP so shedding is ordered after data
 delivery, periodic backstop, EOD merge into a sorted `p#sym` date partition, replay
-safety through `.rdb.applyWatermark`, UTC cutoff.
+safety through `.rdb.applyWatermark`. One change from tick-x: the cutoff and watermark are on
+the TP's local clock (`.z.P` time of day, floored at `0D00:00`), not UTC (`.z.p`), and the sample
+feeds stamp `time` with `.z.N`; see `components/intraday-writedown/README.md`.
 
 Attachment: `-ext components/intraday-writedown/src/tp-ext.q` on the TP adds
 `shedSubs/regShed/broadcastWatermark` through `.u.hooks`; `-ext .../gw-ext.q` registers
@@ -398,8 +408,8 @@ streaming path.
 
 Processes added: `QR`, `QP_N`, `RDB_N` (follower), `HDB_N` (data-only), `REST_GW_N`.
 Core processes extended: `GW` (dispatch strategy replaced by deferred-sync through QR),
-`RDB` (leader broadcasts EOD reload to every peer HDB; `.rdb.addHdb`), `TP` (leader
-failover action in `.u.RDB_CONNECTIONS`).
+`RDB` (leader broadcasts EOD reload to every peer HDB; `.rdb.addHdb`), `TP` (the priority
+election over `.u.RDB_CONNECTIONS` and the fenced end of day).
 
 Mechanics: as inventoried in §3.2. The REST adapter pool replaces the core GW's
 in-process kx.rest listener: when this component is attached the GW stops serving HTTP
@@ -409,7 +419,13 @@ unchanged, so `samples/analytics/*.q` load in either place.
 Attachment: `-ext .../gw-ext.q` replaces `.kxgw.dispatch` with the QR path and installs
 `REQUESTS`, `.kxgw.callback/.kxgw.cancel`, the timeout sweep and the QR reconnect timer;
 `-ext .../rdb-ext.q` adds the follower role and EOD peer broadcast; `-ext .../tp-ext.q`
-adds `.u.failoverRDB` to the `.z.pc` hook chain; `scripts/hooks.sh` contributes triplet
+wraps `.u.regRDB` / `.u.rdbReady` with the election (`.u.qs.elect` / `.u.qs.settle`: alive,
+replayed, non-null priority; priority then shortlex name then handle; a sitting leader is
+displaced only by a strictly lower priority), adds `.u.failoverRDB` to the `.z.pc` hook chain
+and replaces `.u.end` / `.u.eodAck` with the fenced end of day (every RDB gets
+`.u.endAs[date;isLeader]`, the followers hold the day until the leader's ack is relayed as
+`.u.eodConfirmed`, a dead or failed saver is replaced and the day re-issued to the next
+leader); `scripts/hooks.sh` contributes triplet
 and REST_GW launch, `scale.sh`, `wait-ready.q`, topology-aware `monitor.sh` and
 `restart.sh` names.
 
@@ -429,7 +445,13 @@ Processes added: none. Core process extended: `GW` (loads schemas, `api.q`, runs
 Mechanics: as inventoried in §3.3, minus the catalog, which is part of the core (§9.4).
 `.api.query` validates targets with `.catalog.allowed`, adds the virtual `date` column
 for `.catalog.partitioned`, and takes its table inventory from the schemas the catalog
-has already validated.
+has already validated. Placement applies to every entry point (`.api.qsql` on every table
+a query reads, `.api.meta`, `.api.compareWindows`), and `all` fans out to the placed tiers
+only. Error contract: an entry point never signals; a validation failure is returned as
+`` `error`msg!(text;"") `` (the shape `.kxgw.query` uses for an unknown target) and a tier
+failure as `` `error`msg!("RDB query failed";"type") ``, so a direct caller checks
+`` `error in key r `` and the MCP server classifies the text. The guarantee is one trap at the
+entry-point boundary (`.api.i.guard`); the validation helpers keep signalling internally.
 
 Attachment: `-ext .../gw-ext.q` only.
 
@@ -517,12 +539,12 @@ intraday-writedown shapes.
 
 | Combination | Equivalent to | Status |
 | --- | --- | --- |
-| core | `tick/` | built and hardened; `core/tests/run_e2e.py` 69/69 (2026-11-05) |
-| core + intraday-writedown | `tick-x/` | component built; harness 60/60 (2026-11-05); `tick-x/` kept until the deletion decision |
-| core + query-scaling | dual-mode `-p realtime,query` with `VECTOR_HDB_COUNT=0` | component built; harness 79/79, routing 55/55 and 62/62 (2026-11-05) |
-| core + query-api + batch-ingest + dual-mode | dual-mode without triplets | built; dual-mode harness 84/84 plain, 84/84 strict (2026-11-05), the single HDB is the writer |
-| core + query-scaling + query-api + batch-ingest + dual-mode (+ doc-ingest, gpu, mcp) | the dual-mode reference | built; dual-mode `--scaled` 87/87, doc-ingest 69/69 and 71/71 scaled, mcp 73/73 and 79/79 with dual-mode (2026-11-05); gpu 61/61 and 66/66 on the L4 (2026-10-30); the oracle passed against the composed stack on 2026-10-29 (`tests/oracle/`), not yet rerun on core 1.2.0 |
-| core + intraday-writedown + query-scaling | IDB as a third peer of every QP (`-idbPort` from the intraday hooks); `all` through the router keyed `rdb idb hdb` | routes and composes (oracle api-test 68/68), **with a caveat**: the worker RDB replicas are followers and do not shed on the flush watermark, so after the first intraday flush `all` double counts rows present in both `rdb` and `idb` (measured in `reports/2026-10-30-attach-validation.md`); running the replicas in the chained role is the fix and remains future |
+| core | `tick/` | built and hardened; `core/tests/run_e2e.py` 83/83 (macOS, 2026-11-16) |
+| core + intraday-writedown | `tick-x/` | component built; harness 66 (macOS, 2026-11-16); `tick-x/` kept until the deletion decision |
+| core + query-scaling | dual-mode `-p realtime,query` with `VECTOR_HDB_COUNT=0` | component built; harness 98/98, routing 55/62 (macOS, 2026-11-16) |
+| core + query-api + batch-ingest + dual-mode | dual-mode without triplets | built; dual-mode harness 85/85 plain and 85/85 strict (macOS, 2026-11-16), query-api 86/86 plain and scaled, batch 57, the single HDB is the writer |
+| core + query-scaling + query-api + batch-ingest + dual-mode (+ doc-ingest, gpu, mcp) | the dual-mode reference | built; dual-mode 85/85 plain, 85/85 strict, 88/88 scaled (macOS, 2026-11-16), doc-ingest 79/81, mcp 73/79, gpu 50 (macOS, `RA_SKIP_MODULE_CHECK`), oracle 163/163 (`tests/oracle/`), lifecycle 35; unit 2232 assertions in 37 suites, 5 skipped; unittest 37 |
+| core + intraday-writedown + query-scaling | IDB as a third peer of every QP (`-idbPort` from the intraday hooks); every replica `RDB_i` runs `rdb-chained.q` (`-ext` from the intraday hooks): sheds on the flush watermark, ineligible for end of day; `all` through the router keyed `rdb idb hdb` and exact | built; `components/query-scaling/tests/run_composition_e2e.py` 81/81 (macOS, 2026-11-16): `all` counts every row once after a flush, after an end of day and after a replica restart; the writedown RDB is the only saver in every order of failure and return, and a day closed while it was down is saved complete on its return (staging + the tail recovered from the TP log). The earlier double count (`reports/2026-10-30-attach-validation.md`) is gone |
 | core + intraday-writedown + dual-mode | vectors on HDB, text streaming through IDB | future |
 
 Rule: a combination is supported only when its e2e suite exists and passes. The matrix

@@ -4,7 +4,7 @@
 // signal (the real one logs and exits) so every fail-loud path is observable as an error.
 // Run through: q tests/unit/run-unit.q -suite catalog -q
 .ra.home:.ut.home;
-.ra.fatal:{[m] 'm};
+.ra.fatal:{[m] p:"Invalid deployment catalog ["; '$[p~(count p)#m; p,"<catalog>",(first ss[m;"]: "])_m; m]};  / q truncates signals at 254 chars: drop the checkout-dependent path so the tail survives
 .log.info:{[x]}; .log.warn:{[x]}; .log.error:{[x]}; .log.fatal:{[x]};
 fixture:.ut.home,"/tests/unit/fixtures/catalog.q";
 setenv[`CATALOG_FILE; fixture];

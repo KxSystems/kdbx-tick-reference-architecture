@@ -12,6 +12,9 @@
 // Loads every `.q` schema from -schemaDir, checks them against the deployment catalog, opens
 // (or rotates) the TP log under $TPLOG_NAME/-tplogDir, accepts subscriptions from RDB / RTE /
 // other clients, fans publishes out, and rolls the day over via `.u.endofday` on midnight.
+// On boot the date (and so the log) comes from the newest log for the prefix when that log is
+// dated today or later, otherwise from the calendar (`.u.bootDate`): a restart after a forced
+// `.u.endofday[]` resumes the post-EOD day instead of reopening the day the RDB already saved.
 //
 // q core/src/tick.q -p $TICK_PORT -schemaDir $SCHEMA_DIR -tplogDir $TPLOG_DIR [-noPersist 1] -procName TP
 //
@@ -47,16 +50,37 @@ ld:{if[not type key L::`$(-10_string L),string x;.[L;();:;()]];
     hopen L
     };
 
+// @desc The date to boot on: the newest `<prefix><yyyy.mm.dd>` log among file names `y`
+// when it is dated today (`z`) or later, otherwise today.
+// The date a TP is on is durable state, not the wall clock: after a forced `.u.endofday[]` the
+// TP is a day ahead of the calendar with a fresh log, and the RDB has saved the previous day to
+// the HDB. A restart that took `.z.D` would reopen the saved day's log, the RDB would replay a
+// day already on disk and the post-EOD rows would fall out of its memory (N1). Yesterday's log
+// (a restart after midnight) does not count: today starts a new log as before. Files that are
+// not exactly `<prefix><yyyy.mm.dd>` (a `.bak`, another prefix) are ignored.
+//
+// @param x       {string}    TP log file prefix (e.g. "sym")
+// @param y       {symbol[]}  File names in the log directory (`key` of it; () when missing)
+// @param z       {date}      Today
+// @return        {date}
+bootDate:{[x;y;z] if[0=count y:(),y; :z]; n:count x; f:string y where (y like x,"????.??.??") and (n+10)=count each string y; max z,ds where not null ds:"D"$n _/:f};
+
 // @desc Bootstrap the tickerplant — initialize pub/sub state, validate schema, open log
 // Validates that every published table starts with `time,sym (else throws 'timesym),
-// applies `g#sym` to in-memory tables, sets the date, and opens the TP log when y is non-empty.
+// applies `g#sym` to in-memory tables, sets the date (see `bootDate`; today when logging is
+// off), and opens the TP log when y is non-empty.
+//
+// Clock: the TP's day is the LOCAL date (.z.D), it rolls at local midnight (`ts`, from .z.P),
+// and a row that arrives without a time is stamped with the local time of day ("n"$.z.P).
+// Everything downstream that stamps or cuts by time of day (the feeds' .z.N, the
+// intraday-writedown cutoff and watermark) uses the same local clock, never .z.n / .z.p.
 //
 // @param x       {string}    TP log file prefix (e.g. "sym")
 // @param y       {string}    Log directory ("" disables on-disk logging)
 tick:{init[];
     if[not min(`time`sym~2#key flip value@)each t;'`timesym];
     @[;`sym;`g#]each t;
-    d::.z.D;
+    d::$[count y;bootDate[x;key hsym`$":",y;.z.D];.z.D];
     if[l::count y;L::`$":",y,"/",x,10#".";l::ld d]
     };
 

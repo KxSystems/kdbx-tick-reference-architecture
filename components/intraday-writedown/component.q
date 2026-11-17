@@ -11,6 +11,6 @@
 .comp.extends:`TP`GW;
 .comp.env:`IDB_DIR`IDB_PORT`CHAINED_RDB_PORT`FLUSH_INTV_MIN;
 .comp.tiers:enlist `idb;
-.comp.version:"0.1.0";
+.comp.version:"0.3.0";
 .comp.core:"1.0.0";
 .comp.modules:`symbol$();

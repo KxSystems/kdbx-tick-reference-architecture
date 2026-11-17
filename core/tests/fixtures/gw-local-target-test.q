@@ -33,7 +33,7 @@ GW_PORT:"I"$first CLI_ARGS[`gwPort];
     ];
  };
 .t.section:{.log.info["=== ",x," ==="]; -1 "=== ",x," ==="};
-.t.waitFor:{[pred;secs] i:0; while[(i<secs*2) and not 1b~@[pred;::;{0b}]; system "sleep 0.5"; i+:1]; i<secs*2};
+.t.waitFor:{[pred;secs] dl:.z.p+`timespan$1e9*secs; while[not ok:1b~@[pred;::;{0b}]; if[.z.p>dl; :0b]; system "sleep 0.5"]; ok};   / wall-clock deadline, not an iteration count
 .t.trap:{[msg] @[gwh; msg; {(`signal;x)}]};
 
 gwh:@[hopen; `$"::",string GW_PORT; {.log.error["Cannot connect to GW on port ",string GW_PORT]; exit 1}];

@@ -4,7 +4,7 @@
 // itself is a one-shot process) and the hdb-ext.q path/env helpers (.hdb.i.hdbDirNorm, the
 // AIUROOT derivation, .hdb.aiu.i.envJ). core/utils/catalog.q is loaded against the fixture.
 // Run through: q tests/unit/run-unit.q -suite dual-mode -q   (both dual-mode suites)
-.ra.home:.ut.home; .ra.fatal:{[m] 'm};
+.ra.home:.ut.home; .ra.fatal:{[m] p:"Invalid deployment catalog ["; '$[p~(count p)#m; p,"<catalog>",(first ss[m;"]: "])_m; m]};
 .log.info:{[x]}; .log.warn:{[x]}; .log.error:{[x]}; .log.fatal:{[x]};
 setenv[`CATALOG_FILE; .ut.home,"/tests/unit/fixtures/catalog.q"];
 freshCatalog:{[] system"l ",.ut.home,"/core/utils/catalog.q"};

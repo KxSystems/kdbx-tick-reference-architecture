@@ -63,3 +63,12 @@ Working rules for this effort:
 - Every phase ends with its e2e suite green on both macOS and Linux (Linux via
   `ssh nsansone@10.216.208.153`, VPN required).
 - Each component ships its own `arch/<name>.drawio.png` in the sketch style above.
+
+## Working with agents
+
+Batches of work (fixes, features, regression, Linux/GPU runs) are delegated: the session that receives them
+plans, briefs, integrates and reports, and agents do the work, with the model chosen by role (`fable` develops,
+`opus` runs and verifies, `sonnet` does simple coordination). The rules every agent follows, the hold list of
+work not yet released, the brief checklist and the hand-back format are in [AGENT.md](AGENT.md). The procedure is
+the `tickx-batch` skill (`.claude/skills/tickx-batch/`), and `.claude/agents/` defines the three agent roles.
+Nothing is committed or pushed without the owner's go.

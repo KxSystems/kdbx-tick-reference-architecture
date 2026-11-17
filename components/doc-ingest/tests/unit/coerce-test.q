@@ -11,8 +11,8 @@ HDB_DIR:hsym `$tmp,"/hdb"; system"mkdir -p ",tmp,"/hdb";
 EMBED_DIMS:3; EMBED_METRIC:`CS; EMBED_MODEL:`$"test-model";
 .ut.loadDefs["components/doc-ingest/src/ingest.q";
     `.ingest.tok.enabled`.ingest.tok.f`.ingest.tok.pykxq`.ingest.tokenize,
-    `.ingest.asStr`.ingest.toSym`.ingest.mval`.ingest.pj`.ingest.sf`.ingest.lf`.ingest.i.normaliseIds,
-    `.ingest.collections`.ingest.saveCollections`.ingest.loadCollections,      / catalogueDir/File are set below (defined with a space before ':' in the source)
+    `.ingest.asStr`.ingest.toSym`.ingest.mval`.ingest.pj`.ingest.sf`.ingest.lf`.ingest.i.parseLong`.ingest.i.normaliseIds,
+    `.ingest.collections`.ingest.catalogueReadOnly`.ingest.i.isCatalogue`.ingest.saveCollections`.ingest.loadCollections,      / catalogueDir/File are set below (defined with a space before ':' in the source)
     `.rag.ping`.rag.collectionExists`.rag.listCollections`.rag.createCollection`.rag.getMetadataSchema`.rag.addMetadataSchema,
     `.rag.deleteDocumentsByMeta`.rag.rehydrate`.rag.emptyHit];
 
@@ -37,11 +37,14 @@ EMBED_DIMS:3; EMBED_METRIC:`CS; EMBED_MODEL:`$"test-model";
 .ut.match["the value is coerced with asStr"; {.ingest.mval[(enlist `page)!enlist 3; `page]}; enlist "3"];
 .ut.match["a missing key -> empty"; {.ingest.mval[(enlist `source)!enlist "{}"; `nope]}; ""];
 .ut.match["a non-dict -> empty"; {.ingest.mval["not a dict"; `source]}; ""];
-// D2 (see the report): the string-key fallback re-casts the key to a SYMBOL (`$string k) and
-// looks that up again, so a string-keyed metadata dict always reads as "" — the documented
-// "symbol or string key" contract holds for symbol keys only.
-.ut.skip["string-keyed dict (PyKX) with the matching symbol key"; "runtime gap D2 (reports/2026-10-30-contract-unit.md): .ingest.mval never matches string keys"];
-.ut.match["(D2 repro) a string-keyed dict reads as empty"; {.ingest.mval[(enlist "source")!enlist "{}"; `source]}; ""];
+// D2 (fixed): the string-key fallback re-cast the key to a SYMBOL (`$string k) and looked that
+// up again, so a string-keyed metadata dict always read as "". Keys and k are now compared as
+// symbols whichever form each arrives in, so the documented "symbol or string key" holds.
+.ut.match["string-keyed dict (PyKX) with the matching symbol key (D2)"; {.ingest.mval[(enlist "source")!enlist "{}"; `source]}; "{}"];
+.ut.match["(D2) string-keyed dict, string key"; {.ingest.mval[("source";"other")!("{}";"xy"); "other"]}; "xy"];
+.ut.match["(D2) symbol-keyed dict, string key"; {.ingest.mval[`source`other!("{}";"x"); "source"]}; "{}"];
+.ut.match["(D2) a missing key in a string-keyed dict -> empty"; {.ingest.mval[(enlist "source")!enlist "{}"; `nope]}; ""];
+.ut.match["(D2) a one-char string key is matched too"; {.ingest.mval[(enlist enlist "k")!enlist 7; `k]}; enlist "7"];
 
 .ut.feature ".ingest.pj / .sf / .lf";
 .ut.match["pj: JSON text -> dict"; {.ingest.pj "{\"a\":1,\"b\":\"xy\"}"}; `a`b!(1f;"xy")];
@@ -53,20 +56,28 @@ EMBED_DIMS:3; EMBED_METRIC:`CS; EMBED_MODEL:`$"test-model";
 .ut.match["sf: symbol field"; {.ingest.sf[(enlist `type)!enlist `para; `type]}; "para"];
 .ut.match["sf: other field -> .Q.s1"; {.ingest.sf[(enlist `n)!enlist 2f; `n]}; "2f"];
 .ut.match["sf: missing -> empty"; {.ingest.sf[(enlist `a)!enlist "x"; `b]}; ""];
-// D3 (see the report): `if[not (99h=type d) and f in key d; :""]` is not short-circuit, so a
-// non-dict argument reaches `key d` and signals 'type instead of returning the documented "".
-.ut.skip["sf: non-dict -> empty"; "runtime gap D3 (reports/2026-10-30-contract-unit.md): .ingest.sf / .ingest.lf signal 'type on a non-dict (non-short-circuit and)"];
-.ut.match["sf on a string happens to return empty (key of a list does not signal)"; {.ingest.sf["xx"; `b]}; ""];
-.ut.err["(D3 repro) sf on a long signals type"; {.ingest.sf[3; `b]}; "type"];
+// D3 (fixed): `if[not (99h=type d) and f in key d; :""]` was not short-circuit, so a non-dict
+// argument reached `key d` and signalled 'type. The guards are nested now: "" / 0Nj as documented.
+.ut.match["sf: non-dict -> empty (D3)"; {.ingest.sf[3; `b]}; ""];
+.ut.match["sf on a string -> empty"; {.ingest.sf["xx"; `b]}; ""];
+.ut.match["(D3) sf on (::), a table and a symbol -> empty, no signal"; {.ingest.sf[;`b] each ((::); ([] b:1 2); `b)}; ("";"";"")];
 .ut.match["lf: float (JSON number) -> long"; {.ingest.lf[(enlist `page_number)!enlist 3f; `page_number]}; 3];
 .ut.match["lf: long -> long"; {.ingest.lf[(enlist `page_number)!enlist 3; `page_number]}; 3];
 .ut.match["lf: missing -> null"; {.ingest.lf[()!(); `page_number]}; 0N];
-.ut.err["(D3 repro) lf on a long signals type"; {.ingest.lf[3; `page_number]}; "type"];
-// D1 (see the report): "j"$ on text is a per-character ASCII cast, so a page number that
-// arrives as the text "3" reads as 51 and "many" as 109 97 110 121. JSON numbers arrive as
-// floats (above), so the normal path is fine; pinned as the current behaviour.
-.ut.match["(D1) lf: a numeric string is cast per character"; {.ingest.lf[(enlist `page_number)!enlist enlist "3"; `page_number]}; enlist 51];
-.ut.match["(D1) lf: a non-numeric string is its ASCII codes, not a null"; {.ingest.lf[(enlist `page_number)!enlist "many"; `page_number]}; 109 97 110 121];
+.ut.match["lf: non-dict -> null (D3)"; {.ingest.lf[3; `page_number]}; 0N];
+.ut.match["(D3) lf on (::), a string and a table -> null, no signal"; {.ingest.lf[;`page_number] each ((::); "xx"; ([] page_number:1 2))}; 0N 0N 0N];
+.ut.match["lf: a symbol value is bad -> null"; {.ingest.lf[(enlist `page_number)!enlist `x; `page_number]}; 0N];
+// D1 (fixed): "j"$ on text was a per-character ASCII cast, so a page number that arrived as the
+// text "3" read as 51 and "many" as 109 97 110 121. Text is parsed now ("J"$, then "F"$ for a
+// decimal spelling); non-numeric text is the null. JSON numbers still arrive as floats (above).
+.ut.match["(D1) lf: numeric text is parsed, not cast per character"; {.ingest.lf[(enlist `page_number)!enlist enlist "3"; `page_number]}; 3];
+.ut.match["(D1) lf: multi-digit text"; {.ingest.lf[(enlist `page_number)!enlist "42"; `page_number]}; 42];
+.ut.match["(D1) lf: non-numeric text is the null, not ASCII codes"; {.ingest.lf[(enlist `page_number)!enlist "many"; `page_number]}; 0N];
+.ut.match["(D1) lf: a decimal spelling is rounded to a long"; {.ingest.lf[(enlist `page_number)!enlist "3.0"; `page_number]}; 3];
+.ut.match["(D1) lf: empty text and blanks are the null"; {{.ingest.lf[(enlist `page_number)!enlist x; `page_number]} each (""; "  ")}; 0N 0N];
+.ut.match["(D1) lf: a char atom (one-char text) parses"; {.ingest.lf[(enlist `page_number)!enlist "7"; `page_number]}; 7];
+.ut.match["(D1) lf: a negative and a padded number"; {{.ingest.lf[(enlist `page_number)!enlist x; `page_number]} each ("-2"; " 12 ")}; -2 12];
+.ut.match["(D1) parseLong on its own: 3, 3.0, many, empty"; {.ingest.i.parseLong each (enlist "3"; "3.0"; "many"; "")}; 3 3 0N 0N];
 
 .ut.feature ".ingest.i.normaliseIds";
 .ut.match["a list of strings is returned as strings"; {.ingest.i.normaliseIds ("aa";"bb")}; ("aa";"bb")];
@@ -113,10 +124,46 @@ py:{[r] (enlist `)!enlist r};
 .ut.match["loadCollections with no file is a no-op"; {f:.ingest.catalogueFile; .ingest.catalogueFile:hsym `$tmp,"/nope"; .ingest.loadCollections[]; .ingest.catalogueFile:f; .rag.listCollections[]}; enlist `docs];
 .ut.match["a corrupt catalogue file is logged, not fatal"; {f:.ingest.catalogueFile; bad:hsym `$tmp,"/bad"; bad 0: enlist "junk"; .ingest.catalogueFile:bad; n:count LOGS; .ingest.loadCollections[]; .ingest.catalogueFile:f; count[LOGS]>n}; 1b];
 
+// The guard: a load that fails (unreadable file, or a file holding something that is not a
+// catalogue) makes the catalogue read-only, so the next save (createCollection) cannot replace
+// the persisted file with the near-empty in-memory table. A good load, or no file, clears it.
+.ut.feature "catalogue guard: a failed load never lets a save overwrite the persisted file";
+good:.ingest.catalogueFile;                                 / persisted above, holds `docs
+goodDir:.ingest.catalogueDir;
+bad:hsym `$tmp,"/bad";                                      / the text file from the assertion above
+wrong:hsym `$tmp,"/wrong"; wrong set 1 2 3;                 / a q object that is not a catalogue
+reset:{[] .ingest.catalogueFile:good; .ingest.catalogueDir:goodDir; .ingest.collections:0#.ingest.collections; .ingest.loadCollections[]};
+// (list literals evaluate right to left: sequence the side effects into named results first)
+.ut.match["a good load returns 1b and leaves the catalogue writable"; {r:reset[]; (r; .ingest.catalogueReadOnly; .rag.listCollections[])}; (1b; 0b; enlist `docs)];
+.ut.match["isCatalogue: the catalogue shape, and nothing else"; {.ingest.i.isCatalogue each (.ingest.collections; 0#.ingest.collections; 1 2 3; ()!(); ([] name:`a`b); `a`b!1 2; "junk")}; 1100000b];
+.ut.match["an unreadable file: load returns 0b, the table stays empty, the catalogue is READ-ONLY"; {reset[]; .ingest.collections:0#.ingest.collections; .ingest.catalogueFile:bad; r:.ingest.loadCollections[]; (r; count .ingest.collections; .ingest.catalogueReadOnly)}; (0b; 0; 1b)];
+.ut.true["the failed load is logged as an error naming the file and READ-ONLY"; {any .ut.like[;"*failed to load persisted collection catalogue*",(1_string bad),"*READ-ONLY*"] each LOGS}];
+.ut.match["createCollection still registers in memory while read-only"; {.rag.createCollection["docs"; 3; (); "hnsw"; "CS"]}; `hnsw];
+.ut.match["...and the collection is served from memory"; {.rag.listCollections[]}; enlist `docs];
+.ut.match["the save was refused (0b) and the file is untouched"; {s:.ingest.saveCollections[]; (s; read0 bad)}; (0b; enlist "junk")];
+.ut.true["the refused save is logged as an error (NOT persisting, in memory only)"; {any .ut.like[;"*NOT persisting the collection catalogue*in memory only*"] each LOGS}];
+.ut.match["a file holding a non-catalogue q object is refused the same way"; {.ingest.collections:0#.ingest.collections; .ingest.catalogueFile:wrong; r:.ingest.loadCollections[]; .rag.createCollection["docs"; 3; (); "hnsw"; "CS"]; s:.ingest.saveCollections[]; (r; .ingest.catalogueReadOnly; s; get wrong)}; (0b; 1b; 0b; 1 2 3)];
+.ut.true["the non-catalogue reason names the type"; {any .ut.like[;"*not a collection catalogue (type *"] each LOGS}];
+.ut.match["recovery: a readable file loads, clears the flag and saves succeed again"; {r:reset[]; (r; .ingest.catalogueReadOnly; .ingest.saveCollections[])}; (1b; 0b; 1b)];
+.ut.match["a fresh root (no file) is writable: load 1b, save 1b creates the file"; {.ingest.catalogueDir:hsym `$tmp,"/fresh/ingestState"; .ingest.catalogueFile:.Q.dd[.ingest.catalogueDir; `collections]; r:.ingest.loadCollections[]; s:.ingest.saveCollections[]; (r; .ingest.catalogueReadOnly; s; (get .ingest.catalogueFile)~.ingest.collections)}; (1b; 0b; 1b; 1b)];
+.ut.true["a save never writes the file in place (temp file + rename)"; {.ingest.saveCollections[]; not (`$"collections.tmp") in key .ingest.catalogueDir}];
+reset[];
+
 .ut.feature "fixed .rag.* answers";
 .ut.match["getMetadataSchema is empty"; {.rag.getMetadataSchema `docs}; ""];
 .ut.err["addMetadataSchema is unsupported"; {.rag.addMetadataSchema[`docs; "{}"]}; "Server-side metadata schemas are not supported"];
 .ut.err["deleteDocumentsByMeta needs the application workflow"; {.rag.deleteDocumentsByMeta[`docs; ()]}; "Document deletion requires an application reconciliation workflow"];
 .ut.match["rehydrate is a no-op (0)"; {.rag.rehydrate[]}; 0];
 .ut.match["the empty hit envelope"; {.rag.emptyHit}; `ids`distances`docs`metas!(();`real$();();())];
-.ut.skip[".rag.insert / .rag.search / HDB refresh"; "need the gateway, HDBs and the splay writers end to end: covered by the doc-ingest e2e suite"];
+// .rag.search's failure path only (the sweep of the D3 shape): a failed .api.searchVec call
+// leaves res as (::), and `(99h=type res) and `result in key res` evaluated `key (::)`, a 'type.
+// The GW handle is a lambda that signals; the search is otherwise unreachable without a stack.
+.ut.loadDefs["components/doc-ingest/src/ingest.q"; enlist `.rag.search];
+.ingest.vectors:`vectors; .ingest.content:`content;
+.ingest.gw:{[] {[q] '"gw down"}}; .ingest.dropGw:{[] DROPPED::1b}; DROPPED:0b;
+.ut.match["a failed .api.searchVec call returns the empty hit envelope, not a 'type (the GW handle is dropped, the failure logged)"; {LOGS::(); r:.rag.search[`docs; 1 0 0e; 0N; ()]; (r; DROPPED; any .ut.like[;"*rag.search .api.searchVec failed*gw down*"] each LOGS)}; (.rag.emptyHit; 1b; 1b)];
+.ingest.gw:{[] {[q] `error`msg!("boom";"")}};
+.ut.match["an error envelope from the GW (no `result) is the empty hit too"; {.rag.search[`docs; 1 0 0e; 0N; ()]}; .rag.emptyHit];
+.ingest.gw:{[] 0Ni};
+.ut.match["no GW handle: the empty hit"; {.rag.search[`docs; 1 0 0e; 0N; ()]}; .rag.emptyHit];
+.ut.skip[".rag.insert / .rag.search (hit path) / HDB refresh"; "need the gateway, HDBs and the splay writers end to end: covered by the doc-ingest e2e suite"];

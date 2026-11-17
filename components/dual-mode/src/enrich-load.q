@@ -47,7 +47,7 @@ vec:update denseVector:{"E"$" " vs x} each denseVector, tokens:.enrich.parseToke
 
 // ── vectors partition: one row per distinct vectorID ──────────────────────
 cv:0!select first denseVector, first denseModel, first tokens, first tokenModel by vectorID from vec;
-cv:update time:.z.n, sym:`embed from cv;
+cv:update time:.z.N, sym:`embed from cv;
 cv:`time`sym`vectorID`denseVector`denseModel`tokens`tokenModel xcols cv;
 
 cvPath:.hdbw.partDir[HDB_DIR;DATE;VEC_T];

@@ -95,7 +95,9 @@ is a deployment setting, `SEARCH_PARAM_MODE` (`component.env`, read once by `gw-
 `.api.searchVec` default `index` to `hnsw0`, so a client that only has a vector gets the one
 sensible answer and the explicit parameters still override; `strict` is the reference's
 behaviour — both are required and the omission is rejected with `Missing required param: table`
-/ `Missing required param: index`, the right choice once several vector tables or indexes exist
+/ `Missing required param: index` (returned as `` `error`msg!("Missing required param: table";"") ``,
+the entry-point contract of the query-api: a search entry point never signals to the client),
+the right choice once several vector tables or indexes exist
 and a default would be a guess. `.api.searchConfig[]` returns the mode, the defaults it applies
 and the required parameter lists, so a client or the MCP server can discover it; the MCP search
 tools always name table and index and work in either mode.

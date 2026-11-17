@@ -8,6 +8,10 @@
 //         `sort, `sortDir (`asc|`desc), `limit
 //   h (`.api.compareWindows; `table`target`dateCol`current`prior`aggs!(`energy;`hdb;`date;
 //       (2026.01.01;2026.01.07);(2025.12.25;2025.12.31);(enlist `tot)!enlist (`sum;`consumption)))
+// The table must be placed on the target (.catalog.allowed, the same rejection as .api.query);
+// `all runs the comparison on every tier the catalog places the table on. Returns the
+// .kxgw.query result, or `error`msg!(text;"") for a validation failure (never signals: see
+// .api.i.guard in api.q).
 
 
 .api.cmpDirections:`up`down;
@@ -37,7 +41,9 @@
 
 // ── Entry point ──────────────────────────────────────────────────────────
 
-.api.compareWindows:{[params]
+.api.compareWindows:{[params] .api.i.guard[.api.i.compareWindows; enlist params]};
+.api.i.compareWindows:{[params]
+    if[not 99h=type params; '"params must be a dict"];
     required:`table`target`dateCol`current`prior`aggs;
     missing:required except key params;
     if[count missing; '"compareWindows missing required params: "," " sv string missing];
@@ -47,6 +53,7 @@
     dateCol:params`dateCol;
     .api.validateTable[tab];
     .api.validateTarget[target];
+    if[not .catalog.allowed[tab;target]; '"Table is not available on requested target: ",string tab];
     if[not -11h=type dateCol; '"dateCol must be a symbol"];
     if[not dateCol in key .api.schema[tab];
         '"Unknown dateCol for ",string[tab],": ",string dateCol];
@@ -129,5 +136,10 @@
         joined
      }; qCur; qPrior; byCols; key aggs; having; sortBy; sortDir; lim);
 
+    // `all: the placed tiers only, as .api.query fans out (the plain runner when that is every
+    // registered tier, else the runner keyed by the placed tiers)
+    if[target=`all;
+        tiers:.api.tiersFor tab;
+        :.kxgw.query[`all; $[tiers~.kxgw.tiers[]; runner; tiers!count[tiers]#enlist runner]]];
     .kxgw.query[target;runner]
  };

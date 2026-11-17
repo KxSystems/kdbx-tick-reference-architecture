@@ -10,6 +10,7 @@ from mcp_server.utils.embeddings import kdbx_embed_query, kdbx_tokenize_query
 from mcp_server.utils.where import wrap_where_strings
 from mcp_server.utils.validate import warn_if_no_date_filter
 from mcp_server.utils.toon import render_tool_output
+from mcp_server.utils.errors import REASON_Q, VALIDATION, error_response, exception_response
 
 logger = logging.getLogger(__name__)
 REQUIRES_SEARCH = True   # registered only when .api.searchVec exists on the gateway (dual-mode)
@@ -56,10 +57,12 @@ _ENCODE = """
          `ok`data!(1b; .j.j m sublist r`result);
          `ok`message!(0b; r`error)];
        $[`error in key r;
-         `ok`message!(0b; "GW error: ", $[10h=type r`error; r`error; -3!r`error]);
+         `ok`message!(0b; (__REASON__) r);
          `ok`message!(0b; "Unexpected dict response from search leg")]];
    `ok`message!(0b; "Unexpected response shape")]}
-"""
+""".replace("__REASON__", REASON_Q)
+
+_HINTS = {VALIDATION: "Check kdbx://schemas for valid tables and their registered index names."}
 
 
 def _decode_text(x: Any) -> str:
@@ -175,14 +178,12 @@ async def kdbx_hybrid_search_impl(
             tok_enc = await conn(_ENCODE, tok_res, MAX_ROWS_RETURNED) if tok_res is not None else None
 
         if not bool(vec_enc['ok']):
-            return {"status": "error", "table": table,
-                    "message": f"dense leg failed: {_err_msg(vec_enc)}"}
+            return error_response(f"dense leg failed: {_err_msg(vec_enc)}", hints=_HINTS, table=table)
         dense_rows = json.loads(_decode_text(vec_enc['data']))
 
         if tok_enc is not None:
             if not bool(tok_enc['ok']):
-                return {"status": "error", "table": table,
-                        "message": f"sparse leg failed: {_err_msg(tok_enc)}"}
+                return error_response(f"sparse leg failed: {_err_msg(tok_enc)}", hints=_HINTS, table=table)
             sparse_rows = json.loads(_decode_text(tok_enc['data']))
 
         fused = _rrf_fuse(dense_rows, sparse_rows, rrf_k, n_top)
@@ -198,15 +199,9 @@ async def kdbx_hybrid_search_impl(
 
     except Exception as e:
         logger.error(f"kdbx_hybrid_search failed: {e}")
-        msg = str(e)
-        if "EMBED_MODEL" in msg:
-            return {
-                "status": "error",
-                "error_type": "config",
-                "message": msg,
-                "hint": "Set EMBED_MODEL in the MCP server's environment.",
-            }
-        return {"status": "error", "table": table, "message": msg}
+        if "EMBED_MODEL" in str(e):
+            return error_response(str(e), error_type="config", hint="Set EMBED_MODEL in the MCP server's environment.")
+        return exception_response(e, hints=_HINTS, table=table)
 
 
 def register_tools(mcp_server):

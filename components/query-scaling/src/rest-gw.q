@@ -6,9 +6,10 @@
 // dispatch blocks this call until the worker answers, so queuing, backpressure, timeout and
 // cancellation semantics are inherited from the GW with no duplication here.
 //
-// Errors come back tagged so HTTP clients can tell BUSY (retry) from TIMEOUT / UNAVAIL
-// (transient) from QUERY (your query); a malformed required date is BAD_REQUEST (HTTP 400,
-// core/utils/rest.q).
+// Errors come back with the status and tag core/utils/rest.q assigns (the same mapping as the
+// core GW's own listener): BAD_REQUEST 400 (validation, a malformed typed parameter), UNAVAIL
+// and BUSY 503 (retry), TIMEOUT 504, QUERY 500 (your query). An `all result in which only some
+// tiers failed is a 200 with the error dictionaries in their slots.
 //
 // q components/query-scaling/src/rest-gw.q -p rp,$REST_PORT -gwPort $GW_PORT [-gwHost h] \
 //     -analyticsDir $ANALYTIC_DIR -procName REST_GW_i
@@ -35,27 +36,14 @@ system"l ",.ra.i.core,"/utils/main.q";
 GW_H:.restgw.connectGWWithRetry[10];
 .log.info[("Connected to GW on port [%s]";first CLI_ARGS[`gwPort])];
 
-// @desc Reason -> HTTP error tag
-.restgw.tag:{[reason]
-    r:$[10h=abs type reason; reason; -11h=type reason; string reason; .Q.s1 reason];
-    $[r like "Server busy*";      "BUSY: ",r;
-      r like "*timed out*";        "TIMEOUT: ",r;
-      r like "No available*";      "UNAVAIL: ",r;
-      r like "*cancelled*";        "CANCEL: ",r;
-      r like "QR not connected*";  "UNAVAIL: ",r;
-      r like "QR disconnected*";   "UNAVAIL: ",r;
-                                   "QUERY: ",r]
- };
-
 // @desc Delegate to the GW; an `error`msg result (or a thrown timeout/cancel) is re-raised
-// tagged so kx.rest returns HTTP 500 with the tag in `details`
+// tagged by .restgw.raise (core/utils/rest.q, loaded below) so kx.rest's 500 carries the class
+// in `details` and .restgw.i.ph rewrites it to the class's HTTP status
 .restgw.query:{[target;query]
-    if[(null GW_H) or GW_H=0i; .log.warn["REST call but GW not connected"]; '"UNAVAIL: gateway not connected"];
+    if[(null GW_H) or GW_H~0i; .log.warn["REST call but GW not connected"]; '"UNAVAIL: gateway not connected"];   / ~: a stub handle (lambda) may stand in
     res:@[GW_H; (`.kxgw.query; target; query); {[e] `error`msg!(e;"")}];
-    if[99h=type res; if[`error in key res;
-        .log.warn[("REST query failed: error=%s msg=%s";.Q.s1 res`error;.Q.s1 res`msg)];
-        '.restgw.tag[res`error]]];
-    res
+    if[.restgw.isError res; .log.warn[("REST query failed: error=%s msg=%s";.Q.s1 res`error;.Q.s1 res`msg)]];
+    .restgw.raise res
  };
 
 .hooks.pc[`restgwGw]:{[h] if[h~GW_H; .log.warn["Lost connection to GW"]; GW_H::0N]};

@@ -43,7 +43,7 @@ if[any null (IDB_PORT;CRDB_PORT); -2 "IDB_PORT and CHAINED_RDB_PORT must be set 
 .t.q:{[target;query] gwh (`.kxgw.query; target; query)};
 .t.cnt:{[target] .t.q[target; "count energy"]};
 .t.counts:{[target] .t.q[target; "tables[]!count each value each tables[]"]};
-.t.waitFor:{[pred;secs] i:0; while[(i<secs) and not 1b~@[pred;::;{0b}]; system "sleep 1"; i+:1]; i<secs};
+.t.waitFor:{[pred;secs] dl:.z.p+`timespan$1e9*secs; while[not ok:1b~@[pred;::;{0b}]; if[.z.p>dl; :0b]; system "sleep 1"]; ok};   / wall-clock deadline, not an iteration count
 
 gwh:@[hopen; `$"::",string GW_PORT; {.log.error["Cannot connect to GW"]; exit 1}];
 tph:@[hopen; `$"::",string TP_PORT; {.log.error["Cannot connect to TP"]; exit 1}];
@@ -64,6 +64,7 @@ tiers:gwh ".kxgw.tiers[]";
 .t.section "Phase 2: registries";
 reg:tph "select from 0!.u.RDB_CONNECTIONS where alive";
 .t.check["writedown RDB registered as leader, chained RDB as follower"; {((asc x`procName)~asc `RDB`CHAINED_RDB) and (exec first leader from x where procName=`RDB) and not exec first leader from x where procName=`CHAINED_RDB}; reg];
+.t.check["roles and priorities recorded: writedown at 0, chained ineligible (null), both ready"; {((exec first role from x where procName=`RDB)=`writedown) and (0=exec first priority from x where procName=`RDB) and (null exec first priority from x where procName=`CHAINED_RDB) and all x`ready}; tph "select from 0!.u.RDB_CONNECTIONS where alive"];
 .t.check["chained RDB registered for watermark relay"; {1=count x}; tph ".u.shedSubs"];
 .t.check["catalog places energy on idb in every process"; {`idb in x}; gwh ".catalog.placement`energy"];
 .t.check["staging table still excluded"; {not `energyRaw in key x}; .t.counts`rdb];
@@ -73,6 +74,7 @@ reg:tph "select from 0!.u.RDB_CONNECTIONS where alive";
 .t.check["IDB received flushed rows within 150s"; {x}; .t.waitFor[{0<.t.cnt`idb}; 150]];
 .t.check["int-partition written under IDB_DIR/today"; {0<count x}; @[key; hsym `$IDB_DIR,"/today"; {()}]];
 .t.check["watermark file written"; {-16h=type x}; @[get; hsym `$IDB_DIR,"/.watermark"; 0N]];
+.t.check["staging stamped with the TP's day (<IDB_DIR>/.today-date)"; {x~tph ".u.d"}; @[get; hsym `$IDB_DIR,"/.today-date"; 0Nd]];
 w:@[get; hsym `$IDB_DIR,"/.watermark"; 0Nn];
 .t.check["every idb row is older than the watermark"; {all x<w}; .t.q[`idb; "exec time from energy"]];
 .t.check["chained RDB shed everything below the watermark"; {all x>=w}; .t.q[`rdb; "exec time from energy"]];
@@ -125,6 +127,10 @@ hdbCounts:.t.counts`hdb;
 .t.check["idb tier empty after EOD"; {0=x}; .t.cnt`idb];
 .t.check["staging dir cleared"; {0=count x}; @[key; hsym `$IDB_DIR,"/today"; {()}]];
 .t.check["watermark removed"; {()~x}; key hsym `$IDB_DIR,"/.watermark"];
+.t.check["staging stamp removed"; {()~x}; key hsym `$IDB_DIR,"/.today-date"];
+.t.check["final-flush mark removed (set by the merge before it staged the tail)"; {()~x}; key hsym `$IDB_DIR,"/.final-flushed"];
+.t.check["the chained RDB holds nothing after the end of day (a core TP sends plain .u.end: the follower clears, nothing is held)"; {x~0}; (hopen `$"::",string CRDB_PORT) "count .rdb.held"];
+.t.check["the writedown RDB is the leader after the end of day, the chained RDB is not"; {x~10b}; ((hopen `$"::",getenv`RDB_PORT) "MAIN_FLAG"; (hopen `$"::",string CRDB_PORT) "MAIN_FLAG")];
 .t.check["HDB energy has exactly one date column"; {1=sum `date=x}; .t.q[`hdb; "cols energy"]];
 .t.check["EOD merge filled the foreign partition: count weather on hdb answers (B1)"; {-7h=type x}; .t.q[`hdb; "count weather"]];
 .t.check["the foreign date answers for the tables the merge never wrote there (empty, no error)"; {all 0=x};

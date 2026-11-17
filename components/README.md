@@ -57,7 +57,8 @@ The core exposes its version to every process as `.ra.coreVersion`. Bump `.comp.
 a component changes what it declares or exposes; bump `.comp.core` when it starts relying on a
 newer core hook. A component whose `.comp.core` major does not match the running core is
 refused by `startup.sh` with a message naming both versions. Only the major is compared:
-`core/VERSION` is 1.2.0 today (1.1.0 added `.kxgw.addRoutedTarget`, 1.2.0 added
+`core/VERSION` is 1.4.0 today (1.1.0 added `.kxgw.addRoutedTarget`, 1.2.0 added
 `.kxgw.queryThen`, `.kxgw.addEntryPoint`, `.rdb.fillPartitions` and the `scales` / `topology`
-launcher hooks, all additive) and every shipped manifest still pins `.comp.core:"1.0.0"`,
-which the launcher accepts.
+launcher hooks, 1.3.0 the priority election and fenced end of day, 1.4.0 the shared TP
+subscriber `core/utils/sub.q`, all additive) and every shipped manifest still pins
+`.comp.core:"1.0.0"`, which the launcher accepts; a component built on `.sub.*` pins `"1.4.0"`.

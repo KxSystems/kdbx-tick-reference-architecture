@@ -54,8 +54,11 @@ helpers: `tests/unit/fixtures/catalog.q` (a small valid catalog), `tests/unit/fi
 (the assertions of `main-test.q`), `components/query-api/tests/unit/api-stub.q` (loads
 `api.q` + `api-cmp.q` with the catalog, logging and gateway dispatch stubbed, and the real
 `.kxgw.entryPoints` / `.kxgw.addEntryPoint` pulled from `core/src/gw.q` with `.ut.loadDefs` so
-an extension registers its entry points exactly as on a GW; also used by the dual-mode and gpu
-suites).
+an extension registers its entry points exactly as on a GW; it also defines `.ut.errDict[name;
+input; pattern]`, the assertion for the entry-point error contract — the input **returns**
+`` `error`msg!(text;"") `` with the text matching the glob, and a signal is an evaluation error —
+and places `content` on `hdb` only and `weatherHeatIndex` on `rdb` only so placement rules can be
+asserted; also used by the dual-mode and gpu suites).
 
 ## Writing a suite
 
@@ -186,16 +189,23 @@ leak into another.
 When a suite finds behaviour in runtime code that is wrong but out of scope to change, it does
 not assert the wrong behaviour as right and does not stay red. It records a `.ut.skip` whose
 reason names the finding and the report that tracks it, and adds a `(Xn repro)` assertion that
-pins the current behaviour so the fix flips a visible line. The findings pinned today are listed
-in `reports/2026-10-30-contract-unit.md` ("Runtime findings").
+pins the current behaviour so the fix flips a visible line. The 15 findings pinned on 2026-10-30
+(`reports/2026-10-30-contract-unit.md`) were fixed or confirmed fixed on 2026-11-17
+(`reports/2026-11-17-unit-findings-fix.md`), and the five that the coverage suites then exposed
+(V1 to V3, D4, D5) were fixed the same day (`reports/2026-11-17-coverage-suites.md`); the mechanism
+stays for future gaps.
 
 ### kx.test-native path
 
 When KDB-X's `kx.test` module is installed, the child loads it as `.test` before the suite, so a
 suite may use `.test.mock` / `.test.unmock` and the native assertions directly; the rows of
 `.test.getReport[]` are counted into the summary as one pass line (their schema is not pinned
-here). On hosts without it (the macOS development hosts as of 2026-11), nothing changes: `.ut`
-is self-contained and every suite in the table below runs the same way. The presence check
+here). On hosts without it, nothing changes: `.ut` is self-contained and every suite in the
+table below runs the same way. As of 2026-11-16 no host we run on ships it: not the macOS
+development hosts, and not the Linux GPU host either (`~/.kx/mod/kx` there holds `ai`, `cuvs`,
+`datagen`, `kurl`, `montecarlo`, `objstor`, `pq`, no `test`; `` use`kx.test `` answers
+`notfound: kx.test`), so the native path has never run and the shim results are the only
+unit results we have. The presence check
 looks for `test/` or `test.*` under the module roots `use` resolves (`$QPATH/*/kx`,
 `$QHOME/mod/kx`, `~/.kx/mod/kx`, `~/q/mod/kx`), so a missing module never prints `use`'s
 path-list noise.
@@ -229,37 +239,45 @@ The `pages` job is unchanged.
 
 ## Current suites
 
-Counts from `q tests/unit/run-unit.q -q` on 2026-11-05 (29 suites, 1349 assertions, 1335 passed,
-14 skipped, 0 failed, about 8 s wall).
+Counts from `q tests/unit/run-unit.q -q` on 2026-11-17 (37 suites, 2232 assertions, 2227 passed,
+5 skipped, 0 failed, about 10 s wall).
 
 | Suite | Under test | Assertions |
 | --- | --- | --- |
 | `tests/unit/catalog-test.q` | `core/utils/catalog.q`: validate and every rejection, staging/persisted/allowed/addTier/checkSchemas, validators | 51 |
-| `tests/unit/catalog-gen-test.q` | `core/utils/catalog-gen.q` CLI: generated catalog, staging detection, validates, usage/missing-dir exits | 24 (1 skip: G1) |
+| `tests/unit/catalog-gen-test.q` | `core/utils/catalog-gen.q` CLI: generated catalog, staging detection, validates, usage/missing-dir/no-table exits, the one-table `flip enlist` form (G1 fixed) and its 0/1/2-table and table-plus-staging boundaries | 32 |
 | `tests/unit/gw-dispatch-test.q` | `core/src/gw.q` target dispatch (GW-local vs routed), the entry-point registry, the marker, synchronous `.kxgw.queryThen` and chains, replaceable `.kxgw.dispatchThen` | 46 |
+| `tests/unit/gw-reconnect-test.q` | `core/src/gw.q` tier reconnect: the `GW_RECONNECT_MS` cadence (N4) | 28 |
 | `tests/unit/hooks-timer-test.q` | `core/utils/hooks.q`, `core/utils/timer.q`: ordering, protected evaluation, logging fallbacks | 14 |
 | `tests/unit/main-test.q` (+ `fixtures/main-cases.q`) | `core/utils/main.q`: paths, extension resolution/loading, `.main.loadDir`, core version, bootstrap results | 46 |
-| `tests/unit/manifests-test.q` | every `components/*/component.q`: fields, types, names, requires graph, semver, core major, kx.* modules, component.env exports | 172 (1 skip: M1) |
+| `tests/unit/manifests-test.q` | every `components/*/component.q`: fields, types, names, requires graph, semver, core major, kx.* modules, component.env exports; M1 by decision (data, not loadable q: documented in the template, launch.sh's sed reader agrees with the suite's parse) | 174 |
 | `tests/unit/metrics-test.q` | `core/utils/metrics.q`: samples, escaping/formatting, render, null drop, failing collectors, routes, install | 58 |
+| `tests/unit/rdb-eod-test.q` | `core/src/rdb.q` leadership and the fenced end of day: the end-of-day priority (CLI, per-process env, env, role defaults), `.rdb.replayOk` from `.u.rep`, `.rdb.eodClear`, a core TP's `.u.end` (leader saves, follower clears, failure keeps the rows), a fencing TP's `.u.endAs` (leader saves and acks, follower holds; a failed save holds the leftovers), `.rdb.eodHold` / `.rdb.eodConfirmed`, the save of a held day by a promoted follower, `.rdb.eodPast` for a day that closed before the RDB connected, the pending ack re-sent on reconnect, the overdue-hold report, the HDB list announced only to a TP that consumes it | 46 |
 | `tests/unit/rdb-partition-fill-test.q` | `core/src/rdb.q` `.rdb.fillPartitions` and `.rdb.i.eodTables` against a scratch root written by three writers: stubs, strays, idempotence, the filled root mounted and queried | 24 |
-| `tests/unit/rest-test.q` | `core/utils/rest.q`: requireDate, the 500->400 rewrite and its pass-throughs | 28 (1 skip: R2) |
+| `tests/unit/rest-test.q` | `core/utils/rest.q`: requireDate, the 500->400 rewrite and its pass-throughs | 121 |
 | `tests/unit/tls-test.q` | `core/utils/tls.q`: `.tls.dial` plaintext/TLS/pinned, `.cli.host*` | 23 |
+| `tests/unit/tp-bootdate-test.q` | `core/src/tick.q` `.u.bootDate` (the pure rule) and the real `.u.tick` booted on seeded scratch tplog dirs: first start, same day, after midnight, after one and two forced EODs (N1), stray files, EOD then reboot, `-noPersist` | 30 |
 | `tests/unit/tp-reconnect-test.q` | the `TP_RECONNECT_MS` fast cadence of `rdb.q` and `rte.q`: parsing, arm/restore, periods left alone, the reconnect timer entry, the two namespaces independent | 22 |
-| `components/batch-ingest/tests/unit/batch-helpers-test.q` | `src/batch.q` helpers by definition: delimiter, type string, cell parsers, epoch detection/lock, nullFor, colMap, quote merging | 60 (1 skip: B1) |
+| `components/batch-ingest/tests/unit/batch-helpers-test.q` | `src/batch.q` helpers by definition: delimiter, type string, cell parsers, epoch detection/lock, nullFor, colMap (a missing source column named with the data's columns, B1 fixed), quote merging | 63 |
 | `components/batch-ingest/tests/unit/cellparsers-test.q` | `utils/cellparsers.q` | 16 |
 | `components/batch-ingest/tests/unit/hdbwrite-test.q` | `utils/hdbwrite.q`: append/finalise/savePart/clearPartition on a scratch HDB | 23 |
-| `components/doc-ingest/tests/unit/coerce-test.q` | `src/ingest.q` by definition: coercion helpers, tokenizer wrapper, collection catalogue rules and persistence, fixed `.rag.*` | 74 (3 skips: D2, D3, e2e) |
+| `components/doc-ingest/tests/unit/coerce-test.q` | `src/ingest.q` by definition: coercion helpers (string-keyed metadata D2, non-dict guards D3, parsed numeric text D1: all fixed), tokenizer wrapper, collection catalogue rules and persistence, fixed `.rag.*`, `.rag.search`'s failure path against a signalling GW handle | 101 (1 skip: e2e) |
 | `components/dual-mode/tests/unit/catalog-ext-test.q` | `src/catalog-ext.q` (default and renamed roles), `.enrich.parseTokens`, hdb-ext path/env helpers | 35 (1 skip: e2e) |
 | `components/dual-mode/tests/unit/index-rebuild-test.q` | `src/hdb-ext.q` rebuild policy: every branch of `.hdb.aiu.rebuildDecision`, `.hdb.aiu.verifiedEmpty` under stub/mounted/failing reads, degrade and status | 22 |
 | `components/dual-mode/tests/unit/search-params-test.q` | `src/gw-ext.q`: SEARCH_PARAM_MODE permissive/strict, every searchVec/searchTokens check, post-search where, listIndexes, the three entry points registered once | 67 |
-| `components/gpu/tests/unit/api-ext-test.q` | `src/api-ext.q` routing and searchParams validation; `hdb-gpu-ext.q` env/searchParams/collapse helpers; dual-mode's entry points survive the load | 46 (3 skips: G2, G3, e2e) |
+| `components/gpu/tests/unit/api-ext-test.q` | `src/api-ext.q` routing and searchParams validation; `hdb-gpu-ext.q` env/searchParams/collapse helpers, the boolean env reader (G2 fixed) and the q normalise fallback with a stubbed `.cuvs.cagra.normalize` (G3 fixed); dual-mode's entry points survive the load | 66 (1 skip: CAGRA, needs a GPU) |
 | `components/intraday-writedown/tests/unit/catalog-ext-test.q` | `src/catalog-ext.q`: idb tier, placement, validator | 15 |
 | `components/intraday-writedown/tests/unit/eod-fill-test.q` | the writedown EOD merge against a root another writer wrote to: stubs both ways, fill logged before the reload signal, back-fill on a later day, `-noPersist` untouched, the flush rate limit | 18 |
-| `components/intraday-writedown/tests/unit/writedown-test.q` | `rdb-chained.q`, `rdb-writedown.q` (watermark, flush, EOD merge, -noPersist), `idb.q` reload, `tp-ext.q`, guards | 56 (1 skip: IPC relay) |
-| `components/mcp/tests/unit/gating-test.q` | the MCP tool contract in the sources: `REQUIRES_<CAP>` flags, the registry's capability table and probes, direct entry-point dispatch, `mcp.sh` scoped to one stack, `restart.sh MCP` waits for `/health`; runs `mcp-tests/test_gating.py` when the server venv exists | 29 |
+| `components/intraday-writedown/tests/unit/writedown-test.q` | `rdb-chained.q` (watermark and its staleness check against the staging stamp, shed, the follower action through the core's `.rdb.eodClear`, the leader action refused, null priority for the chained role and for a shedding follower unless pinned, with a warning), `rdb-writedown.q` (priority 0 unless pinned, watermark, flush only while leader, the staging stamp, EOD merge with the final-flush mark, a stale staging dir moved aside, a held day written beside newer staging, `.rdb.eodPast` from `today/` or `stale-<date>/` plus the un-flushed tail recovered from the day's TP log — column, table and atom records, rows below the watermark and other tables ignored, the whole day when nothing was flushed, no replay behind the final-flush mark, a corrupt log kept as far as read, an unreadable int-partition skipped — and -noPersist), `idb.q` reload, `tp-ext.q`, guards | 98 (1 skip: IPC relay) |
+| `components/mcp/tests/unit/errors-test.q` | `utils/errors.py` error-dict and tier-result classification | 18 |
+| `components/mcp/tests/unit/gating-test.q` | the MCP tool contract in the sources: `REQUIRES_<CAP>` flags, the registry's capability table and probes, direct entry-point dispatch, `mcp.sh` scoped to one stack, `restart.sh MCP` waits for `/health`; `settings.py` reads the server's own `.env` with the dotenv source filtered to the `KDBX_*` prefix and a case-insensitive `log_level`; runs `mcp-tests/test_gating.py` and `mcp-tests/test_settings.py` when the server venv exists | 37 |
 | `components/mcp/tests/unit/manifest-test.q` | manifest, component.env exports/defaults, scripts, vendored server | 18 |
-| `components/query-api/tests/unit/qsql-check-test.q` | `.api.qsql` allowlist walk, builders, `.func` namespace, dispatch rules | 70 |
-| `components/query-api/tests/unit/query-build-test.q` | schema registry, casts, where clauses (built and executed), buildQuery, `.api.query`, `.api.meta`, `api-cmp.q` (executed) | 139 (2 skips: Q3, Q4) |
-| `components/query-scaling/tests/unit/failover-test.q` | `src/tp-ext.q` registration wrapper (one leader, stale rows superseded), promotion with the union of announced HDB lists, a second failover, the `.u.qs` namespace, `rdb.q`'s loud EOD failure | 40 |
-| `components/query-scaling/tests/unit/rest-tag-test.q` | `.restgw.tag` | 13 |
+| `components/query-api/tests/unit/qsql-check-test.q` | `.api.qsql` allowlist walk, builders (an unresolved name dropped with a warning, Q1; the namespace `::` entry excluded, Q2), `.func` namespace, dispatch rules | 102 |
+| `components/query-api/tests/unit/query-build-test.q` | schema registry, casts, where clauses (built and executed), buildQuery, `.api.query`, `.api.meta`, `api-cmp.q` (executed) | 165 |
+| `components/query-scaling/tests/unit/failover-test.q` | `src/tp-ext.q`: the registration spec, the election order (alive, ready, non-null priority; priority, shortlex name, handle), leadership following readiness, the strict-priority preemption rule and pins, stale rows superseded, promotion with the union of announced HDB lists, the close-hook failover, the fenced `.u.end` / `.u.eodAck` / `.u.eodConfirmed` protocol, the re-issue of an unconfirmed day to the next leader (failed or dead saver, no leader at all, a slow save never re-issued), the ack timeout and `.u.qs.resolveEod`, the intraday-writedown composition orders (F2, F4-F7), and the composition as deployed (a replica that sheds registers ineligible: nobody is promoted while the writedown RDB is down, the day is held and re-issued to it on return) | 108 |
+| `components/query-scaling/tests/unit/rest-tag-test.q` | `.restgw.tag` | 29 |
 | `components/query-scaling/tests/unit/routing-test.q` | query-scaling dispatch: the direct-call rule per message shape, GW-local vs routed, `.kxgw.queryThen` steps and chains, the synchronous safety net and its warning, callback/timeout/cancel/QR-loss/client-gone cleanup | 100 |
+| `components/query-scaling/tests/unit/tp-state-names-test.q` | `src/tp-ext.q` TP state naming | 54 |
+| `components/dual-mode/tests/unit/hdb-index-test.q` (+ `hdb-index-cases.q`, `hdb-index-skips.q`) | `src/hdb-ext.q` loaded whole, three times (data-only HDB, vector writer, reader) over an in-memory `vectors` corpus with the real `ai_utilities.q` and kx.ai under a scratch AIUROOT: settings and AIUROOT derivation, the first HNSW + BM25 build and persist, `.hdb.search` / `.hdb.searchTokens` result shape and ordering (CS ranks by similarity descending), the `.hdb.searchBackends` seam, BM25 persist/load/corrupt file, a simulated restart (keep), stale -> rebuild, the B2 guard as executed (0 live rows or a failing read -> the persisted index served degraded; nothing persisted -> unavailable), verifiably empty -> empty rebuild, no row of the configured width, incremental dense and BM25 appends (noccurs repair, idempotence, fallbacks), BM25 loadOrBuild, efSearch, the afterLoad hook, the reader's load-only split and its lag / empty / failed-load decisions, the retry timer, `.hdb.indexList` sources (one bare row, a dict row, a table, enlisted rows, malformed rows), the metrics collector; the fixed V1/V2/V3 defects, the empty BM25 index over a verifiably empty role, a non-table AIU image on writer and reader, a backend success envelope without a table. Every case is a skip when kx.ai is absent | 176 |
+| `components/doc-ingest/tests/unit/insert-search-test.q` | `src/ingest.q` by definition with the real `hdbwrite.q` splay writer into a scratch HDB root: `.rag.insert` (content then vectors partitions, the on-disk rows and provenance, payload shapes, the empty batch, cross-batch resends appended, in-batch duplicate / empty / single-string ids, dimension and length rejections leaving the partitions untouched, the two write failures and what each commits), `.rag.search` over a lambda GW handle (request shape, hit order kept from the dense search, the content join and its provenance, every empty-hit path, the failed join degrading to hits without text/provenance with the GW's `error` text logged: the fixed D4/D5), `.rag.getDocuments*`, `.ingest.hdbTargets`, `.ingest.i.refreshOne` disarm/refresh/restore against lambda handles, `.ingest.refreshHDBs` no-target and unreachable guards | 83 (1 skip: live HDB handles) |
+| `tests/unit/sub-test.q` | `core/utils/sub.q`, the shared TP subscriber, with the wire stubbed at its seams (`.sub.i.open` / `.sub.i.close` for the `hopen` / `hclose` keywords, `.sub.i.send`, `.sub.i.from` for `.z.w`): option validation and defaults, the sym-union rule and `.sub.extend` (resubscribe only when live), connect / handshake / retries / `required` fatal / a handshake the TP rejects, disconnect through `.hooks.pc` and the reconnect timer with the `TP_RECONNECT_MS` cadence, routing of the root `upd` by handle, to a process's own `upd`, and the unhandled case, reset before replay (default, custom, failing, never for `none`), replay from a fixture TP log written in the suite (the `.u.i` cap, the sym filter, a malformed row counted as bad, a missing log, a `-noPersist` TP, a corrupt tail, custom replay with and without a log), `.u.end` chained before every `onEnd` and re-chained after a late definition, the `.sub.status[]` shape and the `sub_*` collector through `.metrics.render` | 103 |

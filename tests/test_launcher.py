@@ -372,6 +372,21 @@ class OtherScripts(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn('Only one process name', r.stderr)
 
+    def test_scripts_reached_through_a_symlinked_checkout_find_their_processes(self):
+        """macOS /tmp -> /private/tmp: processes show the resolved path, so RA_HOME must be physical."""
+        link = self.tmp / 'link-to-checkout'
+        link.symlink_to(ROOT)
+        for name, argv in (('restart.sh', ['RDB']), ('shutdown.sh', [])):
+            with self.subTest(script=name):
+                killlog, qlog, env = self.restart_env()
+                r = sh([BASH, str(link / 'core/scripts' / name), *argv, '-e', str(self.envfile)], env=env, cwd=link)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                killed = killlog.read_text().split() if killlog.exists() else []
+                self.assertIn('91001', killed, 'the process whose command line shows the physical path must be found')
+                self.assertNotIn('91002', killed if name == 'restart.sh' else [], 'other port: another stack')
+        r = lib_call(link, 'echo "HOME=$RA_HOME CORE=$RA_CORE"', env={'RA_HOME': str(link), 'RA_CORE': str(link / 'core')})
+        self.assertIn(f'HOME={ROOT} CORE={ROOT}/core', r.stdout, r.stderr)
+
     def test_relative_env_in_every_script(self):                         # B11
         elsewhere = self.tmp / 'elsewhere'
         elsewhere.mkdir()
@@ -429,6 +444,21 @@ class OtherScripts(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         dead = [ln.split()[-1] for ln in r.stdout.splitlines() if '[DEAD]' in ln]
         self.assertEqual(dead, 'TP RDB HDB FH RTE GW QR RDB_0 HDB_0 QP_0 RDB_1 HDB_1 QP_1 RDB_2 HDB_2 QP_2 REST_GW_0 REST_GW_1'.split())
+
+
+    def test_mcp_sh_requires_an_action(self):
+        """mcp.sh with no action, or an unknown one, prints the usage and exits 1: it never defaults to
+        start (nothing is launched, no log dir or pid file is created)."""
+        mcp = ROOT / 'components/mcp/scripts/mcp.sh'
+        logs = self.tmp / 'mcp-proclogs'
+        for args in ([], ['bogus'], ['-e', str(self.envfile)], ['starts', '-e', str(self.envfile)]):
+            with self.subTest(args=args):
+                r = sh([BASH, str(mcp)] + args, env=clean_env(PROCESS_LOG_DIR=str(logs)))
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn('Usage:', r.stderr)
+                self.assertIn('{start|stop|restart|status}', r.stderr)
+                self.assertNotIn('Started MCP', r.stdout + r.stderr)
+                self.assertFalse(logs.exists(), 'a refused action must not create the log dir')
 
 
 class ScriptSyntax(unittest.TestCase):

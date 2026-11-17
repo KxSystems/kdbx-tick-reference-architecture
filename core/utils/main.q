@@ -8,10 +8,11 @@
 //   5. log level    — LOG_LEVEL env or -logLevel CLI
 //   6. tls.q        — .tls.dial / .cli.host so every peer address is host- and TLS-aware
 //   7. metrics.q    — opt-in /metrics /health /ready on the process port (METRICS_ENABLED=1)
-//   8. catalog.q    — the mandatory deployment catalog (loaded, not yet validated)
-//   9. early extensions (RA_EXT_ALL / -extAll) — component files every process needs, e.g.
+//   8. sub.q        — the shared tickerplant subscriber (.sub.add ...); inert until used
+//   9. catalog.q    — the mandatory deployment catalog (loaded, not yet validated)
+//  10. early extensions (RA_EXT_ALL / -extAll) — component files every process needs, e.g.
 //      a component that adds a query tier appends it to .catalog.tiers here
-//  10. .catalog.validate[] — internal consistency of the catalog, fail-loud
+//  11. .catalog.validate[] — internal consistency of the catalog, fail-loud
 //
 // Each process then defines itself and, at its documented extension point, calls
 // .ra.extend[] to load its per-process extensions (-ext and RA_EXT_<PROCNAME>). The
@@ -73,6 +74,7 @@ CLI_ARGS:.Q.opt .z.x;
 
 .ra.load .ra.corePath"utils/tls.q";
 .ra.load .ra.corePath"utils/metrics.q";
+.ra.load .ra.corePath"utils/sub.q";
 
 // Load every .q file in a directory, failing loudly instead of silently.
 // The inline idiom `system each "l ",/:1_/:string .Q.dd[d;] each key d` has two silent

@@ -10,10 +10,11 @@
 //    many overflows occur during the norm computation between the dataset
 //    vectors."
 // by checking, in order of suspicion:
-//   1. NORMALIZATION — .hdb.cuvs.normalize traps only a SIGNAL from
-//      .cuvs.cagra.normalize. If that function normalizes the wrong axis or
-//      returns the input untouched, no error is raised, the q fallback never
-//      fires, and RAFT gets un-normalized data (→ norm overflow).
+//   1. NORMALIZATION — .hdb.cuvs.normalize calls .cuvs.cagra.normalize whenever
+//      the module is resident (the q fallback is only for a host without it). If
+//      that function normalizes the wrong axis or returns the input untouched,
+//      no error is raised, the q fallback never fires, and RAFT gets
+//      un-normalized data (→ norm overflow).
 //   2. DUPLICATES — readCorpus drops zero-norm/non-finite rows but not exact
 //      duplicate vectors, which are what "duplicated neighbor nodes" means.
 //      A --fake enriched corpus is full of them.

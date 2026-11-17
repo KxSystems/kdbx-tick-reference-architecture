@@ -32,7 +32,7 @@ adds:
 - **Lifecycle with the stack.** `startup.sh -c mcp` starts the server against this stack's
   gateway with the deployment's `EMBED_*` settings and waits for `/health`; `restart.sh MCP`
   restarts it and waits for `/health` again; `shutdown.sh` stops it. `mcp.sh` is the standalone
-  wrapper (`start|stop|restart|status`). `stop` and `status` act on **this stack's** server
+  wrapper (`start|stop|restart|status`; the action is required, no action prints the usage and exits 1). `stop` and `status` act on **this stack's** server
   only — the pid in the stack's `PROCESS_LOG_DIR/MCP.pid`, or, without a pid file, the process
   listening on the stack's `MCP_PORT` when it is this user's copy of this checkout's server
   binary — so several stacks from one checkout can be stopped and restarted independently.
@@ -91,6 +91,24 @@ on the gateway instead (correct, but blocking it). `kdbx_search` dispatches `.ap
 the same way; `kdbx_meta`, `kdbx_run_q_sql_query` and the other search tools already did. HDB
 and `all` targets on a partitioned table must carry a `date` predicate; the client rejects the
 call before the gateway does. `kdbx_run_q_sql_query` passes the string to `.api.qsql`.
+
+**Errors.** A gateway entry point never signals: a validation failure (unknown table, column
+or key, a forbidden q-SQL node, a table not placed on the target, a bad literal) is returned as
+`` `error`msg!(text;"") `` and a tier or worker failure as `` `error`msg!("RDB query failed";"type") ``.
+Every tool reports both — and the signal an older gateway still raises — through one helper,
+`src/mcp_server/utils/errors.py`: the reply is tested for the `` `error `` key on the gateway
+(the shared q envelope `ENCODE`, so a dict with that key is never encoded as rows) and the text
+is classified into `error_type` `validation` (`Unknown ...`, `Missing required param`, `Invalid
+target`, `Table is not available on requested target`, `Forbidden ...`, `Only select/exec ...`,
+`Parse error ...`, `Invalid kdb+ literal ...`, `must include a `date` filter`), `unavailable`
+(`No available <TIER>`, `QR not connected`, `No QP workers`, `Server busy`, a refused
+connection), `timeout` or `runtime` (`RDB query failed: <q error>`), with a hint per class
+(tool-specific where it helps). The response is always
+`{"status": "error", "error_type", "message", "hint"}`. For `target="all"` a tier-keyed
+result in which every tier failed is an error carrying the per-tier `errors`; one in which only
+some failed is `status: success` with `partial: true`, the failed tiers under `errors` and the
+answering tiers under `data`, so rows are never lost and a failure is never mistaken for rows.
+A PyKX exception means a transport or gateway fault and is classified the same way.
 
 **SQL.** KDB-X ships an SQL interface (`.s.init[]`, `~/.kx/mod/kx/sql.k_`), and the upstream
 `kdbx_run_sql_query` tool runs `.s.e` on the process it is connected to. In this architecture
@@ -152,6 +170,8 @@ python3 components/mcp/tests/run_e2e.py --with-dual-mode  # + batch-ingest + dua
 q tests/unit/run-unit.q -suite mcp -q                     # unit: manifest, capability gating, mcp.sh scoping
 components/mcp/kdb-x-mcp-server/.venv/bin/python -m unittest discover \
     -s components/mcp/kdb-x-mcp-server/mcp-tests -p test_gating.py   # the Python gate alone (no q needed)
+components/mcp/kdb-x-mcp-server/.venv/bin/python -m unittest discover \
+    -s components/mcp/kdb-x-mcp-server/mcp-tests -p test_errors.py   # the error contract (pykx licence, no stack)
 ```
 
 The e2e suite checks `/health` and `/ready`, the tool list seen by a real MCP client (search
@@ -172,7 +192,13 @@ module's `REQUIRES_*` flag names a capability the registry probes, the SQL tool 
 `.s.e` and the raw-table module on `.ai`, `kdbx_query`/`kdbx_search` dispatch the entry point
 directly, `mcp.sh` has no pattern kill and `restart.sh MCP` waits for `/health` — and runs
 `mcp-tests/test_gating.py` (fake FastMCP, injected probes: which tools register under each
-combination of capabilities) when the server venv exists.
+combination of capabilities) when the server venv exists. `errors-test.q` pins the error
+contract the same way (every gateway tool goes through `utils/errors.py`, no bare
+status/message dictionary left, the class table names the gateway's texts) and runs
+`mcp-tests/test_errors.py`: a fake connection answers the entry points with a returned
+`` `error`msg `` dictionary, a tier dictionary with some or every slot failed, a table, or the
+signal an old gateway raises, and the q envelope is evaluated locally with pykx; each tool must
+give the same `status`/`error_type`/`message` for the returned and the signalled form.
 
 ## Diagram
 

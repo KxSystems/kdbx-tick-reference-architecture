@@ -59,9 +59,9 @@ REAL:0<count PY;    / a Python with sentence-transformers + pypdf for the corpus
 .t.sh:{[cmd] @[{(0;system x," 2>&1")}; cmd; {(1;enlist x)}]};
 ok:{[r] 0=first r};
 .t.q:{[target;query] gwh (`.kxgw.query; target; query)};
-.t.waitFor:{[pred;secs] i:0; while[(i<secs*2) and not 1b~@[pred;::;{0b}]; system "sleep 0.5"; i+:1]; i<secs*2};
-.t.curl:{[path] .t.shx "curl -sf ",URL,path};
-.t.client:{[args] .t.shx "env MCP_TEST_URL=",URL,"/mcp ",CPY," ",SRV,"/mcp-tests/test_client.py ",args};
+.t.waitFor:{[pred;secs] dl:.z.p+`timespan$1e9*secs; while[not ok:1b~@[pred;::;{0b}]; if[.z.p>dl; :0b]; system "sleep 0.5"]; ok};   / wall-clock deadline, not an iteration count
+.t.curl:{[path] .t.shx "curl -sf --max-time 5 ",URL,path};   / bounded: a hung server must not stall the suite
+.t.client:{[args] .t.shx "env MCP_TEST_URL=",URL,"/mcp PYTHONPATH=",SRV,"/src ",CPY," ",SRV,"/mcp-tests/test_client.py ",args};
 .t.chunkCount:{[out] ln:first out where out like "*chunks from*"; t:" " vs ln; "J"$t -1+first t?enlist "chunks"};
 .t.has:{[lines;s] any 0<count each lines ss\: s};
 
@@ -173,7 +173,7 @@ if[not .t.skipIf[(null PORT_B) or not `envFile in key CLI_ARGS; "two-stack scopi
               l like "export PROCESS_LOG_DIR=*"; "export PROCESS_LOG_DIR=",WORK,"/proclogsB"; l]} each read0 hsym `$envA;
     (hsym `$envB) 0: lb;
     URLB:"http://",MCP_HOST,":",string PORT_B;
-    curlB:{[path] .t.shx "curl -sf ",URLB,path};
+    curlB:{[path] .t.shx "curl -sf --max-time 5 ",URLB,path};
     mcpsh:{[action;envf] .t.shx MCP,"/scripts/mcp.sh ",action," -e ",envf};
     r:mcpsh["start"; envB];
     .t.check["mcp.sh start -e B starts a second server on MCP_PORT_B"; {(first x) and .t.has[last x; "Started MCP"]}; r];

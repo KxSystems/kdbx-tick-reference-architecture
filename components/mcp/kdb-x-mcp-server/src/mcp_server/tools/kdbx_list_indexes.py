@@ -6,6 +6,7 @@ import pykx as kx
 
 from mcp_server.utils.kdbx import async_kdbx_connection
 from mcp_server.utils.toon import render_tool_output
+from mcp_server.utils.errors import REASON_Q, error_response, exception_response
 
 logger = logging.getLogger(__name__)
 REQUIRES_SEARCH = True   # registered only when .api.searchVec exists on the gateway (dual-mode)
@@ -20,10 +21,10 @@ _ENCODE = """
 {[r]
  $[99h=type r;
    $[`error in key r;
-     `ok`message!(0b; "GW error: ", $[10h=type r`error; r`error; -3!r`error]);
+     `ok`message!(0b; (__REASON__) r);
      `ok`data!(1b; .j.j r)];
    `ok`data!(1b; .j.j r)]}
-"""
+""".replace("__REASON__", REASON_Q)
 
 
 async def kdbx_list_indexes_impl() -> Dict[str, Any]:
@@ -35,7 +36,7 @@ async def kdbx_list_indexes_impl() -> Dict[str, Any]:
         if not bool(encoded['ok']):
             msg = encoded['message']
             msg_str = msg.decode('utf-8') if isinstance(msg, (bytes, bytearray)) else str(msg)
-            return {"status": "error", "message": msg_str}
+            return error_response(msg_str)
 
         data_py = encoded['data'].py()
         data_str = data_py.decode('utf-8') if isinstance(data_py, (bytes, bytearray)) else str(data_py)
@@ -44,7 +45,7 @@ async def kdbx_list_indexes_impl() -> Dict[str, Any]:
 
     except Exception as e:
         logger.error(f"kdbx_list_indexes failed: {e}")
-        return {"status": "error", "message": str(e)}
+        return exception_response(e)
 
 
 def register_tools(mcp_server):
@@ -72,7 +73,7 @@ def register_tools(mcp_server):
                 {"table": "vectors", "index": "bm25",  "kind": "bm25",
                  "column": "tokens",      "dims": null,   "metric": "bm25"},
               ], "count": 2}
-            On error: {"status": "error", "message": "..."}.
+            On error: {"status": "error", "error_type": "...", "message": "...", "hint": "..."}.
 
         Use this before calling `kdbx_search` / `kdbx_hybrid_search` so the
         `index` argument matches one that actually exists on this HDB.

@@ -1,6 +1,7 @@
 // REST API test script
-// Exercises the /energy/* and /weather/* endpoints served by the core GW,
-// asserting HTTP status + JSON body shape for success and 404 paths.
+// Exercises the /energy/* and /weather/* endpoints served by the core GW (or a query-scaling
+// REST adapter), asserting HTTP status + JSON body shape for success, the 400 paths (missing or
+// malformed typed parameters, an unknown target) and 404.
 // Usage: q core/tests/rest-test.q -gwPort 5013 -procName rest-test
 //   -gwHost  (optional, default: localhost)
 
@@ -90,7 +91,7 @@ run["energy rdb filter by sym narrows results";
 -1 "\n=== /energy/hdb ===\n";
 run["energy hdb endpoint reachable";
     {[r] (is200 r) and isJsonArray r};
-    .t.httpGet["/energy/hdb?d=",string .z.d]];
+    .t.httpGet["/energy/hdb?d=",string .z.D]];
 
 // ── /weather/rdb ────────────────────────────────────────────────────────
 -1 "\n=== /weather/rdb ===\n";
@@ -109,7 +110,7 @@ run["weather rdb filter by sym narrows results";
 -1 "\n=== /weather/hdb ===\n";
 run["weather hdb endpoint reachable";
     {[r] (is200 r) and isJsonArray r};
-    .t.httpGet["/weather/hdb?d=",string .z.d]];
+    .t.httpGet["/weather/hdb?d=",string .z.D]];
 
 // ── Required parameter missing ──────────────────────────────────────────
 -1 "\n=== /energy/hdb without d ===\n";
@@ -128,19 +129,44 @@ run["malformed date on the weather route returns 400 too";
     {[r] (400=r`status) and r[`body] like "*BAD_REQUEST:*"};
     .t.httpGet["/weather/hdb?d=2025-13-99"]];
 
+// ── Malformed typed parameters (t1/t2) ──────────────────────────────────
+// kx.rest casts an unparseable timespan literal to 0Nn as well; .restgw.require (core/utils/rest.q)
+// turns that into a 400 on every route instead of a 200 with rows matched against a null bound.
+-1 "\n=== malformed t1/t2 ===\n";
+isBad:{[r] (400=r`status) and (r[`body] like "*BAD_REQUEST:*") and ("bad_request"~(.t.parse r`body)`text)};
+run["energy rdb with t1=garbage returns 400 BAD_REQUEST naming t1";
+    {[r] (isBad r) and r[`body] like "*t1 must be a valid timespan*"};
+    .t.httpGet["/energy/rdb?t1=garbage"]];
+run["energy rdb with t2=garbage returns 400 naming t2";
+    {[r] (isBad r) and r[`body] like "*t2 must be*"};
+    .t.httpGet["/energy/rdb?t2=notatimespan"]];
+run["energy hdb with a good date but t1=garbage returns 400";
+    isBad;
+    .t.httpGet["/energy/hdb?d=",string[.z.D],"&t1=garbage"]];
+run["weather rdb with t1=garbage returns 400";
+    isBad;
+    .t.httpGet["/weather/rdb?t1=garbage"]];
+run["a well-formed t1/t2 window still returns 200";
+    {[r] (is200 r) and isJsonArray r};
+    .t.httpGet["/energy/rdb?t1=0D00:00:00&t2=0D23:59:59.999999999"]];
+
 // ── /energy/idb ─────────────────────────────────────────────────────────
 // The sample analytics register /<table>/idb for the intraday-writedown component. With the
-// tier attached it is a normal query; without it the target is unknown: the core GW returns the
-// error dictionary as a 200 JSON body, a REST adapter (query-scaling) re-raises it as a tagged
-// HTTP 500 whose details name the target. Either way the body says what was wrong.
+// tier attached it is a normal query; without it the target is unknown, a validation error:
+// 400 bad_request with the target named in the details, on the core GW and on a REST adapter
+// (query-scaling) alike — never a 200 carrying the error dictionary.
 -1 "\n=== /energy/idb ===\n";
 $[`idb in tiers;
     run["energy idb returns 200 JSON array (idb tier attached)";
         {[r] (is200 r) and isJsonArray r};
         .t.httpGet["/energy/idb"]];
-    run["unattached idb tier answers with a body naming the unknown target";
-        {[r] (r[`status] in 200 500) and (r[`body]) like "*Unknown target: idb*"};
+    run["unattached idb tier is a 400 whose details name the unknown target";
+        {[r] (400=r`status) and ("bad_request"~(.t.parse r`body)`text) and (r[`body]) like "*Unknown target: idb*"};
         .t.httpGet["/energy/idb"]]];
+if[`idb in tiers;
+    run["energy idb with t1=garbage returns 400";
+        isBad;
+        .t.httpGet["/energy/idb?t1=garbage"]]];
 
 // ── Unknown path ────────────────────────────────────────────────────────
 -1 "\n=== 404 path ===\n";

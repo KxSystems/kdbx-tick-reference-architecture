@@ -17,7 +17,9 @@
 //                  clean envelope (success 0b, informative error — never a signal) while hnsw0
 //                  keeps working; scaled: the router reports no cuvs-capable worker
 //   Phase 5  — kx.gpu benchmarks: gpu-benchmark.q runs to its summary (GPU path on a GPU host,
-//              CPU-only fallback elsewhere); cpu-vs-gpu/01_vwap_single.q when kx.gpu loads
+//              CPU-only fallback elsewhere); cpu-vs-gpu/01_vwap_single.q when kx.gpu loads. Both
+//              run through cuvs-env.sh's cuvs_run when libcuvs is found (the HDB's own library
+//              path, which also holds kx.gpu's libcurand), plain q otherwise
 //
 // Usage: q components/gpu/tests/e2e-test.q -gwPort P -tpPort P -fhPort P -rtePort P -procName e2e [-envFile ...]
 // Env: HDB_DIR, HDB_PORT, DM_E2E_PY (python for chunk-pdf.py), DM_E2E_SCALED=1 for the
@@ -54,11 +56,18 @@ dims:"J"$getenv`EMBED_DIMS;
 // (the command string starts with `env`: q's system intercepts leading `cd`, `(` and `:` as its own commands)
 .t.shx:{[cmd] f:first system "mktemp \"${TMPDIR:-/tmp}/gpu-e2e-cmd.XXXXXX\""; r:system "env true; ( ",cmd," ) > ",f," 2>&1; echo EXIT=$?"; o:read0 hsym `$f; system "rm -f ",f; (("EXIT=0" in r); o)};
 .t.sh:{[cmd] @[{(0;system x," 2>&1")}; cmd; {(1;enlist x)}]};
+// A GPU tool runs the way the launcher runs the designated HDB (hooks.sh comp_gpu_core_env):
+// through cuvs-env.sh's cuvs_run, which puts the cuVS/conda lib dir — where kx.gpu's libcurand
+// lives too — on THAT child's LD_LIBRARY_PATH only, so the GPU path no longer depends on the
+// harness shell's environment (N3). Without a libcuvs.so (this Mac, a CPU-only box) cuvs_have
+// fails and the tool runs under plain q: kx.gpu reports no device and the CPU-only path runs.
+// cuvs-env.sh is bash ([[ ]]) while q's system uses /bin/sh, hence the bash -c wrapper.
+.t.qgpu:{[dir;args] "cd ",dir," && bash -c 'source \"",GPU,"/scripts/cuvs-env.sh\"; if cuvs_have; then cuvs_run q ",args,"; else q ",args,"; fi'"};
 ok:{[r] 0=first r};
 .t.q:{[target;query] gwh (`.kxgw.query; target; query)};
 .t.call:{[fn;arg] @[gwh; (fn; arg); {`error`msg!(x;"")}]};
 .t.isErr:{$[99h=type x; `error in key x; 0b]};
-.t.waitFor:{[pred;secs] i:0; while[(i<secs*2) and not 1b~@[pred;::;{0b}]; system "sleep 0.5"; i+:1]; i<secs*2};
+.t.waitFor:{[pred;secs] dl:.z.p+`timespan$1e9*secs; while[not ok:1b~@[pred;::;{0b}]; if[.z.p>dl; :0b]; system "sleep 0.5"]; ok};   / wall-clock deadline, not an iteration count
 .t.chunkCount:{[out] ln:first out where out like "*chunks from*"; t:" " vs ln; "J"$t -1+first t?enlist "chunks"};
 
 gwh:@[hopen; `$"::",string GW_PORT; {.log.error["Cannot connect to GW"]; exit 1}];
@@ -165,13 +174,13 @@ if[not avail;
 
 // ── Phase 5: kx.gpu benchmarks ───────────────────────────────────────────
 .t.section "Phase 5: kx.gpu benchmarks";
-r:.t.shx "cd ",WORK," && q ",GPU,"/tests/gpu-benchmark.q -trades 2000 -quotes 20000 -vwapRows 2000 -sortRows 2000 -covObs 40 -covK 16 -reps 1 -q";
+r:.t.shx .t.qgpu[WORK; GPU,"/tests/gpu-benchmark.q -trades 2000 -quotes 20000 -vwapRows 2000 -sortRows 2000 -covObs 40 -covK 16 -reps 1 -q"];
 .t.check["gpu-benchmark.q runs to its summary (GPU or CPU-only fallback)"; {(first x) and any (last x) like "*summary*"}; r];
 // (`like` with text between two `*` is nyi over a list of strings, so use ss)
 hasGpu:any 0<count each (last r) ss\: "device(s) visible";
 -1 "gpu-benchmark: ",$[hasGpu; "GPU path"; "CPU-only fallback"];
 if[not .t.skipIf[not hasGpu; "cpu-vs-gpu/01_vwap_single.q (kx.gpu with a device not available here)"];
-    r:.t.shx "cd ",GPU,"/tests/cpu-vs-gpu && q 01_vwap_single.q -q";
+    r:.t.shx .t.qgpu[GPU,"/tests/cpu-vs-gpu"; "01_vwap_single.q -q"];
     // the script prints `string 1b` ("1"); `like` with text between two `*` is nyi over a list, so ss
     .t.check["cpu-vs-gpu VWAP: CPU and GPU results match"; {(first x) and any 0<count each (last x) ss\: "result match (after key ordering): 1"}; r]];
 

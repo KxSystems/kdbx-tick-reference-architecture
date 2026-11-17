@@ -269,7 +269,7 @@ system"t 1000";
 
 .metrics.collectors[`gwRequests]:{[]
     byStatus:select cnt:count i by status from REQUESTS;
-    oldest:$[0=count REQUESTS; 0Nf; `float$(.z.p - min exec ts from REQUESTS) % 1000000000];
+    oldest:$[0=count REQUESTS; 0Nf; `float$(.z.P - min exec ts from REQUESTS) % 1000000000];
     raze (
         .metrics.g[`gw_requests_inflight;          "Requests currently tracked in REQUESTS.";count REQUESTS];
         .metrics.g[`gw_qr_connected;               "1 if QR_H is a live handle.";not null QR_H];

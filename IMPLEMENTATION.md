@@ -539,18 +539,12 @@ Specified or recommended, not built; each needs Nick's go-ahead or decision:
   `.ut.skip` lines: `reports/2026-11-04-unit-findings-requirements.md`.
 - **`ai_utilities.q` replacement** (option c: a ~300-line `hdb-index.q` over `kx.ai`):
   `reports/2026-10-30-ai-utilities-audit.md`, awaiting go-ahead.
-- **Leader choice on failover** is the first alive follower in TP connection order, so RDB_0
-  or RDB_1 depending on startup timing; a stable order is a one-line change if wanted
-  (`reports/2026-11-05-e2e-verification.md`).
-- **doc-ingest collection catalogue**: a failed `.ingest.loadCollections` leaves the table
-  empty and the next save overwrites the persisted file (`reports/2026-11-04-fix-eod-index.md`,
-  B2 audit).
-- **MCP**: `kdbx_sim_search.py` registers a tool named `kdbx_hybrid_search`, the same name as
-  the `.api`-based tool (they never coexist against this gateway); `mcp-server` fails to import
-  from a directory whose `.env` has a lowercase `LOG_LEVEL` (`reports/2026-11-05-fix-mcp.md`).
-- **Regression still to run on core 1.2.0**: the oracle (`tests/oracle/run_oracle.py
-  --with-mcp`), the Linux rerun including gpu, and the bug-hunt repros of
-  `reports/2026-11-04-deployment-combos.md` (RESUME step 7).
+- **Leader choice on failover**: closed 2026-11-16 (priority election with a fenced EOD, see the
+  2026-11-16 entry below).
+- **doc-ingest collection catalogue** and the **MCP `LOG_LEVEL` import failure**: closed 2026-11-16.
+- **MCP tool name clash**: closed 2026-11-16 (`kdbx_raw_hybrid_search`).
+- **Regression on core 1.2.0**: done 2026-11-05 and again 2026-11-16 (`reports/2026-11-05-final-regression.md`,
+  `reports/2026-11-16-round-report.md`).
 - **Deferred since 2026-10-30**: `.hooks` generalised to every `.z.*` event; the `RA_APP`
   app-outside-repo layout (not approved); gateway differential against `di.torq.proc.gateway`;
   a discovery component; `terraform validate`; deletion of `tick/` and `tick-x/`.
@@ -597,8 +591,8 @@ scratch HDB. `tests/unit/README.md` (API, stubbing patterns, pitfalls, suite tab
 `.gitlab-ci.yml` `test` stage (`contract` on every push; `unit` gated on `$KDBX_RUNNER == "1"`
 with JUnit artifact) added; `pages` unchanged; `unittest discover -s tests` 35/35. **Fifteen
 runtime findings** pinned (not fixed; runtime sources untouched): G1 catalog-gen emits an invalid
-placement for a one-table schema dir, G2 `.hdb.cuvs.i.envB` always 0b (`"1"~v`), G3
-`.hdb.cuvs.normalize` q fallback runs on the error string, M1 hyphenated manifest names are not
+placement for a one-table schema dir, G2 `.hdb.cuvs.i.envB` always 0b (`"1"~v`; **fixed 2026-11-16**), G3
+`.hdb.cuvs.normalize` q fallback runs on the error string (**fixed 2026-11-16**), M1 hyphenated manifest names are not
 valid q, Q3 `.api.meta (::)` 'type, Q4 compareWindows skips `.catalog.allowed`, and nine smaller
 robustness gaps (Q1, Q2, R1–R3, B1, D1–D3); each sits in its suite as a `.ut.skip` + `(Xn repro)`.
 
@@ -874,3 +868,121 @@ In flight when paused:
 
 Next after that: Phase 4 query-scaling, 5 query-api, 6 batch-ingest, 7 dual-mode, 8, 9; delete
 `tick/`/`tick-x/` once `core + intraday-writedown` is accepted as tick-x parity.
+
+### 2026-11-16 — post-batch fixes (N1, G2/G3, N2, N3, mcp.sh, test hardening)
+
+- **N1:** the TP now takes its boot date from the newest `<prefix>yyyy.mm.dd` log when that is dated
+  today or later (`.u.bootDate` in `core/src/tick.q`), so a restart after a forced `.u.endofday[]` no
+  longer reopens the saved day's log. Core Phase 7c reworked to be independent of that edge; Phase 7d
+  added. Core e2e 75/75 on 8 of 8 Linux runs (was 67/69 in 3 of 6).
+- **G2/G3:** `.hdb.cuvs.i.envB` parses the env var as a number; `.hdb.cuvs.normalize` falls back to q when
+  `.cuvs.cagra.normalize` is absent. Verified live on the GPU host (`persistent -> 1b`, normalize matches).
+- **N3:** the gpu e2e benchmark runs through `cuvs_run` (gpu 61 / 66 without `LD_LIBRARY_PATH`).
+- **N2:** oracle expects exactly the 8 gated MCP tools, reading only the Tools section of `test_client.py list`.
+- **`mcp.sh`** with no or an unknown action prints usage and exits 1.
+- **Test hardening:** query-scaling e2e kills by pid, not by pattern; catalog and main unit suites no
+  longer depend on the checkout path length (q truncates signalled text at 254 characters).
+- Unit layer 31 suites / 1448 assertions, 12 skipped, 0 failed; `unittest` 36 OK; oracle 158/158.
+- Open items from this entry were closed in the 2026-11-16 round 3 entry below.
+
+### 2026-11-16 (round 3) - error contract, REST/MCP errors, priority election, double count
+
+- **Tool rename:** the raw-table `.ai` search tool is `kdbx_raw_hybrid_search`; `kdbx_hybrid_search` is the
+  gateway tool only. `register_tools()` refuses and logs a repeated name; tests fail on any clash.
+- **Error contract:** every `.api.*` entry point (query-api, dual-mode search, gpu validation) returns
+  `` `error`msg!(text;"") `` for validation failures and never signals; tier or worker runtime errors keep
+  `` `error`msg!("RDB query failed";"type") ``. `.api.qsql`, `.api.meta` and `.api.compareWindows` check
+  `.catalog.allowed`; `.api.query` rejects unknown keys; `.api.meta (::)` works (Q3, Q4). Docs aligned.
+- **REST:** one status mapping in `core/utils/rest.q` for the core GW and the query-scaling adapters
+  (400 validation, 503 unavailable/busy, 504 timeout, 500 query failed; partial `all` is 200 with per-tier
+  errors); bad `t1`/`t2` return 400; R1-R3 fixed.
+- **MCP:** `utils/errors.py` classifies error dicts and tier results; error dicts are `status: error`,
+  partial tier failures `success` with `partial: true`.
+- **GW reconnect:** `GW_RECONNECT_MS` (default 5000) replaces the 31-59 s wait after a tier restart (N4).
+- **Priority election with a fenced EOD** (core 1.3.0, query-scaling 0.2.0, intraday-writedown 0.3.0): the TP elects by (priority, shortlex name, handle), only a strictly lower priority
+  preempts, `.u.endAs` tells each RDB whether it is the saver, followers hold the closing day until the
+  leader acks (re-issue to the next leader when the save fails or the leader dies), staging is date
+  stamped. Report: `reports/2026-11-16-priority-election-fenced-eod.md`.
+- **Regression:** the macOS full regression passed: core 83/83, query-scaling 98/98, composition 81/81, routing 55/62,
+  lifecycle 35, intraday 66, batch 57, query-api 86/86 plain and scaled, dual-mode 85/85 plain, 85/85 strict, 88/88 scaled, doc-ingest 79/81,
+  mcp 73/79, gpu 50 (`RA_SKIP_MODULE_CHECK`), oracle 163/163, unit 1835 / 34 suites / 9 skipped, unittest 37.
+- **Intraday-writedown + query-scaling double count fixed:** replicas shed like the chained RDB and are
+  ineligible to lead; a day with the writedown RDB down is saved on its return from staging plus the TP-log tail.
+- **Launcher:** `ra_init` resolves physical paths (`pwd -P`), fixing restart/shutdown/reload-hdb through a
+  symlinked checkout; the lifecycle test no longer writes `app/` into the checkout.
+- **Housekeeping:** doc-ingest catalogue is read-only after a failed load; MCP settings read only the server's
+  own `.env`; `cagra-stack` and stray proclogs removed; kx.test confirmed absent on the Linux host.
+- **One clock (2026-11-17 follow-up, found by a regression on an EST host between 19:00 and
+  midnight local):** the TP's day is the local date (`.z.D`, rolled from `.z.P` at local midnight),
+  but the sample feeds, the batch loader, doc-ingest and enrich-load stamped `time` with UTC
+  `.z.n`, and the intraday-writedown cutoff / watermark was UTC `"n"$.z.p`, so the time of day
+  wrapped at UTC midnight in the middle of the TP's day: the flush wrote the wrong rows and the
+  watermark shed unwritten ones. Everything now uses the TP's local clock: feeds and loaders stamp
+  `.z.N` (`.z.Z` for the weather `dateTime`), doc-ingest writes the `.z.D` partition, the cutoff is
+  `.rdb.i.cutoff[.z.P]` (local time of day minus the interval, floored at `0D00:00` so the first
+  interval after midnight neither flushes the whole new day nor sheds the next one unwritten), and
+  the QR / GW age metrics subtract `.z.P` from the `.z.P` they stored. The e2e, REST and oracle
+  suites take "today" from the TP (`tph ".u.d"` before `.u.endofday[]`) or `.z.D`, never UTC `.z.d`,
+  which failed every evening west of UTC. Unit assertions with an injected clock
+  (`.rdb.i.flushAt`) cover the cutoff in `components/intraday-writedown/tests/unit/writedown-test.q`.
+  `tick-x/` keeps its UTC cutoff as the frozen predecessor.
+- **Still held:** `ai_utilities.q` replacement; RA_COMPONENT_PATH/RA_APP; unit coverage items 3 and 4
+  (qp/qr, core process bodies); migrating the RDB roles onto the subscriber helper. The subscriber
+  helper, the unit findings and coverage items 1 and 2 were released and done on 2026-11-17 (next entries).
+
+### 2026-11-17 — shared TP subscriber helper; core 1.4.0
+
+- **`core/utils/sub.q`** (loaded by `main.q` in every process, inert until a process calls
+  `.sub.add`): one implementation of connect with the RDB's backoff-and-jitter retry, `.u.sub`
+  semantics with the union rule, replay of the day's TP log captured in the same synchronous
+  call as the subscribe (exactly `.u.i` messages, so no gap and no duplicate), a `reset` before
+  every replay, one `.hooks.pc` and one `.timer.funcs[`subReconnect]` entry for every
+  subscription at the `TP_RECONNECT_MS` cadence, the root `upd` installed as a router keyed by
+  subscription (a process's own `upd` is kept as the fallback and warned about: spec D2 option
+  a), `.u.end` chained to each subscription's `onEnd`, `.sub.status[]` and the `sub_*` metrics.
+  Replay is skipped with the reason on a `-noPersist` TP ("no tplog") or an unreachable log
+  file (D1, D3 as recommended; the snapshot pull from the RDB is a follow-up), marked `failed`
+  when `-11!` fails on a corrupt tail. API: `.sub.add` / `.sub.extend` / `.sub.remove` /
+  `.sub.status` / `.sub.h` plus `.sub.connect` / `.sub.reconnect` and the optional
+  `onConnect` / `onDisconnect` / `connect` keys the RTE needed. `core/VERSION` 1.3.0 -> 1.4.0
+  (additive); no manifest changed its `.comp.core`.
+- **RTE migrated** (D4: only the RTE): `.rte.addSubscription` / `.rte.addEnrichment` /
+  `.rte.pub` unchanged, `.rte.upd` is the handler, replay `none` (the RTE republishes what it
+  enriches, so the residual gap of a TP restart stays and is documented), `TP_H` kept as a
+  mirror for operators and the e2e suite, the RTE's cadence functions plugged into
+  `.sub.fastOn` / `.sub.fastOff` so the pinned `tp-reconnect` suite and the operator message
+  are unchanged; about 50 lines of connect / retry / reconnect code removed. The RDB, writedown
+  RDB and chained RDB are not migrated.
+- **Tests:** `tests/unit/sub-test.q` (102 assertions, the wire stubbed at the helper's seams, a
+  fixture TP log written in the suite); `core/tests/fixtures/sub-fixture.q` (the smallest
+  complete stateful subscriber) and `sub-fixture-test.q` through the core harness
+  (`core/tests/run_sub_e2e.py`: a logging stack and a `-noPersist` stack): per-sym counts equal
+  the RDB's after the first connect, after a kill and restart of the subscriber, after
+  `restart.sh TP` and after a forced end of day whose `onEnd` ran, replay from the new log
+  after the roll, replay=skipped on `-noPersist`. Results in
+  `reports/2026-11-17-subscriber-helper.md`.
+- **Docs:** CONTRIBUTING §1.1, §2.5, §4, §7; ARCHITECTURE §5.2; core/README extension points;
+  OPERATIONS §5 and Known limits; `components/_template/src/subscriber.q` (commented example);
+  the `tickx-interview` skill asks the replay mode of every subscribing process.
+
+### 2026-11-17 — unit findings, coverage suites, Linux/GPU close-out, live clock observation
+
+- **Unit findings** (`reports/2026-11-17-unit-findings-fix.md`): of the 15 pinned findings, G2, G3, Q3, Q4 and
+  R1-R3 were already fixed by round 3; G1, Q1, Q2, B1, D1-D3 were fixed now (`catalog-gen.q`, `api.q`,
+  `batch.q`, `ingest.q`) and M1 was settled as data-only manifests (template comment, ARCHITECTURE 5.1).
+  A sweep also fixed `.rag.search` signalling on a failed gateway call.
+- **Coverage suites** (`reports/2026-11-17-coverage-suites.md`): `hdb-index-test.q` (dual-mode index build,
+  persist, reload, stale-index and degraded-index decisions, search shapes) and `insert-search-test.q`
+  (doc-ingest insert and search). They exposed V1 to V3, D4 and D5, fixed in `hdb-ext.q` and `ingest.q`
+  (`.hdb.search` on a data-only HDB, `.hdb.indexList` row shapes, an empty BM25 index on a verifiably empty
+  vectors role, `.rag.search` returning hits without text when the content join fails, a latent `cols` signal).
+  Unit layer: 37 suites, 2232 assertions, 2227 passed, 5 skipped, 0 failed.
+- **Linux/GPU** (`reports/2026-11-17-linux-regression.md`, `fin-1117`): the full regression on the round 3 plus
+  clock-fix tree passed at every expected count including the oracle 163/163 and CAGRA live; G2, G3 and the REST
+  status codes (400, 404, 500, 503 busy and unavailable, 504) were probed live; kx.test is not installed on the
+  host. A final pass on the tree with today's edits follows.
+- **Writedown clock** (`reports/2026-11-17-writedown-clock-observation.md`): the local-midnight wrap was observed
+  live (47 of 47: cutoff floored at 0 through the first interval, rows exact across the roll). The UTC-midnight
+  script `tests/live/utc-midnight-observe.sh` passed its dry run; the real run at 19:00 EST is still to do.
+- **Agents:** the delegation model is now part of the repository (AGENT.md sections 3 and 6,
+  `.claude/agents/`, `.claude/skills/tickx-batch/`).

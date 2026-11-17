@@ -16,12 +16,12 @@ learn by reading `launch.sh`, `rte.q` and `gw.q`.
 ```
 core/                       the hardened tick stack: never edited by a component
   src/      tick.q u.q rdb.q hdb.q fh.q rte.q gw.q client.q
-  utils/    main.q hooks.q timer.q logging.q tls.q metrics.q catalog.q rest.q
+  utils/    main.q hooks.q timer.q logging.q tls.q metrics.q sub.q catalog.q rest.q
   scripts/  startup.sh shutdown.sh restart.sh monitor.sh ... lib/launch.sh
-  tests/    run_e2e.py e2e-test.q api-test.q rest-test.q
+  tests/    run_e2e.py e2e-test.q api-test.q rest-test.q fixtures/ (gw-local-target, sub-fixture)
   VERSION   contract version (semver)
 components/<name>/          one directory per component, same shape as the core
-  component.q               manifest (pure data)
+  component.q               manifest (pure data read by sed and Python; not loadable q, see the template comment)
   component.env             configuration fragment (defaults only)
   README.md                 required sections, see §2.7
   src/                      the component's q: its own processes and -ext files for core ones
@@ -50,8 +50,9 @@ contribution (§9) with its own version rules.
 | every process | `.timer.funcs[`name]:{[] ...}` | one entry on the shared `.z.ts`, each protected | `core/utils/timer.q` |
 | every process | `.hooks.pc[`name]:{[h] ...}` | the shared `.z.pc` chain; never assign `.z.pc` | `core/utils/hooks.q` |
 | every process | `.metrics.collectors[`name]:{[] ...}` | Prometheus rows when `METRICS_ENABLED=1` | `core/utils/metrics.q` |
-| TP | `.u.sub[table;syms]` over IPC; `.u.hooks.sub[`name]`, `.u.broadcast[fn;args;handles]`, `.u.RDB_CONNECTIONS` | subscribe; run after every subscription; relay to handles; leader/follower registry | `core/src/u.q` |
-| RDB | `-role leader\|follower\|writedown\|chained` (launcher variable `RDB_ROLE`), `.rdb.hooks.eod[`name]:{[date] ...}`, `.rdb.hooks.afterReplay[`name]:{[] ...}`, `.rdb.addHdb[host;port]`, `.rdb.fillPartitions[root]`, `.rdb.eodFailed` | role flag, hooks after EOD and after every connect + replay, runtime HDB peers (accepted on any role, announced to the TP), the partition fill a replacement `.rdb.eod` calls after its writes and before the reload signals (core 1.2.0), the date of the last failed save | `core/src/rdb.q` |
+| every process | `.sub.add[name;opts]`, `.sub.extend[name;table;syms]`, `.sub.remove[name]`, `.sub.status[]`, `.sub.h[name]`, `.sub.connect[name]` / `.sub.reconnect[name]` (core 1.4.0) | the shared TP subscriber (§2.5): connect with retries, subscribe, replay the TP log without gap or duplicate, reconnect on one timer entry, chain `.u.end`; the process supplies a handler, a replay mode and optionally `reset` / `onEnd` | `core/utils/sub.q` |
+| TP | `.u.sub[table;syms]` over IPC; `.u.hooks.sub[`name]`, `.u.broadcast[fn;args;handles]`, `.u.RDB_CONNECTIONS`, `.u.regRDB[pn;spec]` / `.u.rdbReady[pn]` / `.u.eodAck[pn;date;ok]` (wrap or replace to elect and fence) | subscribe; run after every subscription; relay to handles; the RDB registry (role, end-of-day priority, readiness, leader flag) and the three RDB-to-TP messages an electing extension builds on (query-scaling's `tp-ext.q` is the reference) | `core/src/u.q` |
+| RDB | `-role leader\|follower\|writedown\|chained` (launcher variable `RDB_ROLE`), `-eodPriority n` / `.rdb.eodPriority` (set it in the extension when `.rdb.i.priorityPinned` is 0b), `.rdb.eod` (the LEADER action: save and reload the HDBs, leave the tables empty), `.rdb.eodClear[]` (the follower action, call it from a role that only clears), `.rdb.eodPast[date]` (save a day that closed before this RDB connected, from whatever the role keeps on disk; the default refuses), `.rdb.hooks.eod[`name]:{[date] ...}`, `.rdb.hooks.afterReplay[`name]:{[] ...}`, `.rdb.addHdb[host;port]`, `.rdb.fillPartitions[root]`, `.rdb.eodFailed`, `.rdb.tpDate` | role flag and election priority (component roles default to null: never elected — set 0 for a role that owns persistence, as intraday-writedown does), the end-of-day actions (since core 1.3.0 `.rdb.eod` runs only on the leader: a replacement must not branch on `MAIN_FLAG` or `NO_PERSIST`, the core does), hooks after EOD and after every connect + replay, runtime HDB peers (accepted on any role, announced to the TP), the partition fill a replacement `.rdb.eod` calls after its writes and before the reload signals (core 1.2.0), the date of the last failed save, the TP's current day (stamp anything you stage by day with it) | `core/src/rdb.q` |
 | HDB | `.hdb.hooks.afterLoad[`name]:{[mode] ...}`, `.hdb.capabilities[`name]:{[] boolean}`, `.hdb.indexList`, `.hdb.reload[]` / `.hdb.refresh[]`, `.hdb.tmo.disarm[]` / `.hdb.tmo.restore[]` | reload hooks, capability flags the router reads, index advertisement, long-operation timeout handling | `core/src/hdb.q` |
 | GW | `.kxgw.addTier[tier;label;hosts;ports]`, `.kxgw.addTarget[target;handler]`, `.kxgw.addRoutedTarget[target;handler]`, `.kxgw.queryThen[target;query;cb]`, `.kxgw.addEntryPoint[name]`, `.kxgw.dispatch` / `.kxgw.dispatchThen` | a new query tier (must also be in `.catalog.tiers`); a GW-local target; a worker-executed target (§3); composing on a tier result without blocking the GW (§3, core 1.2.0); declaring a GW function whose return value is the `.kxgw.query` result it ends in, so a deferring strategy may suspend a direct call of it (§3); the replaceable dispatch strategies | `core/src/gw.q` |
 | catalog | `.catalog.addTier[tier]`, `.catalog.placement[table]`, `.catalog.partitioned`, `.catalog.streaming`, `.catalog.roles`, `.catalog.validators[`name]:{[] 1b}` | register tiers, place the component's own tables, declare roles and rules; all from an `ALL` extension | `core/utils/catalog.q` |
@@ -147,7 +148,13 @@ if[not system"t"; system"t 60000"];
 
 Namespace everything under `.<short name>` (`.alerts.*`). Never assign `.z.ts`, `.z.pc` or
 `.z.exit`; use `.timer.funcs` and `.hooks.pc`. Errors go back as `` `error`msg!(...) ``
-dictionaries, the convention every GW target follows.
+dictionaries, the convention every GW target and every `.api.*` entry point follows: a
+validation failure is returned as `` `error`msg!(text;"") `` (query-api's `.api.i.guard` traps the
+signalling body at the entry-point boundary; a component's own entry point does the same, or
+goes through `.api.i.guard` when query-api is loaded), a tier failure keeps the tier's
+`` `error`msg!("RDB query failed";"type") ``, and nothing signals to the client. Direct callers
+check `` `error in key r ``. The one exception is a signal inside a `.kxgw.queryThen`
+continuation (below).
 
 Code that goes into a core process is an extension file (`src/gw-ext.q`, `src/tp-ext.q`,
 ...), attached from the `env` hook with `ra_add_ext GW "components/energy-alerts/src/gw-ext.q"`.
@@ -163,26 +170,56 @@ Every process validates the catalog against the schema at start, fail-loud.
 
 ### 2.5 Subscribing to the tickerplant
 
-There is no shared subscriber helper yet (one is specified, not built, in
-`reports/2026-11-04-subscriber-helper-spec.md`). Copy the RTE's pattern from `core/src/rte.q`:
+Use the shared subscriber helper, `core/utils/sub.q` (core 1.4.0; loaded by `main.q` in every
+process, inert until used). A stateful process is then its schema, a handler and one call:
 
-- `TP_H:0N` and `.rte.connectTP` (lines 76 to 84): `hopen` through `.tls.dial[.cli.host`tpHost;
-  first CLI_ARGS`tpPort]`, then `TP_H (`.u.sub; table; syms)` per table;
-- `.rte.connectTPWithRetry[10]` (lines 87 to 100): exponential backoff with jitter at startup;
-- `.rte.tpReconnectMs`, `.rte.i.tpFastOn[]` / `.rte.i.tpFastOff[]` (lines 187 to 204): while
-  `TP_H` is null the housekeeping period is lowered to `TP_RECONNECT_MS` (default 2000, floor
-  250) and restored on the first successful reconnect, so a process is back on the TP within
-  seconds rather than at the next 60 s tick; copy these too, or wait for the helper;
-- `.timer.funcs[`rteReconnectTP]` (line 207): arm the fast cadence and reconnect when `TP_H` is
-  null, restore the period when the connect succeeds;
-- `.hooks.pc[`rteTp]` (line 213): clear `TP_H` when that handle closes and arm the fast cadence;
-- `upd:{[t;x] ...}` (line 150) receives the published rows.
+```q
+.main.loadDir["Schema"; getenv`SCHEMA_DIR];                 / the tables the handler inserts into
+.alerts.upd:{[t;x] t insert x; .alerts.evaluate x};           / x is a TABLE, live and replayed alike
+.sub.add[`tp; `tables`handler`onEnd!(enlist `energy; .alerts.upd; {[d] .alerts.rollDay d})];
+if[not system"t"; system"t 60000"];                          / the helper's reconnect runs on the timer
+```
 
-The RTE is stateless, so it does not replay the TP log and discards the snapshot `.u.sub`
-returns. A component that keeps state (the `energy-alerts` thresholds, running aggregates)
-loses it on restart unless it replays: `core/src/rdb.q` `.rdb.connectTP` (line 217) shows the
-`.u.rep` call that replays today's log before going live. State that must survive a restart is
-either rebuilt from the TP log that way or persisted by the component itself.
+What the helper does for you (the spec is `reports/2026-11-04-subscriber-helper-spec.md`, the
+report `reports/2026-11-17-subscriber-helper.md`):
+
+- connects through `.tls.dial[-tpHost; -tpPort]` with the RDB's backoff-and-jitter retry
+  (`maxRetries`, default 10); `required:1b` makes a connect that never succeeds fatal,
+  otherwise one `.timer.funcs[`subReconnect]` entry keeps trying and lowers the housekeeping
+  period to `TP_RECONNECT_MS` while any subscription is down, as the RDB does;
+- subscribes with the TP's `.u.sub[table;syms]` semantics (`` ` `` = all; `.sub.extend` merges
+  syms with the union rule and resubscribes at once when live);
+- **replays** the day's TP log at every connect (`replay:`log`, the default): the subscribe
+  and the capture of `.u.i`/`.u.L` are one synchronous call, exactly `.u.i` messages are
+  replayed and live messages start after them, so nothing is missed or doubled; before the
+  replay the subscription's `reset` runs (default: empty the subscribed tables) so a reconnect
+  during the day never double counts. Replayed rows are sym-filtered and reshaped to the table
+  the handler sees live. `replay:`none` is live-only (the RTE), `replay:`custom` calls your
+  `replayFn[.u.i;.u.L]`. A `-noPersist` TP has no log: the replay is skipped and
+  `.sub.status[]` says so (`replayStatus` `skipped`, `replayReason` "no tplog"); the same for
+  a log file this process cannot read (another host, a container without the volume);
+- routes `upd` by subscription: the first `.sub.add` installs the root `upd` as a router, so two
+  subscriptions in one process (two TPs, or a chained TP) never see each other's rows. A root
+  `upd` the process defined itself is kept for messages no subscription claims, with a
+  warning: give each subscription a handler instead;
+- chains `.u.end`: the process's own `.u.end`, if any, runs first, then every subscription's
+  `onEnd[date]` through the hook runner;
+- reports: `.sub.status[]` (one keyed row per subscription: host, port, handle, state, tables,
+  syms, replayMode, replayed, replayStatus, replayReason, msgs, lastMsg, connectedAt,
+  reconnects, tplog), `.sub.h[name]`, and the `sub_*` Prometheus series (`sub_connected`,
+  `sub_msgs_total`, `sub_replayed_rows`, `sub_replay_ok`, `sub_reconnects_total`,
+  `sub_bad_rows_total`, `sub_fast_reconnect`) labelled by subscription.
+
+Options of `.sub.add[name; opts]`: `host`, `port`, `tables`, `syms` (symbols, or a `table!syms`
+dictionary), `handler`, `replay`, `replayFn`, `reset`, `onEnd`, `onConnect[h]`,
+`onDisconnect[h]`, `required`, `maxRetries`, `connect` (`0b` registers only; `.sub.connect[name]`
+later, the RTE's pattern because its tables are registered while the enrichment file loads).
+`core/tests/fixtures/sub-fixture.q` is the smallest complete subscriber and
+`core/tests/fixtures/sub-fixture-test.q` proves it against the RDB through process kills, a TP
+restart and a forced end of day (`python3 core/tests/run_sub_e2e.py`); `core/src/rte.q` is the
+core process that runs on it. The RDB, the writedown RDB and the chained RDB do not: they keep
+their own connect and `.u.rep` (`core/src/rdb.q` line 217) because they carry the end-of-day
+and shed logic; migrating them is a later, separately approved step.
 
 A TP extension (`src/tp-ext.q`) must not define anything under the tickerplant's own state
 names: `.u.i`, `.u.j`, `.u.L`, `.u.l`, `.u.d`, `.u.t` and `.u.w`. `tick.q` loads extensions
@@ -191,8 +228,11 @@ message counters, `.u.L` and `.u.l` the log file and its handle, `.u.d` the date
 table list, `.u.w` the subscription map), which replaces whatever the extension put there.
 query-scaling's `tp-ext.q` had its helpers under `.u.i` and every RDB registration failed with
 `'caller` on a live stack (found 2026-11-05, `reports/2026-11-05-e2e-verification.md` F1); they
-now live under `.u.qs`. Use a sub-namespace the component owns, and remember that a unit
-suite with a stubbed TP does not run the boot, so only a live stack shows the collision.
+now live under `.u.qs`, which is query-scaling's. Use a sub-namespace the component owns, and
+remember that a unit suite with a stubbed TP does not run the boot, so only a live stack shows
+the collision. The RDB-to-TP protocol names are the core's and are not redefined by an
+extension either: `.u.regRDB`, `.u.rdbReady`, `.u.rdbHdbs`, `.u.eodAck` on the TP (wrap them),
+`.u.end`, `.u.endAs`, `.u.eodConfirmed` on the RDB.
 
 ### 2.6 Lifecycle hooks
 
@@ -326,7 +366,9 @@ makes a chain. With the core alone the continuation runs at once (`.kxgw.dispatc
 `cb .kxgw.dispatch[...]`). Under query-scaling the client is suspended with `-30!`, the worker
 runs the query, the GW keeps serving, and `.kxgw.callback` runs the continuation and resumes
 the client with its value; a signal inside the continuation reaches the client as the same
-error text the synchronous strategy would raise, and each chain step is its own request row,
+error text the synchronous strategy would raise — the one place a client can receive a signal
+rather than an `` `error`msg `` dictionary, so a continuation that validates should return the
+dictionary itself — and each chain step is its own request row,
 so `REQ_TIMEOUT` applies per step. An unknown target reaches the continuation as the
 `` `error`msg `` dictionary `.kxgw.query` returns. A handler passes a `.kxgw.queryThen` result
 through as its tail value and never computes on it: under query-scaling it is the marker
@@ -362,14 +404,26 @@ Covered by `components/query-scaling/tests/unit/routing-test.q` (100 assertions)
 
 ## 4. Stateful component processes
 
-See §2.5 for the subscribe and reconnect pattern. The rules:
+See §2.5: subscribe through `core/utils/sub.q` and let it own connect, retry, reconnect,
+replay and `.u.end`. The rules:
 
-- reconnect on a timer (`.timer.funcs`) and clear the handle in `.hooks.pc`, never block the
-  process waiting for a peer after startup;
-- startup retry with backoff is fine (`connectTPWithRetry[10]`), then fall back to the timer;
-- in-memory state is gone after `restart.sh`. Replay the TP log on connect (`rdb.q` `.u.rep`)
-  if the state can be rebuilt from it, persist it under a directory the component owns if not,
-  and say which in the README's Trade-offs.
+- never block the process waiting for a peer after startup: the helper's startup retry
+  (`maxRetries`, backoff with jitter) is the only place a `sleep` is allowed, after that the
+  shared timer entry reconnects; set `\t` (or arm `.sub.fastOn[]` after setting it) so the
+  timer runs;
+- in-memory state is gone after `restart.sh`. Rebuild it from the TP log with `replay:`log`
+  when the state is a function of the day's rows (the default), give the helper a `reset` that
+  clears your derived state too (the default empties only the subscribed tables), or persist
+  the state under a directory the component owns and replay with `replay:`custom`; say which
+  in the README's Trade-offs. A `-noPersist` deployment has no log to replay: the status says
+  `skipped`, design for it (the fixture subscriber is simply live-only there);
+- use `replay:`none` only for a process that republishes what it receives (the RTE): a replay
+  would publish every enriched row of the day a second time;
+- handle rows as tables (`t insert x`); never define a root `upd` beside the helper (it is
+  kept as a fallback and warned about), and let `onEnd` do your end-of-day work instead of
+  assigning `.u.end`;
+- `.sub.status[]` and the `sub_*` metrics are the operator's view; mention the subscription
+  name in the README's Mechanics.
 
 ## 5. Testing
 
@@ -413,8 +467,9 @@ launch.
   point (`conn('.api.query', params)`), never a wrapper lambda, so it rides the router under
   query-scaling.
 - Known limits of the shipped set are listed in
-  [OPERATIONS.md](OPERATIONS.md#known-limits): `intraday-writedown` with `query-scaling` double
-  counts `all` after the first flush; `gpu` degrades without `kx.cuvs`; `deploy` is not
+  [OPERATIONS.md](OPERATIONS.md#known-limits): `intraday-writedown` with `query-scaling` is
+  exact (the double count of `all` after the first flush is fixed: replicas shed and are
+  ineligible to lead, see the priority-election report); `gpu` degrades without `kx.cuvs`; `deploy` is not
   attachable; more than one REST adapter is Linux-only behaviour.
 - Test the composition you claim: the component harness takes `-c a,b`, and every row in
   OPERATIONS.md "Compositions run through this path" was produced that way.
@@ -423,7 +478,7 @@ launch.
 
 | Field | Bump when |
 | --- | --- |
-| `core/VERSION` | MAJOR: a hook, manifest field or launcher function changes incompatibly. MINOR: one is added (1.1.0 adds `.kxgw.addRoutedTarget`; 1.2.0 adds `.kxgw.queryThen`, `.kxgw.dispatchThen`, `.kxgw.deferred` / `.kxgw.isDeferred`, `.kxgw.addEntryPoint`, `.rdb.fillPartitions`, `.rdb.eodFailed`, `.rdb.addHdb` on any role and the `comp_<name>_scales` / `comp_<name>_topology` hooks). PATCH: behaviour fix, no contract change. The shipped manifests still pin `.comp.core:"1.0.0"` because only the major has to match. |
+| `core/VERSION` | MAJOR: a hook, manifest field or launcher function changes incompatibly. MINOR: one is added (1.1.0 adds `.kxgw.addRoutedTarget`; 1.2.0 adds `.kxgw.queryThen`, `.kxgw.dispatchThen`, `.kxgw.deferred` / `.kxgw.isDeferred`, `.kxgw.addEntryPoint`, `.rdb.fillPartitions`, `.rdb.eodFailed`, `.rdb.addHdb` on any role and the `comp_<name>_scales` / `comp_<name>_topology` hooks; 1.3.0 adds the election and fenced end of day: `.u.regRDB` taking a `role`priority dictionary, `.u.rdbReady`, `.u.eodAck`, `.rdb.eodPriority`, `.rdb.eodClear`, `.rdb.eodPast`, `.rdb.tpDate`, `.rdb.held` / `.rdb.eodConfirmed`, `.u.endAs`; `.rdb.eod` is now called only on the leader, which an existing replacement tolerates; 1.4.0 adds the shared TP subscriber `core/utils/sub.q`: `.sub.add`, `.sub.extend`, `.sub.remove`, `.sub.status`, `.sub.h`, `.sub.connect`, `.sub.reconnect`, the `sub_*` metrics, and the RTE runs on it). PATCH: behaviour fix, no contract change. The shipped manifests still pin `.comp.core:"1.0.0"` because only the major has to match; a component that starts using `.sub.*` pins `"1.4.0"`. |
 | `.comp.version` | anything the component declares or exposes changes (manifest, env variables, targets, tiers, processes) |
 | `.comp.core` | the component starts relying on a newer core hook; set it to that core version. Its MAJOR must equal the core's or the launcher refuses the component |
 

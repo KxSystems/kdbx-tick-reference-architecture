@@ -4,6 +4,7 @@ import pykx as kx
 import json
 from typing import Dict, Any
 from mcp_server.utils.kdbx import get_kdb_connection
+from mcp_server.utils.errors import exception_response
 from mcp_server.utils.toon import render_tool_output
 
 logger = logging.getLogger(__name__)
@@ -83,7 +84,7 @@ async def run_query_impl(sqlSelectQuery: str) -> Dict[str, Any]:
                 "message": "It looks like the SQL interface is not loaded in the KDB-X database. Please initialize it by running `.s.init[]` in your KDB-X session, or contact your system administrator.",
                 "technical_details": str(e)
             }
-        return {"status": "error", "message": str(e)}
+        return exception_response(e)
 
 
 def register_tools(mcp_server):

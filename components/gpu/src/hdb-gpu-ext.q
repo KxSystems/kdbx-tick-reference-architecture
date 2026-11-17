@@ -46,13 +46,17 @@ if[not `BUILD_INDEX in key `.; .ra.fatal["gpu hdb-gpu-ext.q needs the dual-mode 
 
 CUVS_SERVE:(`cuvsServe in key CLI_ARGS) and 1=first "J"$CLI_ARGS[`cuvsServe];
 // The atom-vs-vector getenv gotcha: "1"~getenv is ALWAYS false (char atom vs char vector), so the
-// gate parses the value — see tests/cuvs-enable-test.q, which pins this exact expression.
+// gate parses the value — see tests/cuvs-enable-test.q, which pins this exact expression. The
+// boolean env reader .hdb.cuvs.i.envB below uses the same parse.
 CUVS_ENABLED:BUILD_INDEX and CUVS_SERVE and $[0<count getenv`CUVS_ENABLE; 1=first "J"$getenv`CUVS_ENABLE; 0b];
 
 .hdb.cuvs.i.envJ:{[k;d] v:getenv k; $[0=count v; d; "J"$v]};
 .hdb.cuvs.i.envS:{[k;d] v:getenv k; $[0=count v; d; `$v]};
 .hdb.cuvs.i.envF:{[k;d] v:getenv k; $[0=count v; d; "F"$v]};
-.hdb.cuvs.i.envB:{[k;d] v:getenv k; $[0=count v; d; "1"~v]};
+// Booleans parse exactly like the CUVS_ENABLE gate above: "1" (also "1\r") -> 1b, anything else
+// set -> 0b. The previous "1"~v was the atom-vs-vector trap (G2): always 0b for a set value, so
+// CUVS_SEARCH_PERSISTENT=1 could never be switched on.
+.hdb.cuvs.i.envB:{[k;d] v:getenv k; $[0=count v; d; 1=first "J"$v]};
 .hdb.cuvs.i.fsize:{[p] @[{hcount hsym `$x}; p; 0]};
 
 .hdb.cuvs.name     :.hdb.cuvs.i.envS[`CUVS_INDEX_NAME; `cagra0];
@@ -220,9 +224,21 @@ if[CUVS_ENABLED and .hdb.cuvs.available;
         res
      };
 
-    // q fallback keeps the vectors REAL: sqrt of a real sum is a float, and x%'float promotes every
-    // row to 9h, which .cuvs.cagra.insert rejects with 'type
-    .hdb.cuvs.normalize:{[m] @[{.cuvs.cagra.normalize x}; m; {[x] "e"$x%'sqrt sum each x*x}]};
+    // Unit-normalise the rows (cosine == IP on unit vectors): kx.cuvs's normalise when the module
+    // is resident, otherwise the q fallback. The module function is resolved under a trap and must
+    // be a function — an explicit presence check, NOT a trap around the call: a trap handler
+    // receives the error TEXT, not m (G3: the fallback ran on a string and signalled 'type), and a
+    // genuine .cuvs failure must surface rather than be hidden behind a CPU result. (::) is itself
+    // type 101h, so the absent case is excluded by match, not by type alone.
+    .hdb.cuvs.normalize:{[m]
+        f:@[{.cuvs.cagra.normalize}; ::; {[e] (::)}];
+        $[(not (::)~f) and (type f) within 100 112h; f m; .hdb.cuvs.i.normalizeQ m]
+     };
+    // The q fallback keeps the vectors REAL: sqrt of a real sum is a float, and x%'float promotes
+    // every row to 9h, which .cuvs.cagra.insert rejects with 'type. A zero row divides 0 by 0 and
+    // comes back as null components (0N 0Ne, which is what .cuvs.cagra.normalize returns for it
+    // too), never a signal; readCorpus has already dropped zero-norm rows before a build.
+    .hdb.cuvs.i.normalizeQ:{[m] "e"$m%'sqrt sum each m*m};
 
     // Build-param dict for .cuvs.cagra.init: gpuid/metric/build_algo/graph_degree/
     // intermediate_graph_degree + nn_descent_niter are the entire build-side tuning surface the

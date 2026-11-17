@@ -16,9 +16,10 @@ if[`content in key .catalog.roles;
 
     // ── HDB query ───────────────────────────────────────────────────────────
     // kx.rest hands a malformed `d` literal over as a null date; .restgw.requireDate turns that
-    // into a 400 instead of a 200 [] (core/utils/rest.q).
+    // into a 400 instead of a 200 [] (core/utils/rest.q). The t1/t2 timespans are guarded the
+    // same way (.restgw.require): `?t1=garbage` is a 400, not a 200 with rows.
     contentHdbQuery:{[d;t1;t2;s]
-        w:((=;`date;.restgw.requireDate d);(within;`time;(t1;t2)));
+        w:((=;`date;.restgw.requireDate d);(within;`time;(.restgw.require[`t1;-16h;t1];.restgw.require[`t2;-16h;t2])));
         if[not null s; w:w,enlist (=;`sym;enlist s)];
         .restgw.query[`hdb; (?;.content.table;w;0b;())]
      };
@@ -37,7 +38,7 @@ if[`content in key .catalog.roles;
         (`qFunc; contentHdbREST);
         (
             `params;
-            .rest.reg.data[`d;-14h;1b;.z.d-1;"Partition date to query"],
+            .rest.reg.data[`d;-14h;1b;.z.D-1;"Partition date to query"],
             .rest.reg.data[`t1;-16h;0b;0D00:00:00.000000000;"Lower time bound (timespan)"],
             .rest.reg.data[`t2;-16h;0b;0D23:59:59.999999999;"Upper time bound (timespan)"],
             .rest.reg.data[`s;-11h;0b;`;"Source sym (the loader's -s tag, e.g. dukes) to filter for"]

@@ -179,7 +179,7 @@ def main():
         for k, p in ports.items():
             check(f'{k} {p} is listening', port_open(p))
         topo = (work / 'proclogs/.topology').read_text() if (work / 'proclogs/.topology').exists() else ''
-        check('topology recorded', 'COMPONENTS=' in topo and f'ENV_FILE={envfile}' in topo, topo)
+        check('topology recorded', 'COMPONENTS=' in topo and f'ENV_FILE={Path(envfile).resolve()}' in topo, topo)
 
         # ── q suites ──────────────────────────────────────────────────────────
         log(f'Phase 2: {SUITE.relative_to(ROOT) if SUITE.is_relative_to(ROOT) else SUITE}')

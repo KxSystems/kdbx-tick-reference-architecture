@@ -92,7 +92,25 @@ What gets rejected (clear error returned, no q executed):
 
   - Unknown table / where col / select col / by col / agg col
   - Agg function outside the allowlist (e.g. "set", "value", "system")
-  - Bad target (not rdb/hdb/all or a registered tier)
+  - Bad target (not rdb/hdb/all or a registered tier), or a table that is
+    not placed on the requested target
+
+Errors, every tool alike:
+
+  {"status": "error", "error_type": <class>, "message": "...", "hint": "..."}
+
+  error_type  validation   the request was wrong (the cases above, a missing
+                           `date` filter, a bad literal) — fix the call
+              unavailable  no live tier / router / gateway, or queue full —
+                           the gateway reconnects within seconds; retry
+              timeout      the request or the database timed out — narrow it
+              runtime      the query ran on the tier and failed; `message`
+                           carries the q error ("RDB query failed: ...")
+
+  target="all" returns `data` keyed by tier. When SOME tiers failed the
+  result is still status success with partial: true and the failed tiers
+  under `errors` (per tier: error, msg, error_type); when EVERY tier failed
+  it is an error. Never treat a dict with an "error" key as rows.
 
 
 kdbx_search

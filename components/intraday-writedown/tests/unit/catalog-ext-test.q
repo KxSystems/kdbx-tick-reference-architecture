@@ -3,7 +3,7 @@
 // intradayWritedown validator. core/utils/catalog.q is loaded against the fixture catalog
 // (trade and quote persisted, tradeRaw staging).
 // Run through: q tests/unit/run-unit.q -suite intraday-writedown/tests/unit/catalog -q
-.ra.home:.ut.home; .ra.fatal:{[m] 'm};
+.ra.home:.ut.home; .ra.fatal:{[m] p:"Invalid deployment catalog ["; '$[p~(count p)#m; p,"<catalog>",(first ss[m;"]: "])_m; m]};
 .log.info:{[x]}; .log.warn:{[x]}; .log.error:{[x]}; .log.fatal:{[x]};
 setenv[`CATALOG_FILE; .ut.home,"/tests/unit/fixtures/catalog.q"];
 system"l ",.ut.home,"/core/utils/catalog.q";

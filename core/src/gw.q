@@ -15,8 +15,15 @@
 // returned as ``error`msg!(...; ...)`` dictionaries, never thrown.
 //
 // Analytics files under -analyticsDir define REST endpoints (the .endpoints namespace) whose
-// handlers call `.restgw.query` (aliased to `.kxgw.query`). -noRest 1 disables the in-process
-// REST listener (a REST adapter pool component serves HTTP instead).
+// handlers call `.restgw.query`: `.kxgw.query` whose error dictionary is signalled tagged
+// (core/utils/rest.q) so the HTTP status says what went wrong (400 validation, 503 no tier,
+// 500 query failure) instead of a 200 carrying the dictionary. -noRest 1 disables the
+// in-process REST listener (a REST adapter pool component serves HTTP instead).
+//
+// A lost tier connection is retried every GW_RECONNECT_MS (env, default 5000, floor 250): the
+// timer period drops to that cadence while any tier has no live handle and is restored once
+// every tier answers again, so a restarted RDB/HDB is served within a few seconds rather than
+// on the next 60 s housekeeping tick. `.kxgw.reconnect[]` still forces a retry at once.
 //
 // q core/src/gw.q -p $GW_PORT -rdbPort $RDB_PORT -hdbPort $HDB_PORT [-rdbHost h] [-hdbHost h] \
 //                 -analyticsDir $ANALYTIC_DIR [-noRest 1] -procName GW
@@ -149,11 +156,12 @@ CONNECTIONS:([handle:`int$()];proc:`$();alive:`boolean$());
     .log.info[("Registered tier [%s] -> %s"; string tier; ", " sv hosts,'":",'ports)];
  };
 
-// @desc Mark the closed handle as not alive in CONNECTIONS
+// @desc Mark the closed handle as not alive in CONNECTIONS and switch to the reconnect cadence
 .hooks.pc[`gwConnections]:{[h]
     if[not h in exec handle from CONNECTIONS; :()];
     .log.warn[("Lost connection to DB process:\t %r"; CONNECTIONS[h])];
-    CONNECTIONS[h;`alive]:0b
+    CONNECTIONS[h;`alive]:0b;
+    .kxgw.i.fastOn[]
     };
 
 // @desc Return a random handle of an alive connection for `tier`, or 0N if none alive
@@ -224,7 +232,10 @@ CONNECTIONS:([handle:`int$()];proc:`$();alive:`boolean$());
     .kxgw.dispatchThen[target;query;cb]
     };
 
-// @desc Alias used by REST analytics handlers — identical to `.kxgw.query`
+// @desc The REST analytics handlers' entry point. The same dispatch as `.kxgw.query`; when the
+// REST listener is on (core/utils/rest.q loaded below) an `error`msg result is signalled
+// tagged instead of returned, so kx.rest answers with the class's HTTP status rather than a 200
+// carrying the dictionary (`all: signalled only when every tier failed, see .restgw.raise).
 .restgw.query:.kxgw.query;
 .kxgw.addEntryPoint each `.kxgw.query`.kxgw.queryThen`.restgw.query;
 
@@ -232,16 +243,42 @@ CONNECTIONS:([handle:`int$()];proc:`$();alive:`boolean$());
 .kxgw.addTier[`rdb; "RDB_"; $[`rdbHost in key CLI_ARGS; CLI_ARGS[`rdbHost]; ()]; CLI_ARGS[`rdbPort]];
 .kxgw.addTier[`hdb; "HDB_"; $[`hdbHost in key CLI_ARGS; CLI_ARGS[`hdbHost]; ()]; CLI_ARGS[`hdbPort]];
 
+// @desc Reconnect cadence (N4). GW_RECONNECT_MS (env, default 5000, floor 250): while any tier
+// has no alive handle the timer period is lowered to this cadence and the period in force is
+// remembered; once every tier has a live handle again it is restored. The same scheme as the
+// RDB/RTE's TP_RECONNECT_MS. A period that is off (0) or already at or below the cadence
+// (query-scaling runs the GW timer at 1 s for its request sweep) is left alone.
+.kxgw.reconnectMs:{v:"J"$getenv`GW_RECONNECT_MS; $[null v; 5000; 250|v]}[];
+.kxgw.i.timerSaved:0N;
+.kxgw.i.fastOn:{[]
+    if[not null .kxgw.i.timerSaved; :()];
+    cur:system"t";
+    if[(0=cur) or cur<=.kxgw.reconnectMs; :()];
+    .kxgw.i.timerSaved:cur;
+    system"t ",string .kxgw.reconnectMs;
+    .log.info[("Tier down: reconnecting every %d ms (housekeeping period %d ms restored on reconnect)"; .kxgw.reconnectMs; cur)];
+ };
+.kxgw.i.fastOff:{[]
+    if[null .kxgw.i.timerSaved; :()];
+    system"t ",string .kxgw.i.timerSaved;
+    .log.info[("Every tier back: housekeeping period restored to %d ms"; .kxgw.i.timerSaved)];
+    .kxgw.i.timerSaved:0N;
+ };
+// @desc 1b while the timer runs at the reconnect cadence
+.kxgw.fastReconnect:{[] not null .kxgw.i.timerSaved};
+// @desc Tiers with no alive handle
+.kxgw.down:{[] exec tier from .kxgw.TIERS where not {[l] pat:l,"*"; 0<count select from CONNECTIONS where alive, proc like pat} each label};
+
 // @desc Reconnect timer — retry any tier with no alive handle so the GW recovers after a DB
 // process restarts (or a DB starts after the GW). Reaps dead rows first so CONNECTIONS does
-// not grow unbounded.
+// not grow unbounded. Arms the reconnect cadence while a tier is down, restores it after.
 .kxgw.reconnect:{[]
     delete from `CONNECTIONS where not alive;
-    {[t]
-        pat:(t`label),"*";
-        if[count select from CONNECTIONS where alive, proc like pat; :()];
-        .kxgw.tryConnect[t`label; t`hosts; t`ports];
-     } each 0!.kxgw.TIERS;
+    down:.kxgw.down[];
+    if[0=count down; .kxgw.i.fastOff[]; :()];
+    .kxgw.i.fastOn[];
+    {[t] .kxgw.tryConnect[t`label; t`hosts; t`ports]} each 0!select from .kxgw.TIERS where tier in down;
+    if[0=count .kxgw.down[]; .kxgw.i.fastOff[]];
     };
 .timer.funcs[`reconnect]:.kxgw.reconnect;
 
@@ -254,7 +291,8 @@ if[not .gw.noRest;
     .log.info["Initializing REST server"];
     .rest:use`kx.rest;
     .rest.init enlist[`autoBind]!enlist[1b];
-    .ra.load .ra.corePath"utils/rest.q";          // .restgw.requireDate for the analytics handlers
+    .ra.load .ra.corePath"utils/rest.q";          // .restgw.require* / .restgw.raise for the analytics handlers
+    .restgw.query:{[target;query] .restgw.raise .kxgw.query[target;query]};
     .main.loadDir["Analytics"; first CLI_ARGS[`analyticsDir]];
     if[not `endpoints in key `; .ra.fatal["Analytics files defined no .endpoints entries"]];
     .log.info["Registering endpoints:\t",.j.j value 1_.endpoints[;`endpoint]];
@@ -270,6 +308,8 @@ if[.gw.noRest; .log.info["REST listener disabled (-noRest 1)"]];
 .ra.extend[];
 
 if[not system"t"; system"t 60000"];
+// a GW started ahead of its databases retries at the reconnect cadence, not on the 60 s tick
+if[count .kxgw.down[]; .kxgw.i.fastOn[]];
 
 .log.info[("GW successfully initialized on port [%s] with tiers [%s]"; `long$first system"p"; " " sv string .kxgw.tiers[])];
 

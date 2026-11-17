@@ -14,9 +14,12 @@
 //   Phase 5  — runtime scaling: scale.sh up 1 -> third worker registered and the leader's EOD
 //              reload list widened; scale.sh down 1
 //   Phase 6  — end of day through the leader reaches every worker HDB
-//   Phase 7  — leader failover: killing the leader RDB promotes a follower (MAIN_FLAG);
-//              restart.sh RDB rejoins as a follower (one leader), and the next end of day is
-//              saved once and reaches the core HDB and every worker HDB
+//   Phase 7  — leader election by priority and the fenced end of day: killing the leader RDB
+//              promotes exactly RDB_0 (priority, then name); restart.sh RDB reclaims the role
+//              (priority 0 beats the replicas' 100), one leader, MAIN_FLAG agrees; restart.sh TP
+//              re-derives the same leader; the next end of day is saved once, confirmed, and
+//              reaches the core HDB and every worker HDB; the leader killed mid-save leaves the
+//              day held on the followers and RDB_0 saves it
 //
 // Usage (from project root, env from the harness):
 //   q components/query-scaling/tests/e2e-test.q -gwPort P -tpPort P -fhPort P -rtePort P -procName e2e [-envFile /abs/path]
@@ -48,8 +51,11 @@ rdbPort:{BASE+3*x}; hdbPort:{BASE+1+3*x}; qpPort:{BASE+2+3*x};
 .t.q:{[target;query] gwh (`.kxgw.query; target; query)};
 .t.cnt:{[target] .t.q[target; "count energy"]};
 .t.isErr:{$[99h=type x; `error in key x; 0b]};
-.t.waitFor:{[pred;secs] i:0; while[(i<secs*2) and not 1b~@[pred;::;{0b}]; system "sleep 0.5"; i+:1]; i<secs*2};
+.t.waitFor:{[pred;secs] dl:.z.p+`timespan$1e9*secs; while[not ok:1b~@[pred;::;{0b}]; if[.z.p>dl; :0b]; system "sleep 0.5"]; ok};   / wall-clock deadline, not an iteration count
 .t.workers:{[] qrh "select from 0!WORKERS where alive"};
+// pid of the process listening on a port this suite owns (0N when nothing answers); kills are by pid only
+.t.pidAt:{[p] h:@[hopen; (`$"::",string p; 2000); {0Ni}]; if[null h; :0N]; pid:@[h; ".z.i"; {0N}]; @[hclose; h; {}]; pid};
+.t.killPids:{[pids] {system "kill -9 ",string x} each pids where not null pids};
 .t.restart:{[n] system .ra.core,"/scripts/restart.sh ",n,envArg};
 .t.http:{[path] first system "curl -s -o /dev/null -w '%{http_code}' 'http://localhost:",string[REST_PORT],path,"'"};
 // Background clients: each writes `result`elapsed to its own file
@@ -108,9 +114,11 @@ results:res@\:`result;
 
 // ── Phase 4: failures ────────────────────────────────────────────────────
 .t.section "Phase 4: worker death, QR restart, adapter restart";
+// resolve the workers' pids while they are idle (a worker running the slow query cannot answer .z.i until it ends)
+qpPids:.t.pidAt each qpPort each 0 1;
 files:.t.clients[1; 8; tmpDir,"/dead"]; system "mkdir -p ",tmpDir,"/dead"; files:.t.clients[1; 8; tmpDir,"/dead"];
 system "sleep 1";
-system "pkill -9 -f 'procName QP_[01]$' ; sleep 0.3; true";
+.t.killPids qpPids; system "sleep 0.3";
 dead:first .t.collect[files; 15];
 .t.check["GW times out a request whose worker died (REQ_TIMEOUT 6)"; {$[.t.isErr x`result; x[`result;`error] like "*timed out*"; 0b]}; dead];
 .t.check["timed-out request took about REQ_TIMEOUT"; {(x>0D00:00:05) and x<0D00:00:12}; dead`elapsed];
@@ -151,27 +159,42 @@ h0:hopen `$"::",string hdbPort 0; h1:hopen `$"::",string hdbPort 1;
 .t.check["both worker HDBs reloaded the new partition"; {all x=closing}; (h0 "count energy"; h1 "count energy")];
 hclose each (h0;h1);
 
-// ── Phase 7: leader failover ─────────────────────────────────────────────
-.t.section "Phase 7: leader failover";
-system "pkill -9 -f 'procName RDB$' ; sleep 0.5; true";
-.t.check["TP promoted a follower to leader"; {x}; .t.waitFor[{1b~first exec leader from (select from 0!tph ".u.RDB_CONNECTIONS" where alive) where procName like "RDB_*"}; 5]];
-promoted:first exec procName from (select from 0!tph ".u.RDB_CONNECTIONS" where alive) where leader;
-ph:hopen `$"::",string rdbPort "J"$-1#string promoted;
-.t.check["promoted follower has MAIN_FLAG set"; {x}; ph "MAIN_FLAG"];
-hclose ph;
-.t.restart"RDB"; system "sleep 2";
-.t.check["restarted -role leader RDB re-registers"; {`RDB in exec procName from x}; select from 0!tph ".u.RDB_CONNECTIONS" where alive];
-// B3: the TP registry is authoritative — the restarted RDB rejoins as a follower, the promoted
-// RDB keeps the role, and the next end of day is saved once and reloads every HDB
-alive:select from 0!tph ".u.RDB_CONNECTIONS" where alive;
+// ── Phase 7: leader election and the fenced end of day ───────────────────
+.t.section "Phase 7: leader election by priority, failover, fenced end of day";
+.t.reg:{[] select procName, leader, role, priority, ready from 0!tph ".u.RDB_CONNECTIONS" where alive};
+.t.leader:{[] exec procName from .t.reg[] where leader};
+.t.flags:{[ports] {h:hopen `$"::",string x; r:h "MAIN_FLAG"; hclose h; r} each ports};
+.t.held:{[ports] {h:hopen `$"::",string x; r:h "count .rdb.held"; hclose h; r} each ports};
+// does any log matching glob contain pat? (grep -l exits 1 on no match -> 'os, trapped; q's system
+// does not capture the output of a compound "cmd; true", so no shell-level fallback)
+.t.logHas:{[glob;pat] 0<count @[system; "grep -l ",pat," ",getenv[`PROCESS_LOG_DIR],"/",glob," 2>/dev/null"; {()}]};
+allRdb:(LEADER_PORT; rdbPort 0; rdbPort 1);
+reg0:.t.reg[];
+.t.check["registry: RDB is leader at priority 0, RDB_0 and RDB_1 are followers at 100, all ready"; {((exec procName from x where leader)~enlist `RDB) and ((exec priority from x where procName=`RDB)~enlist 0j) and ((exec priority from x where procName in `RDB_0`RDB_1)~100 100j) and all x`ready}; reg0];
+.t.check["TP leader epoch is at least 1"; {x>=1}; tph ".u.qs.epoch"];
+// 7a: the leader dies — RDB_0 exactly (priority, then shortlex name), not whichever connected first
+.t.killPids enlist .t.pidAt LEADER_PORT; system "sleep 0.5";
+.t.check["TP promoted RDB_0 — exactly RDB_0, by (priority, name) order"; {x}; .t.waitFor[{(enlist `RDB_0)~.t.leader[]}; 5]];
+.t.check["RDB_0 has MAIN_FLAG, RDB_1 has not"; {x~10b}; .t.flags (rdbPort 0; rdbPort 1)];
+.t.check["TP logged the change with the epoch"; {x}; .t.logHas["TP*.log"; "'Leader RDB: RDB -> RDB_0 (priority 100) epoch'"]];
+// 7b: the core RDB returns — priority 0 reclaims the role from the priority-100 replica
+.t.restart"RDB";
+.t.check["the returning -role leader RDB reclaims leadership once replayed (priority 0 < 100)"; {x}; .t.waitFor[{(enlist `RDB)~.t.leader[]}; 15]];
+alive:.t.reg[];
 .t.check["exactly one alive leader after restart.sh RDB"; {1=sum x`leader}; alive];
-/ the promoted follower is the first alive candidate in handle order (RDB_0 or RDB_1, whichever
-/ connected to the TP first), so the check names it rather than assuming RDB_0
-.t.check["the promoted follower is still the only leader"; {(promoted in `RDB_0`RDB_1) and (enlist promoted)~exec procName from x where leader}; alive];
-.t.check["restarted RDB is registered as a follower"; {not any exec leader from x where procName=`RDB}; alive];
+.t.check["every RDB is ready (replayed) and the roles are intact"; {all[x`ready] and (asc x`procName)~`RDB`RDB_0`RDB_1}; alive];
+.t.check["MAIN_FLAG matches the registry: RDB 1b, RDB_0 0b, RDB_1 0b"; {x~100b}; .t.flags allRdb];
+.t.check["RDB_0 was demoted by the TP (its log says so)"; {x}; .t.logHas["RDB_0*.log"; "'Demoted by the TP'"]];
+// 7c: a TP restart re-derives the same leader from the static priorities — nobody asks
+hclose tph;
+.t.restart"TP";
+.t.check["TP is back after restart.sh TP"; {x}; .t.waitFor[{tph::hopen `$"::",string TP_PORT; 1b}; 15]];
+.t.check["every RDB reconnected and re-registered within 20s"; {x}; .t.waitFor[{3=count .t.reg[]}; 20]];
+.t.check["the restarted TP elects the same leader: RDB"; {x}; .t.waitFor[{((enlist `RDB)~.t.leader[]) and all (.t.reg[])`ready}; 20]];
+.t.check["exactly one leader; MAIN_FLAG agrees on every RDB"; {(1=sum (.t.reg[])`leader) and x~100b}; .t.flags allRdb];
+// 7d: the next end of day is saved once by the leader and confirmed to the followers
 rc:hopen `$"::",string LEADER_PORT; r0:hopen `$"::",string rdbPort 0; r1:hopen `$"::",string rdbPort 1;
 rdbs:(rc;r0;r1);
-.t.check["MAIN_FLAG matches the registry: restarted RDB 0b, only the promoted follower 1b"; {x~(`RDB`RDB_0`RDB_1)=promoted}; {x "MAIN_FLAG"} each rdbs];
 hdbBefore:.t.cnt`hdb;
 fhh "system\"t 1000\""; .t.waitFor[{all 0<{x "count energy"} each rdbs}; 15];
 fhh "system\"t 0\";neg[TP_H][];TP_H \"::\""; system "sleep 1";
@@ -181,10 +204,38 @@ tph ".u.endofday[]"; system "sleep 4";
 hc:hopen `$"::",getenv`HDB_PORT; h0:hopen `$"::",string hdbPort 0; h1:hopen `$"::",string hdbPort 1;
 .t.check["core HDB, HDB_0 and HDB_1 all hold the new count after EOD"; {x}; .t.waitFor[{all (hdbBefore+closing2)={x "count energy"} each (hc;h0;h1)}; 10]];
 .t.check["rdb count is 0 on every RDB after EOD"; {all 0=x}; {x "count energy"} each rdbs];
+.t.check["the leader confirmed the save: the TP has no end of day pending"; {x}; .t.waitFor[{null tph ".u.qs.eod`date"}; 10]];
+.t.check["the followers released their held day (nothing in .rdb.held)"; {x}; .t.waitFor[{all 0={x "count .rdb.held"} each rdbs}; 10]];
 .t.check["repeated hdb-tier counts agree (no stale HDB in rotation)"; {(1=count distinct x) and (hdbBefore+closing2)=first x}; .t.cnt each 6#`hdb];
 .t.check["no RDB recorded a failed end-of-day save (.rdb.eodFailed null)"; {all null x}; {x ".rdb.eodFailed"} each rdbs];
-.t.check["no RDB log has END OF DAY SAVE FAILED"; {0=count x}; system "grep -l 'END OF DAY SAVE FAILED' ",getenv[`PROCESS_LOG_DIR],"/RDB*.log 2>/dev/null; true"];
+.t.check["no RDB log has END OF DAY SAVE FAILED"; {not x}; .t.logHas["RDB*.log"; "'END OF DAY SAVE FAILED'"]];
+.t.check["exactly one RDB ran that save as leader (across every RDB log)"; {x~enlist "1"}; {trim first system "grep -h 'Running .u.end for ",string[x]," as leader' ",getenv[`PROCESS_LOG_DIR],"/RDB*.log 2>/dev/null | wc -l"} (tph ".u.d")-1];
 hclose each rdbs,(hc;h0;h1);
+// 7e: the leader dies MID-SAVE — the followers held the day, RDB_0 is told to save it
+.t.section "Phase 7e: leader killed mid-save";
+leaderPid:.t.pidAt LEADER_PORT;                     / resolved before the save: a busy RDB cannot answer .z.i
+rc:hopen `$"::",string LEADER_PORT; r0:hopen `$"::",string rdbPort 0; r1:hopen `$"::",string rdbPort 1; rdbs:(rc;r0;r1);
+rc ".rdb.eodSlowCore:.rdb.eod; .rdb.eod:{[x] system\"sleep 4\"; .rdb.eodSlowCore x}";
+hdbBefore:.t.cnt`hdb;
+fhh "system\"t 1000\""; .t.waitFor[{all 0<{x "count energy"} each rdbs}; 15];
+fhh "system\"t 0\";neg[TP_H][];TP_H \"::\""; system "sleep 1";
+.t.waitFor[{(1=count distinct c) and 0<first c:{x "count energy"} each rdbs}; 10];
+closing3:r0 "count energy"; eodDate3:tph ".u.d";
+hclose rc;
+tph ".u.endofday[]"; system "sleep 0.7";
+.t.killPids enlist leaderPid;
+.t.check["the TP promoted RDB_0 and re-issued the day to it"; {x}; .t.waitFor[{((enlist `RDB_0)~.t.leader[]) and .t.logHas["TP*.log"; "'saver is gone'"]}; 10]];
+hc:hopen `$"::",getenv`HDB_PORT; h0:hopen `$"::",string hdbPort 0; h1:hopen `$"::",string hdbPort 1;
+.t.check["the day killed mid-save reached every HDB in full, saved by RDB_0 from its held rows"; {x}; .t.waitFor[{all (hdbBefore+closing3)={x "count energy"} each (hc;h0;h1)}; 15]];
+.t.check["RDB_0 logged the held save"; {x}; .t.logHas["RDB_0*.log"; "'held row(s) as the leader'"]];
+.t.check["RDB_1 was confirmed and released its hold; RDB_0 holds nothing either"; {x}; .t.waitFor[{all 0=.t.held (rdbPort 0; rdbPort 1)}; 10]];
+.t.check["the TP has no end of day pending"; {x}; .t.waitFor[{null tph ".u.qs.eod`date"}; 5]];
+.t.check["rdb count is 0 on the surviving RDBs"; {all 0=x}; (r0 "count energy"; r1 "count energy")];
+.t.check["repeated hdb-tier counts agree"; {(1=count distinct x) and (hdbBefore+closing3)=first x}; .t.cnt each 6#`hdb];
+.t.check["no surviving RDB recorded a failed save"; {all null x}; (r0 ".rdb.eodFailed"; r1 ".rdb.eodFailed")];
+hclose each (r0;r1;hc;h0;h1);
+.t.restart"RDB";
+.t.check["the restarted core RDB reclaims leadership again"; {x}; .t.waitFor[{(enlist `RDB)~.t.leader[]}; 15]];
 
 fhh (system;"t ",string originalTimer);
 system "rm -rf ",tmpDir;

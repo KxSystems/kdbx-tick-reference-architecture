@@ -5,8 +5,14 @@
 // Extension points for components (they never edit this file):
 //   .u.hooks.sub        name -> {[(table;syms;handle)] ...} run after every subscription
 //   .u.broadcast        send (fn,args) to a list of handles — the generic relay
-//   .u.RDB_CONNECTIONS  leader/follower registry maintained by .u.regRDB (RDB connect) and
-//                       marked dead on close; the failover ACTION is a component's hook
+//   .u.RDB_CONNECTIONS  RDB registry maintained by .u.regRDB (RDB connect: role, end-of-day
+//                       priority, leader flag), .u.rdbReady (replay done) and the close hook
+//                       (alive cleared); the election / failover ACTION is a component's
+//                       (query-scaling's tp-ext.q wraps .u.regRDB and .u.rdbReady, replaces
+//                       .u.eodAck and .u.end). A core TP without it records the leader flag the
+//                       RDB asks for and sends every subscriber a plain `.u.end`.
+//   .u.eodAck           the leader RDB's end-of-day confirmation; a no-op here (nothing is
+//                       held back on a core TP), the fenced EOD of tp-ext.q replaces it
 //   .hooks.pc           the process-wide close chain (core/utils/hooks.q)
 
 \d .u
@@ -23,15 +29,45 @@ del:{w[x]_:w[x;;0]?y};
 // @desc Post-subscription hooks: name -> {[(table;syms;handle)] ...}
 hooks.sub:()!();
 
-// @desc RDB registry — one row per connected RDB with its declared leader flag.
-// Populated remotely by the RDB's connect handshake (.u.regRDB); `alive` cleared on close.
-RDB_CONNECTIONS:([handle:`int$()];procName:`$();alive:`boolean$();leader:`boolean$());
+// @desc RDB registry — one row per connected RDB: its role, its end-of-day priority (long;
+// null = never eligible to lead), whether it has finished replaying (`ready`, set by
+// .u.rdbReady) and the leader flag. Populated remotely by the RDB's connect handshake
+// (.u.regRDB); `alive` cleared on close. An RDB restarting under the same procName gets a new
+// handle and a new row; the stale row keeps alive=0b after its close.
+RDB_CONNECTIONS:([handle:`int$()];procName:`$();alive:`boolean$();leader:`boolean$();role:`$();priority:`long$();ready:`boolean$());
 
-// @desc Register the calling RDB (.z.w) as leader or follower
+// @desc Register the calling RDB (.z.w). `spec` is either the legacy boolean leader flag
+// (1b -> role leader, priority 0; 0b -> role follower, priority 100) or a dictionary with
+// `role (symbol), `priority (long, null for ineligible) and optionally `leader (the flag the RDB
+// asks for; defaults to role=`leader). A core TP records the flag as asked; the election of
+// query-scaling's tp-ext.q wraps this and decides the flag itself.
 //
 // @param pn      {string|symbol}  Process name
-// @param leader  {boolean}        1b for the writedown leader
-regRDB:{[pn;leader] `.u.RDB_CONNECTIONS upsert (.z.w; `$$[10h=abs type pn; pn; string pn]; 1b; leader)};
+// @param spec    {boolean|dict}   Leader flag, or `role`priority(`leader) dictionary
+regRDB:{[pn;spec]
+    s:regSpec spec;
+    `.u.RDB_CONNECTIONS upsert (.z.w; `$$[10h=abs type pn; pn; string pn]; 1b; s`leader; s`role; s`priority; 0b)
+    };
+
+// @desc Normalise a registration spec to `leader`role`priority (see regRDB)
+regSpec:{[spec]
+    if[-1h=type spec; :`leader`role`priority!(spec; $[spec;`leader;`follower]; $[spec;0;100])];
+    if[not 99h=type spec; '"regRDB: a boolean or a `role`priority dictionary"];
+    role:`$$[10h=abs type spec`role; spec`role; string spec`role];
+    pr:spec`priority; pr:$[null pr; 0Nj; `long$pr];
+    `leader`role`priority!($[`leader in key spec; spec`leader; role=`leader]; role; pr)
+    };
+
+// @desc Called asynchronously by an RDB once its tplog replay succeeded: it holds the whole
+// day and may be elected. A core TP only records it; the election is a component's.
+//
+// @param pn      {string|symbol}  Process name (logging; the row is keyed by .z.w)
+rdbReady:{[pn] if[.z.w in key RDB_CONNECTIONS; RDB_CONNECTIONS[.z.w;`ready]:1b]};
+
+// @desc The leader RDB's end-of-day confirmation `(.u.eodAck; procName; date; ok)`. A core TP
+// sends plain `.u.end`, nothing is held back, so there is nothing to relay: a no-op the fenced
+// EOD of query-scaling's tp-ext.q replaces.
+eodAck:{[pn;d;ok] };
 
 // @desc Send `(fn; args...)` asynchronously to every handle in `hs` (no-op when empty)
 //

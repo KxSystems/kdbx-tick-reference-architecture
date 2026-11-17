@@ -4,7 +4,10 @@
 // the output validates under core/utils/catalog.q, and the usage / missing-dir exits.
 // Run through: q tests/unit/run-unit.q -suite catalog-gen -q
 tmp:.ut.tmpdir[];
-system"mkdir -p ",tmp,"/s1 ",tmp,"/s2 ",tmp,"/one ",tmp,"/empty";
+system"mkdir -p ",tmp,"/s1 ",tmp,"/s2 ",tmp,"/one ",tmp,"/onestg ",tmp,"/two ",tmp,"/zero ",tmp,"/empty";
+(hsym `$tmp,"/onestg/only.q") 0: ("only:([] time:`timespan$(); sym:`symbol$());"; "onlyRaw:([] time:`timespan$(); sym:`symbol$(); raw:());");
+(hsym `$tmp,"/two/ab.q") 0: ("a:([] time:`timespan$(); sym:`symbol$());"; "b:([] time:`timespan$(); sym:`symbol$());");
+(hsym `$tmp,"/zero/x.q") 0: enlist "notATable:42;";     / a .q file that defines no table
 (hsym `$tmp,"/s1/trade.q") 0: ("trade:([] time:`timespan$(); sym:`symbol$(); price:`float$());"; "tradeRaw:([] time:`timespan$(); sym:`symbol$(); raw:());");
 (hsym `$tmp,"/s1/quote.q") 0: enlist "quote:([] time:`timespan$(); sym:`symbol$(); bid:`float$());";
 (hsym `$tmp,"/s2/news.q") 0: ("news:([] time:`timespan$(); sym:`symbol$(); headline:());"; "orphanRaw:([] time:`timespan$(); sym:`symbol$());");
@@ -37,7 +40,7 @@ cat:loadCat out;
 .ut.match["streaming = the non-staging tables"; {cat`streaming}; `quote`trade];
 
 .ut.feature "the generated catalog validates";
-.ra.home:.ut.home; .ra.fatal:{[m] 'm}; .log.info:{[x]};
+.ra.home:.ut.home; .ra.fatal:{[m] p:"Invalid deployment catalog ["; '$[p~(count p)#m; p,"<catalog>",(first ss[m;"]: "])_m; m]}; .log.info:{[x]};
 (hsym `$tmp,"/generated.q") 0: body out;
 setenv[`CATALOG_FILE; tmp,"/generated.q"];
 .ut.true["core/utils/catalog.q loads and validates it"; {system"l ",.ut.home,"/core/utils/catalog.q"; .catalog.validate[]}];
@@ -46,12 +49,22 @@ setenv[`CATALOG_FILE; tmp,"/generated.q"];
 .ut.feature "edge cases";
 one:loadCat gen "-schemaDir ",tmp,"/one";
 .ut.match["a single table: partitioned / streaming use the enlist form"; {(one`partitioned; one`streaming)}; (enlist `only; enlist `only)];
-// G1 (see the report): with ONE table the placement body is a single "(`only; `rdb`hdb)" row,
-// and `(!) . flip (row)` flips the row itself, so the generated placement is `only`rdb!`only`hdb
-// instead of (enlist `only)!enlist `rdb`hdb — core/utils/catalog.q then rejects it at startup.
-.ut.skip["a single table: placement is (enlist `only)!enlist `rdb`hdb"; "runtime bug G1 (reports/2026-10-30-contract-unit.md): catalog-gen.q emits an invalid placement for a one-table schema dir"];
-.ut.match["(G1 repro) the one-table placement comes out as `only`rdb!`only`hdb"; {one`placement}; `only`rdb!`only`hdb];
-.ut.err["(G1 repro) which the catalog validation rejects"; {.catalog.placement:one`placement; .catalog.partitioned:one`partitioned; .catalog.streaming:one`streaming; .catalog.validate[]}; "*unknown tier for table(s) only*"];
+// G1 (fixed): with ONE table the placement body is a single "(`only; `rdb`hdb)" row, and
+// `(!) . flip (row)` flipped the row itself (`only`rdb!`only`hdb, which core/utils/catalog.q
+// rejected at startup). The generator now writes `flip enlist (` for a one-row placement.
+.ut.match["a single table: placement is (enlist `only)!enlist `rdb`hdb (G1)"; {one`placement}; (enlist `only)!enlist `rdb`hdb];
+.ut.true["(G1) which the catalog validation accepts"; {.catalog.placement:one`placement; .catalog.partitioned:one`partitioned; .catalog.streaming:one`streaming; .catalog.validate[]; 1b}];
+.ut.true["(G1) the one-row form is spelt `flip enlist (`"; {any (gen "-schemaDir ",tmp,"/one") like ".catalog.placement:(!) . flip enlist (*"}];
+onestg:loadCat gen "-schemaDir ",tmp,"/onestg";
+.ut.match["(G1 boundary) one table plus its staging table: two rows, the plain flip form"; {onestg`placement}; `onlyRaw`only!(`symbol$();`rdb`hdb)];
+.ut.match["(G1 boundary) ...partitioned / streaming name the one non-staging table"; {(onestg`partitioned; onestg`streaming)}; (enlist `only; enlist `only)];
+.ut.true["(G1 boundary) ...and it validates"; {.catalog.placement:onestg`placement; .catalog.partitioned:onestg`partitioned; .catalog.streaming:onestg`streaming; .catalog.validate[]; 1b}];
+twoT:loadCat gen "-schemaDir ",tmp,"/two";
+.ut.match["(G1 boundary) two tables, no staging: both placed on every core tier"; {twoT`placement}; `a`b!(`rdb`hdb;`rdb`hdb)];
+.ut.match["(G1 boundary) ...partitioned / streaming list both"; {(twoT`partitioned; twoT`streaming)}; (`a`b; `a`b)];
+.ut.true["(G1 boundary) ...and it validates"; {.catalog.placement:twoT`placement; .catalog.partitioned:twoT`partitioned; .catalog.streaming:twoT`streaming; .catalog.validate[]; 1b}];
+.ut.eq["(G1 boundary) a .q file that defines no table -> exit 2 (previously exit 0 with unloadable output)"; {exitCode gen "-schemaDir ",tmp,"/zero"}; 2];
+.ut.true["(G1 boundary) ...saying so"; {any .ut.like[;"no tables defined in *zero"] each gen "-schemaDir ",tmp,"/zero"}];
 two:loadCat gen "-schemaDir ",(tmp,"/s1"),":",tmp,"/s2";
 .ut.match["a colon-separated list loads every directory"; {asc key two`placement}; asc `trade`tradeRaw`quote`news`orphanRaw];
 .ut.match["a <X>Raw table WITHOUT a sibling <X> is not staging"; {two[`placement]`orphanRaw}; `rdb`hdb];

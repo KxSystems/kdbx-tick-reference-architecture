@@ -1,19 +1,26 @@
 // components/query-api/tests/unit/qsql-check-test.q — .api.qsql's parse-tree allowlist:
 // .api.i.qsqlValidate / .api.qsqlCheck (what a free-form query may contain), the allowlist
 // builders (.api.i.treeFns / .api.i.resolveFnNames / .api.i.nsFnSyms / .api.i.nsFns /
-// .api.qsqlRefreshAllowed), the higher-order detection, and .api.qsql's target / tier!query
-// dispatch rules. api.q is loaded through api-stub.q (catalog, log and GW stubbed).
+// .api.qsqlRefreshAllowed), the higher-order detection, the table collector behind the
+// placement check (.api.i.qsqlTables), and .api.qsql's target / tier!query / placement dispatch
+// rules under the entry-point error contract (a rejection is RETURNED as `error`msg!(text;""),
+// never signalled: .ut.errDict). api.q is loaded through api-stub.q (catalog, log and GW
+// stubbed; content is hdb-only, weatherHeatIndex rdb-only).
 // Run through: q tests/unit/run-unit.q -suite qsql-check -q
 system"l ",.ut.home,"/components/query-api/tests/unit/api-stub.q";
-ok:{[q] .api.i.qsqlValidate q};
+ok:{[q] .api.i.qsqlValidate q; q};                 / the validator (signals on rejection) returns the parse tree
 
 .ut.feature "allowlist construction";
 .ut.true["the select/exec head is the ? primitive"; {.api.qsqlSelectHead~first parse "select from x"}];
 .ut.true["primitives named in qsqlAllowedFnNames resolve to values on the list"; {all (count;avg;like;within) in .api.qsqlAllowedFns}];
-// Q1 (see the report): @[value;x;::] hands the ERROR TEXT to :: so an unresolved name survives as a
-// string (never a function value, so it can match no parse-tree node — harmless, but the filter
-// `where not (::)~/:` is a no-op). Pinned as is.
-.ut.match["(Q1) an unresolved name is kept as its error string, not dropped"; {.api.i.resolveFnNames ("count";"no_such_fn_xyz")}; (count;"no_such_fn_xyz")];
+// Q1 (fixed): @[value;x;::] handed the ERROR TEXT to ::, so an unresolved name survived as a
+// string on the allowlist. The trap handler now drops it and warns with the name (decision D2,
+// reports/2026-11-04-unit-findings-requirements.md: a missing optional module must not stop the GW).
+.ut.match["(Q1) an unresolved name is dropped, the resolved ones kept"; {.api.i.resolveFnNames ("count";"no_such_fn_xyz")}; enlist count];
+.ut.true["(Q1) the drop is logged as a warning naming it"; {LOGS::(); .api.i.resolveFnNames ("count";"no_such_fn_xyz"); any .ut.like[;"*dropping unresolved function name*no_such_fn_xyz*"] each LOGS}];
+.ut.true["(Q1) every name resolved: nothing dropped, nothing logged"; {LOGS::(); r:.api.i.resolveFnNames ("count";"avg"); (r~(count;avg)) and 0=count LOGS}];
+.ut.match["(Q1) every name unresolved: an empty list, one warning each"; {LOGS::(); r:.api.i.resolveFnNames ("no_such_a";"no_such_b"); (count r; count LOGS)}; 0 2];
+.ut.false["(Q1) nothing on the built allowlist is a string"; {any 10h=type each .api.qsqlAllowedFns}];
 .ut.true["safe example queries contribute their internal k-lambdas (count each ...)"; {any .api.qsqlAllowedFns ~\: first parse "x each y"}];
 .ut.true["the each / over / scan / prior keywords are higher-order"; {all .api.i.isHigherOrder each (first parse "x each y"; first parse "x over y"; first parse "x scan y"; first parse "x prior y")}];
 .ut.true["an adverb (103h) is higher-order"; {.api.i.isHigherOrder (')}];
@@ -77,21 +84,55 @@ ok:{[q] .api.i.qsqlValidate q};
 .ut.match["and the same value inline passes by identity"; {ok "select {2*x} price from trade"}; "select {2*x} price from trade"];
 .ut.err["a different inline lambda is still forbidden"; {ok "select {3*x} price from trade"}; "Forbidden inline function in query: *"];
 .ut.match["it may be the function argument of each"; {ok "select .func.double each price from trade"}; "select .func.double each price from trade"];
-// Q2 (see the report): a namespace dictionary carries the empty-symbol key whose value is ::
-// (type 101h), so nsFns counts :: as a function value and the identity primitive is allowlisted.
-.ut.match["(Q2) nsFns returns the function values plus the namespace's :: entry"; {count .api.i.nsFns enlist `.func}; 2];
-.ut.true["(Q2) so :: is on the allowlist"; {any .api.qsqlAllowedFns ~\: (::)}];
+// Q2 (fixed): a namespace dictionary carries the empty-symbol key whose value is :: (type 101h);
+// nsFns now excludes that entry by key (as nsFnSyms does), so the identity primitive is not
+// allowlisted through a namespace.
+.ut.match["(Q2) nsFns returns exactly the function values (the namespace's :: entry excluded)"; {count .api.i.nsFns enlist `.func}; 1];
+.ut.true["(Q2) and that value is .func.double"; {(.api.i.nsFns enlist `.func)~enlist .func.double}];
+.ut.false["(Q2) so :: is not on the allowlist, after a refresh"; {.api.qsqlRefreshAllowed[]; any .api.qsqlAllowedFns ~\: (::)}];
+.ut.match["(Q2) a missing namespace yields no values"; {.api.i.nsFns enlist `.no_such_ns}; ()];
+.ut.match["(Q2) an empty namespace list yields no values"; {.api.i.nsFns `$()}; ()];
 .ut.match["nsFnSyms returns the qualified names"; {.api.i.nsFnSyms enlist `.func}; enlist `.func.double];
 .func.data:42;
 .ut.match["non-function names in the namespace are not callable"; {.api.qsqlRefreshAllowed[]; `.func.data in .api.qsqlAllowedFnSyms}; 0b];
 
+.ut.feature ".api.i.qsqlTables (the tables a query reads)";
+TABS:{[q] .api.i.qsqlTables parse q};
+.ut.match["the table slot"; {TABS "select from trade"}; enlist `trade];
+.ut.match["exec too"; {TABS "exec sym from trade"}; enlist `trade];
+.ut.match["an unknown name directly in the slot is reported (checked, not silently sent)"; {TABS "select from nosuch"}; enlist `nosuch];
+.ut.match["the by-after-from form"; {TABS "select count i from trade by sym"}; enlist `trade];
+.ut.match["a select nested in the table slot"; {TABS "select from select from trade where sym=`a"}; enlist `trade];
+.ut.match["a select nested in a where clause reads a second table"; {TABS "select from trade where price in exec bid from quote"}; `trade`quote];
+.ut.match["a table named inside a slot expression counts; function names and columns do not"; {TABS "select from .func.double trade"}; enlist `trade];
+.ut.match["column symbols are not tables (content has a column named content)"; {TABS "select content from content"}; enlist `content];
+.ut.match["a symbol literal is data"; {TABS "select from trade where sym=`quote"}; enlist `trade];
+.ut.match["a query over no catalog table"; {TABS "select from .z.d"}; enlist `.z.d];
+
 .ut.feature ".api.qsql dispatch";
 .ut.match["a valid query goes to the target"; {LAST::(); r:.api.qsql[`rdb; "select from trade"]; (r; LAST)}; (`dispatched; (`rdb; "select from trade"))];
-.ut.err["an unknown target"; {.api.qsql[`idb; "select from trade"]}; "Invalid target: must be one of all, rdb, hdb"];
-.ut.err["a rejected query never reaches the gateway"; {LAST::(); .[.api.qsql; (`rdb; "delete from trade"); {LAST::`never; 'x}]}; "Only select/exec*"];
-.ut.match["(and LAST is untouched)"; {LAST}; `never];
+.ut.errDict["an unknown target"; {.api.qsql[`idb; "select from trade"]}; "Invalid target: must be one of all, rdb, hdb"];
+.ut.errDict["a rejected query is returned as the error dictionary"; {LAST::`never; .api.qsql[`rdb; "delete from trade"]}; "Only select/exec queries allowed; got head: !"];
+.ut.match["(and never reaches the gateway)"; {LAST}; `never];
+.ut.errDict["a parse error"; {.api.qsql[`rdb; "select from"]}; "Parse error: *"];
+.ut.errDict["a forbidden function"; {.api.qsql[`rdb; "select from trade where price=count value \"1\""]}; "Forbidden function in query: *"];
+.ut.errDict["a non-string query"; {.api.qsql[`rdb; 42]}; "query must be a string"];
 .ut.match["tier!query dictionary with target `all"; {LAST::(); .api.qsql[`all; `rdb`hdb!("select from trade";"select from trade where day=.z.d")]; LAST}; (`all; `rdb`hdb!("select from trade";"select from trade where day=.z.d"))];
-.ut.err["a dictionary with a single-tier target"; {.api.qsql[`rdb; `rdb`hdb!("select from trade";"select from trade")]}; "A tier!query dictionary is only valid with target `all"];
-.ut.err["a dictionary naming an unknown tier"; {.api.qsql[`all; `rdb`idb!("select from trade";"select from trade")]}; "Unknown tier(s): idb"];
-.ut.err["every query in the dictionary is validated"; {.api.qsql[`all; `rdb`hdb!("select from trade";"delete from trade")]}; "Only select/exec*"];
-.ut.match["one string with target `all"; {.api.qsql[`all; "select count i from trade"]; LAST}; (`all; "select count i from trade")];
+.ut.errDict["a dictionary with a single-tier target"; {.api.qsql[`rdb; `rdb`hdb!("select from trade";"select from trade")]}; "A tier!query dictionary is only valid with target `all"];
+.ut.errDict["a dictionary naming an unknown tier"; {.api.qsql[`all; `rdb`idb!("select from trade";"select from trade")]}; "Unknown tier(s): idb"];
+.ut.errDict["every query in the dictionary is validated"; {.api.qsql[`all; `rdb`hdb!("select from trade";"delete from trade")]}; "Only select/exec*"];
+.ut.match["one string with target `all on a table placed everywhere: the plain string (the core fan-out)"; {.api.qsql[`all; "select count i from trade"]; LAST}; (`all; "select count i from trade")];
+
+.ut.feature ".api.qsql placement (.catalog.allowed, as .api.query)";
+.ut.errDict["an hdb-only table on the rdb"; {LAST::(); .api.qsql[`rdb; "select from content"]}; "Table is not available on requested target: content"];
+.ut.match["(and nothing was dispatched)"; {LAST}; ()];
+.ut.errDict["an rdb-only table on the hdb"; {.api.qsql[`hdb; "select from weatherHeatIndex"]}; "Table is not available on requested target: weatherHeatIndex"];
+.ut.match["on its placed tier it goes through"; {.api.qsql[`rdb; "select from weatherHeatIndex"]; LAST}; (`rdb; "select from weatherHeatIndex")];
+.ut.errDict["an unknown table is rejected here, not on the tier"; {.api.qsql[`rdb; "select from nosuch"]}; "Unknown table: nosuch"];
+.ut.errDict["every table read is checked: a nested exec from an rdb-only table on the hdb"; {.api.qsql[`hdb; "select from trade where price in exec heatIndex from weatherHeatIndex"]}; "Table is not available on requested target: weatherHeatIndex"];
+.ut.errDict["the by-after-from form is checked"; {.api.qsql[`hdb; "select count i from weatherHeatIndex by sym"]}; "Table is not available on requested target: weatherHeatIndex"];
+.ut.match["`all fans out only to the placed tiers (rdb-only table: an rdb-keyed dictionary)"; {.api.qsql[`all; "select count i from weatherHeatIndex"]; LAST}; (`all; (enlist `rdb)!enlist "select count i from weatherHeatIndex")];
+.ut.match["`all on an hdb-only table: the hdb leg only"; {.api.qsql[`all; "select count i from content"]; LAST}; (`all; (enlist `hdb)!enlist "select count i from content")];
+.ut.errDict["`all over tables with no common tier"; {.api.qsql[`all; "select from content where sym in exec sym from weatherHeatIndex"]}; "Table is not available on requested target: content weatherHeatIndex"];
+.ut.errDict["a tier!query dictionary is checked per tier"; {.api.qsql[`all; `rdb`hdb!("select from trade";"select from weatherHeatIndex")]}; "Table is not available on requested target: weatherHeatIndex"];
+.ut.match["a tier!query dictionary with every table placed goes through"; {.api.qsql[`all; `rdb`hdb!("select from weatherHeatIndex";"select from content")]; LAST 0}; `all];

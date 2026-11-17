@@ -2,9 +2,11 @@
 // registry (.api.init), filter coercion (.api.i.castScalar / .api.i.castValue /
 // .api.castFilterValues), where-clause building (.api.buildWhereClause, every operator and
 // legacy form, nested-column cells), .api.buildQuery (partition-pruning order, by/agg dicts),
-// .api.query's validation and dispatch (heavy columns, `all fan-out legs), .api.meta, and the
+// .api.query's validation and dispatch (heavy columns, `all fan-out legs), .api.meta, the
 // two-window comparison (api-cmp.q) — the built parse trees are also EXECUTED in-process
-// against sample rows to pin their semantics. api.q is loaded through api-stub.q.
+// against sample rows to pin their semantics — and the entry-point error contract (a
+// validation failure is RETURNED as `error`msg!(text;""), never signalled: .ut.errDict).
+// api.q is loaded through api-stub.q.
 // Run through: q tests/unit/run-unit.q -suite query-build -q
 system"l ",.ut.home,"/components/query-api/tests/unit/api-stub.q";
 // Sample rows (the GW never holds data; these only serve to execute the built parse trees)
@@ -13,7 +15,7 @@ content:([] time:3#09:30; sym:3#`doc; vectorID:(("v1";"v2");enlist "v3";()); con
 run:{[q] value q};                          / (lambda; tab; where; by; cols) -> the lambda applied
 
 .ut.feature ".api.init registry";
-.ut.match["tables are the catalog placement keys"; {.api.tables}; `trade`quote`content];
+.ut.match["tables are the catalog placement keys"; {.api.tables}; `trade`quote`content`weatherHeatIndex];
 .ut.match["schema types come from meta"; {.api.schema[`trade]`time`sym`price`size`day}; "nsfjd"];
 .ut.match["partitioned tables gain the virtual date column"; {.api.schema[`trade]`date}; "d"];
 .ut.match["a nested column reports the general-list type char"; {.api.schema[`content]`vectorID}; " "];
@@ -36,7 +38,7 @@ run:{[q] value q};                          / (lambda; tab; where; by; cols) -> 
 .ut.match["other type chars pass the string through"; {.api.i.castScalar["f";"1.5"]}; "1.5"];
 .ut.match["a non-string value passes through"; {.api.i.castScalar["d";2026.04.01]}; 2026.04.01];
 .ut.match["an empty string passes through"; {.api.i.castScalar["d";""]}; ""];
-.ut.err["an unparseable temporal literal is an error, not a silent null"; {.api.i.castScalar["d";"notadate"]}; "Invalid kdb+ literal 'notadate' for type 'd'*produced null"];
+.ut.err["an unparseable temporal literal is an error, not a silent null (helpers signal; the entry point returns it)"; {.api.i.castScalar["d";"notadate"]}; "Invalid kdb+ literal 'notadate' for type 'd' - produced null"];
 .ut.err["a malformed timestamp"; {.api.i.castScalar["p";"yesterday"]}; "Invalid kdb+ literal 'yesterday' for type 'p'*"];
 .ut.match["an unparseable guid is a null guid (not temporal: no error)"; {.api.i.castScalar["g";"zz"]}; 0Ng];
 
@@ -95,27 +97,34 @@ ex:{[f] ?[trade; .api.buildWhereClause[.api.schema`trade; f]; 0b; ()]};
 .ut.match["executes: filtered projection"; {run .api.buildQuery[`trade; (enlist `sym)!enlist `B; `sym`price; `$(); ()!()]}; ([] sym:`B`B; price:20 50f)];
 .ut.match["executes: count i"; {run .api.buildQuery[`trade; ()!(); `$(); `$(); (enlist `n)!enlist (`count;`i)]}; ([] n:enlist 5)];
 
-.ut.feature ".api.query validation";
+.ut.feature ".api.query validation (returned as `error`msg!(text;\"\"), never signalled)";
 Q:{[p] LAST::(); .api.query p};
-.ut.err["table is required"; {Q (enlist `target)!enlist `rdb}; "Missing required param: table"];
-.ut.err["target is required"; {Q (enlist `table)!enlist `trade}; "Missing required param: target"];
-.ut.err["unknown table"; {Q `table`target!(`nosuch;`rdb)}; "Unknown table: nosuch"];
-.ut.err["invalid target"; {Q `table`target!(`trade;`idb)}; "Invalid target: must be one of all, rdb, hdb"];
-.ut.err["placement is enforced (content is hdb-only)"; {Q `table`target!(`content;`rdb)}; "Table is not available on requested target: content"];
-.ut.err["unknown filter column"; {Q `table`target`where!(`trade;`rdb;(enlist `nosuch)!enlist 1)}; "Unknown filter column(s) for trade: nosuch"];
-.ut.err["unknown filter operator"; {Q `table`target`where!(`trade;`rdb;(enlist `price)!enlist (enlist `approx)!enlist 1f)}; "Unknown filter operator(s): approx"];
-.ut.err["unknown select column"; {Q `table`target`cols!(`trade;`rdb;`sym`nosuch)}; "Unknown select column(s) for trade: nosuch"];
-.ut.err["by must be symbols"; {Q `table`target`by!(`trade;`rdb;"sym")}; "by columns must be symbol(s)"];
-.ut.err["unknown by column"; {Q `table`target`by!(`trade;`rdb;`nosuch)}; "Unknown by column(s) for trade: nosuch"];
-.ut.err["aggs must be a dict"; {Q `table`target`aggs!(`trade;`rdb;(`avg;`price))}; "aggs must be a dict"];
-.ut.err["aggs keys must be symbols"; {Q `table`target`aggs!(`trade;`rdb;(enlist "a")!enlist (`avg;`price))}; "aggs keys must be symbols"];
-.ut.err["each agg is (func;col)"; {Q `table`target`aggs!(`trade;`rdb;(enlist `a)!enlist enlist `avg)}; "each agg value must be (func;col)"];
-.ut.err["agg parts must be symbols"; {Q `table`target`aggs!(`trade;`rdb;(enlist `a)!enlist (avg;`price))}; "each agg value must be (funcSym;colSym)"];
-.ut.err["forbidden agg function"; {Q `table`target`aggs!(`trade;`rdb;(enlist `a)!enlist (`value;`price))}; "Forbidden agg function: value"];
-.ut.err["unknown agg column"; {Q `table`target`aggs!(`trade;`rdb;(enlist `a)!enlist (`avg;`nosuch))}; "Unknown agg column: nosuch"];
+.ut.errDict["params must be a dict"; {Q `trade}; "params must be a dict"];
+.ut.errDict["table is required"; {Q (enlist `target)!enlist `rdb}; "Missing required param: table"];
+.ut.errDict["target is required"; {Q (enlist `table)!enlist `trade}; "Missing required param: target"];
+.ut.errDict["an unknown key is rejected, naming it and the allowed keys"; {Q `table`target`limit!(`trade;`rdb;5)}; "Unknown param(s): limit; allowed: table target where cols by aggs includeHeavy"];
+.ut.errDict["every unknown key is named"; {Q `table`target`limit`foo!(`trade;`rdb;5;1)}; "Unknown param(s): limit foo; allowed: *"];
+.ut.match["(and nothing was dispatched)"; {Q `table`target`limit!(`trade;`rdb;5); LAST}; ()];
+.ut.match["every documented key is accepted"; {Q .api.queryParams!(`trade;`rdb;(enlist `sym)!enlist `A;enlist `price;`sym;(enlist `n)!enlist (`count;`i);0b)}; `dispatched];
+.ut.errDict["unknown table"; {Q `table`target!(`nosuch;`rdb)}; "Unknown table: nosuch"];
+.ut.errDict["invalid target"; {Q `table`target!(`trade;`idb)}; "Invalid target: must be one of all, rdb, hdb"];
+.ut.errDict["placement is enforced (content is hdb-only)"; {Q `table`target!(`content;`rdb)}; "Table is not available on requested target: content"];
+.ut.errDict["placement is enforced (weatherHeatIndex is rdb-only)"; {Q `table`target!(`weatherHeatIndex;`hdb)}; "Table is not available on requested target: weatherHeatIndex"];
+.ut.errDict["unknown filter column"; {Q `table`target`where!(`trade;`rdb;(enlist `nosuch)!enlist 1)}; "Unknown filter column(s) for trade: nosuch"];
+.ut.errDict["unknown filter operator"; {Q `table`target`where!(`trade;`rdb;(enlist `price)!enlist (enlist `approx)!enlist 1f)}; "Unknown filter operator(s): approx"];
+.ut.errDict["unknown select column"; {Q `table`target`cols!(`trade;`rdb;`sym`nosuch)}; "Unknown select column(s) for trade: nosuch"];
+.ut.errDict["by must be symbols"; {Q `table`target`by!(`trade;`rdb;"sym")}; "by columns must be symbol(s)"];
+.ut.errDict["unknown by column"; {Q `table`target`by!(`trade;`rdb;`nosuch)}; "Unknown by column(s) for trade: nosuch"];
+.ut.errDict["aggs must be a dict"; {Q `table`target`aggs!(`trade;`rdb;(`avg;`price))}; "aggs must be a dict"];
+.ut.errDict["aggs keys must be symbols"; {Q `table`target`aggs!(`trade;`rdb;(enlist "a")!enlist (`avg;`price))}; "aggs keys must be symbols"];
+.ut.errDict["each agg is (func;col)"; {Q `table`target`aggs!(`trade;`rdb;(enlist `a)!enlist enlist `avg)}; "each agg value must be (func;col)"];
+.ut.errDict["agg parts must be symbols"; {Q `table`target`aggs!(`trade;`rdb;(enlist `a)!enlist (avg;`price))}; "each agg value must be (funcSym;colSym)"];
+.ut.errDict["forbidden agg function"; {Q `table`target`aggs!(`trade;`rdb;(enlist `a)!enlist (`value;`price))}; "Forbidden agg function: value"];
+.ut.errDict["unknown agg column"; {Q `table`target`aggs!(`trade;`rdb;(enlist `a)!enlist (`avg;`nosuch))}; "Unknown agg column: nosuch"];
 .ut.match["`i is an allowed agg column"; {Q `table`target`aggs!(`trade;`rdb;(enlist `n)!enlist (`count;`i))}; `dispatched];
-.ut.err["an hdb query on a partitioned table needs a date filter"; {Q `table`target!(`trade;`hdb)}; "HDB queries on 'trade' must include a `date` filter*"];
-.ut.err["so does target `all (it touches the hdb)"; {Q `table`target!(`trade;`all)}; "HDB queries on 'trade' must include a `date` filter*"];
+.ut.errDict["an hdb query on a partitioned table needs a date filter"; {Q `table`target!(`trade;`hdb)}; "HDB queries on 'trade' must include a `date` filter*"];
+.ut.errDict["so does target `all (it touches the hdb)"; {Q `table`target!(`trade;`all)}; "HDB queries on 'trade' must include a `date` filter*"];
+.ut.errDict["a bad date literal is returned with the plain-ASCII message"; {Q `table`target`where!(`trade;`hdb;(enlist `date)!enlist "notadate")}; "Invalid kdb+ literal 'notadate' for type 'd' - produced null"];
 .ut.match["the rdb never needs one"; {Q `table`target!(`trade;`rdb)}; `dispatched];
 .ut.match["a date filter satisfies the hdb rule"; {Q `table`target`where!(`trade;`hdb;(enlist `date)!enlist 2026.01.01)}; `dispatched];
 .ut.match["a string date filter is cast before the rule and the build"; {Q `table`target`where!(`trade;`hdb;(enlist `date)!enlist "2026.01.01"); LAST[1][2]}; enlist (=;`date;2026.01.01)];
@@ -133,20 +142,25 @@ Q:{[p] LAST::(); .api.query p};
 .ut.match["the rdb leg drops the date predicate, the hdb leg keeps it"; {Q `table`target`where!(`trade;`all;`date`sym!(2026.01.01;`A)); legs:LAST 1; (legs[`rdb][2][;1]; legs[`hdb][2][;1])}; (enlist `sym; `date`sym)];
 .ut.match["the rdb leg drops a date projection too"; {Q `table`target`where`cols!(`trade;`all;(enlist `date)!enlist 2026.01.01;`date`sym); legs:LAST 1; (key legs[`rdb] 4; key legs[`hdb] 4)}; (enlist `sym; `date`sym)];
 .ut.match["`all on an hdb-only table has one leg"; {Q `table`target`where!(`content;`all;(enlist `date)!enlist 2026.01.01); key LAST 1}; enlist `hdb];
-.ut.match["tiersFor follows the catalog"; {(.api.tiersFor`trade; .api.tiersFor`content)}; (`rdb`hdb; enlist `hdb)];
+.ut.match["`all on an rdb-only table has one leg"; {Q `table`target!(`weatherHeatIndex;`all); key LAST 1}; enlist `rdb];
+.ut.match["tiersFor follows the catalog"; {(.api.tiersFor`trade; .api.tiersFor`content; .api.tiersFor`weatherHeatIndex)}; (`rdb`hdb; enlist `hdb; enlist `rdb)];
 
 .ut.feature ".api.meta";
 .ut.match["no table: the table inventory from the hdb"; {LAST::(); .api.meta ()!(); (LAST 0; type LAST[1] 0; LAST[1] 1)}; (`hdb; 100h; (::))];
-// Q3 (see the report): the docstring and the first guard accept (::), but
-// `hasT:(99h=type params) and `table in key params` is not short-circuit and `key (::)`
-// signals 'type, so .api.meta (::) fails. Pass ()!() for the inventory.
-.ut.skip["(::) is accepted as no params"; "runtime gap Q3 (reports/2026-10-30-contract-unit.md): .api.meta (::) signals 'type (non-short-circuit `and` over key params)"];
-.ut.err["(Q3 repro) .api.meta (::) signals type"; {.api.meta (::)}; "type"];
+// Q3 (fixed): `hasT` is a nested conditional, so (::) — which the docstring and the first
+// guard accept — no longer reaches `key (::)` (q's `and` evaluates both sides)
+.ut.match["(::) is accepted as no params (Q3)"; {LAST::(); .api.meta (::); (LAST 0; LAST[1] 1)}; (`hdb; (::))];
+.ut.match["(::) and ()!() build the same inventory call"; {a:.api.meta (::); l1:LAST; b:.api.meta ()!(); (a~b) and l1~LAST}; 1b];
 .ut.match["with a table: (meta lambda; table) to the hdb"; {.api.meta (enlist `table)!enlist `trade; (LAST 0; LAST[1] 1)}; (`hdb; `trade)];
 .ut.match["the inventory lambda runs on a database"; {.api.meta ()!(); (LAST[1][0] (::))~([] table:tables`.)}; 1b];
-.ut.err["table must be a symbol"; {.api.meta (enlist `table)!enlist "trade"}; "table must be a symbol"];
-.ut.err["unknown table"; {.api.meta (enlist `table)!enlist `nosuch}; "Unknown table: nosuch"];
-.ut.err["params must be a dict"; {.api.meta `trade}; "params must be a dict"];
+.ut.match["the meta lambda runs on a database"; {.api.meta (enlist `table)!enlist `trade; (LAST[1][0] `trade)~0!meta trade}; 1b];
+.ut.match["placement: an rdb-only table's meta comes from the rdb (the hdb has no partition of it)"; {.api.meta (enlist `table)!enlist `weatherHeatIndex; (LAST 0; LAST[1] 1)}; (`rdb; `weatherHeatIndex)];
+.ut.match["placement: an hdb-only table's meta comes from the hdb"; {.api.meta (enlist `table)!enlist `content; LAST 0}; `hdb];
+.ut.errDict["table must be a symbol"; {.api.meta (enlist `table)!enlist "trade"}; "table must be a symbol"];
+.ut.errDict["unknown table"; {.api.meta (enlist `table)!enlist `nosuch}; "Unknown table: nosuch"];
+.ut.errDict["unknown table given as enlist[`table]!enlist `x"; {.api.meta enlist[`table]!enlist `x}; "Unknown table: x"];
+.ut.errDict["params must be a dict"; {.api.meta `trade}; "params must be a dict"];
+.ut.errDict["the staging-style empty table name is unknown too"; {.api.meta (enlist `table)!enlist `}; "Unknown table: "];
 
 .ut.feature "api-cmp: validation";
 .ut.match["a (start;end) window of one type passes"; {.api.validateCmpWindow[`current; 2026.01.01 2026.01.07]}; (::)];
@@ -162,17 +176,24 @@ Q:{[p] LAST::(); .api.query p};
 .ut.err["directions are up/down"; {.api.validateCmpHaving[`a; `mode`conds!(`and;(enlist `a)!enlist `sideways)]}; "having.conds direction must be `up or `down for: a"];
 CMP:{[p] LAST::(); .api.compareWindows p};
 base:`table`target`dateCol`current`prior`aggs!(`trade;`rdb;`day;2026.01.02 2026.01.03;2026.01.01 2026.01.01;(enlist `tot)!enlist (`sum;`price));
-.ut.err["missing required params are listed"; {CMP `table`target!(`trade;`rdb)}; "compareWindows missing required params: dateCol current prior aggs"];
-.ut.err["dateCol must be a symbol"; {CMP @[base;`dateCol;:;"day"]}; "dateCol must be a symbol"];
-.ut.err["dateCol must exist"; {CMP @[base;`dateCol;:;`nosuch]}; "Unknown dateCol for trade: nosuch"];
-.ut.err["sortDir must be asc/desc"; {CMP base,(enlist `sortDir)!enlist `up}; "sortDir must be `asc or `desc: up"];
-.ut.err["limit must be a long"; {CMP base,(enlist `limit)!enlist 2f}; "limit must be a long"];
-.ut.err["limit must be >= 1"; {CMP base,(enlist `limit)!enlist 0}; "limit must be >= 1"];
-.ut.err["aggs are validated"; {CMP @[base;`aggs;:;(enlist `t)!enlist (`value;`price)]}; "Forbidden agg function: value"];
-// Q4 (see the report): unlike .api.query, compareWindows never consults .catalog.allowed, so an
-// hdb-only table is dispatched to the rdb and fails there instead of at validation.
-.ut.skip["the table must be placed on the target"; "runtime gap Q4 (reports/2026-10-30-contract-unit.md): .api.compareWindows skips the .catalog.allowed placement check that .api.query applies"];
-.ut.match["(Q4 repro) content (hdb-only) is dispatched to the rdb"; {CMP @[base;`table`target`dateCol`current`prior`aggs;:;(`content;`rdb;`eventTime;2026.01.02D0 2026.01.03D0;2026.01.01D0 2026.01.01D0;(enlist `n)!enlist (`count;`i))]; LAST 0}; `rdb];
+.ut.errDict["params must be a dict"; {CMP `trade}; "params must be a dict"];
+.ut.errDict["missing required params are listed"; {CMP `table`target!(`trade;`rdb)}; "compareWindows missing required params: dateCol current prior aggs"];
+.ut.errDict["dateCol must be a symbol"; {CMP @[base;`dateCol;:;"day"]}; "dateCol must be a symbol"];
+.ut.errDict["dateCol must exist"; {CMP @[base;`dateCol;:;`nosuch]}; "Unknown dateCol for trade: nosuch"];
+.ut.errDict["sortDir must be asc/desc"; {CMP base,(enlist `sortDir)!enlist `up}; "sortDir must be `asc or `desc: up"];
+.ut.errDict["limit must be a long"; {CMP base,(enlist `limit)!enlist 2f}; "limit must be a long"];
+.ut.errDict["limit must be >= 1"; {CMP base,(enlist `limit)!enlist 0}; "limit must be >= 1"];
+.ut.errDict["aggs are validated"; {CMP @[base;`aggs;:;(enlist `t)!enlist (`value;`price)]}; "Forbidden agg function: value"];
+.ut.errDict["an unknown target"; {CMP @[base;`target;:;`idb]}; "Invalid target: must be one of all, rdb, hdb"];
+// Q4 (fixed): compareWindows applies the .catalog.allowed placement check .api.query applies,
+// with the same text, so an hdb-only table on the rdb is rejected at validation
+cmpContent:@[base;`table`target`dateCol`current`prior`aggs;:;(`content;`rdb;`eventTime;2026.01.02D0 2026.01.03D0;2026.01.01D0 2026.01.01D0;(enlist `n)!enlist (`count;`i))];
+.ut.errDict["the table must be placed on the target (Q4): content (hdb-only) on the rdb"; {CMP cmpContent}; "Table is not available on requested target: content"];
+.ut.match["(and nothing was dispatched)"; {CMP cmpContent; LAST}; ()];
+.ut.errDict["weatherHeatIndex (rdb-only) on the hdb"; {CMP @[base;`table`target`dateCol`aggs;:;(`weatherHeatIndex;`hdb;`time;(enlist `n)!enlist (`count;`i))]}; "Table is not available on requested target: weatherHeatIndex"];
+.ut.match["on its placed tier it is dispatched"; {CMP @[base;`table`target`dateCol`current`prior`aggs;:;(`weatherHeatIndex;`rdb;`time;0D 1D;0D 1D;(enlist `n)!enlist (`count;`i))]; LAST 0}; `rdb];
+.ut.match["`all on a table placed everywhere sends the plain runner"; {CMP @[base;`target;:;`all]; (LAST 0; type LAST 1)}; (`all; 0h)];
+.ut.match["`all on an rdb-only table fans out to the rdb leg only"; {CMP @[base;`table`target`dateCol`current`prior`aggs;:;(`weatherHeatIndex;`all;`time;0D 1D;0D 1D;(enlist `n)!enlist (`count;`i))]; (LAST 0; key LAST 1)}; (`all; enlist `rdb)];
 
 .ut.feature "api-cmp: the runner executes in-process";
 .ut.match["dispatch: (target; 9-element runner with a lambda head)"; {CMP base; (LAST 0; count LAST 1; type LAST[1] 0)}; (`rdb; 9; 100h)];
@@ -184,3 +205,22 @@ base:`table`target`dateCol`current`prior`aggs!(`trade;`rdb;`day;2026.01.02 2026.
 .ut.match["sort asc"; {CMP base,`by`sort`sortDir!(`sym;`d_tot;`asc); exec sym from run LAST 1}; `A`B`C];
 .ut.match["user filters apply to both windows"; {CMP base,`by`filters!(`sym;(enlist `sym)!enlist (enlist `in)!enlist `A`B); exec sym from `sym xasc run LAST 1}; `A`B];
 .ut.match["two aggs"; {CMP @[base;`aggs;:;`tot`n!((`sum;`price);(`count;`i))]; cols run LAST 1}; `tot_cur`n_cur`tot_prior`n_prior`d_tot`d_n];
+
+.ut.feature "entry-point boundary: no entry point signals";
+// .api.i.guard is the single trap every entry point goes through: garbage of every shape comes
+// back as the `error`msg dictionary (never a signal), and the body's own reply passes untouched
+.ut.match["guard: a signalling body returns `error`msg!(text;\"\")"; {.api.i.guard[{[x] '"boom"}; enlist 1]}; `error`msg!("boom";"")];
+.ut.match["guard: a type error on garbage input is returned the same way"; {.api.i.guard[{[x] x+`a}; enlist 1]}; `error`msg!("type";"")];
+.ut.match["guard: a completing body's value is untouched (dispatch reply, or the deferred marker)"; {(.api.i.guard[{[x] x}; enlist `dispatched]; .api.i.guard[{[x] x}; enlist enlist[`.kxgw.deferred]!enlist 1b])}; (`dispatched; enlist[`.kxgw.deferred]!enlist 1b)];
+.ut.match["guard: a dyadic body takes its two arguments"; {.api.i.guard[{[a;b] a,b}; (`rdb;"q")]}; (`rdb;"q")];
+garbage:((::); `sym; 1 2 3; "text"; ()!(); (enlist `nonsense)!enlist 1; ([] a:1 2); 0Nd);
+eps:`.api.query`.api.qsql`.api.meta`.api.compareWindows;
+// gw-ext.q (not loaded by the stub) registers exactly these four as gateway entry points
+.ut.true["gw-ext.q registers the four entry points"; {any (read0 hsym `$.ut.home,"/components/query-api/src/gw-ext.q") like "*.kxgw.addEntryPoint each `.api.query`.api.qsql`.api.meta`.api.compareWindows*"}];
+// call each entry point with each garbage value in every argument slot: the reply is the stub's
+// `dispatched (the garbage happened to be a valid call, e.g. .api.meta ()!()) or the error
+// dictionary; a signal would surface as `SIGNALLED
+callWith:{[f;g] fn:value f; n:count (value fn) 1; .[fn; n#enlist g; {[e] `SIGNALLED`e!(1b;e)}]};
+okReply:{[r] $[`dispatched~r; 1b; 99h=type r; (`error`msg~key r) and ""~r`msg; 0b]};
+.ut.true["no entry point signals on garbage (every shape, every slot): `dispatched or the `error`msg dictionary"; {all raze {[f] okReply each callWith[f] each garbage} each eps}];
+.ut.match["which garbage is a valid call: only .api.meta without a `table key (the inventory: (::), ()!(), or a dict of other keys)"; {raze {[f] raze {[f;g] $[`dispatched~callWith[f;g]; enlist (f;g); ()]}[f] each garbage} each eps}; ((`.api.meta;(::)); (`.api.meta;()!()); (`.api.meta;(enlist `nonsense)!enlist 1))];

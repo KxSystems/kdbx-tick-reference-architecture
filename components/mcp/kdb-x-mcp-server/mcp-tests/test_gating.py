@@ -45,7 +45,7 @@ logging.getLogger("mcp_server").setLevel(logging.CRITICAL)
 STRUCTURED = ["kdbx_meta", "kdbx_query", "kdbx_run_q_sql_query"]
 SEARCH = ["kdbx_hybrid_search", "kdbx_list_indexes", "kdbx_search", "kdbx_search_content", "kdbx_search_tokens"]
 SQL = ["kdbx_run_sql_query"]
-AI_LIBS = ["kdbx_hybrid_search", "kdbx_similarity_search"]   # the raw-table kdbx_sim_search module
+AI_LIBS = ["kdbx_raw_hybrid_search", "kdbx_similarity_search"]   # the raw-table kdbx_sim_search module
 
 
 class FakeMCP:
@@ -128,6 +128,13 @@ class Registration(unittest.TestCase):
     def test_everything_present_registers_everything(self):
         self.assertEqual(self.register(search=True, sql=True, ai_libs=True),
                          sorted(STRUCTURED + SEARCH + SQL + AI_LIBS))
+
+    def test_every_registered_tool_name_is_unique_across_modules(self):
+        names = self.register(search=True, sql=True, ai_libs=True)
+        self.assertEqual(len(names), len(set(names)), f"duplicate tool names: {names}")
+        mcp = FakeMCP()
+        register_tools(mcp, probes=probes(search=True, sql=True, ai_libs=True))
+        self.assertEqual(len(mcp.tools), len(set(mcp.tools)), "two modules define a tool function with the same name")
 
     def test_a_tool_is_never_registered_when_its_capability_is_absent(self):
         for name in SQL + ["kdbx_similarity_search"] + SEARCH:

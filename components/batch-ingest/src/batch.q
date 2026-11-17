@@ -247,9 +247,15 @@ if[not null EPOCH_UNIT;
 
 // Apply column rename mapping to a table
 // COL_MAP is a list of (srcName;tgtName) symbol pairs
+// The -colMap source columns absent from the column list c (empty when every mapping applies)
+.batch.colMapMissing:{[c] ((`$()),first each COL_MAP) except c};
 .batch.applyColMap:{[data]
     if[0=count COL_MAP; :data];
     c:cols data;
+    // B1: an absent source column indexed past the end of c (c?first m = count c) and the amend
+    // signalled a bare 'length; name the column(s) and the data's columns instead
+    if[count missing:.batch.colMapMissing c;
+        '"-colMap source column(s) not in the data: ",(", " sv string missing),"; data columns: ",", " sv string c];
     {[c;m] @[c; c?first m; :; last m]}/[c; COL_MAP] xcol data
  };
 
@@ -285,7 +291,7 @@ if[not null EPOCH_UNIT;
     ];
     // Add time column if not in source
     if[not `time in cols data;
-        data:update time:.z.n from data
+        data:update time:.z.N from data
     ];
     // Add sym column if not in source
     if[not `sym in cols data;
@@ -488,6 +494,11 @@ if[(1=count srcCols) and 1<count schemaCols;
 // Apply column mapping to header names for type lookup
 mappedCols:srcCols;
 if[count COL_MAP;
+    // B1: a -colMap source column the file does not have stops the load here, naming it and
+    // listing the file's columns (the chunk loop would otherwise die on the same check later)
+    if[count missing:.batch.colMapMissing srcCols;
+        .log.error["-colMap source column(s) not in the file: ",(", " sv string missing),"; file columns: ",", " sv string srcCols];
+        exit 1];
     mapDict:(first each COL_MAP)!(last each COL_MAP);
     mappedCols:{$[x in key y; y x; x]}[;mapDict] each srcCols;
  ];

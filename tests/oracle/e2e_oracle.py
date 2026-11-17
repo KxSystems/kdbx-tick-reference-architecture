@@ -155,7 +155,8 @@ Q_LIB = '''
 .t.pass:0;.t.fail:0;
 assert:{[name;ok] ok:$[-1h=type ok;ok;0b]; $[ok;.t.pass+:1;.t.fail+:1]; -1 (("PASS ";"FAIL ") not ok),name;};
 isErr:{$[99h=type x; `error in key x; 0b]};
-safe:{[f;a] @[f;a;{`error`msg!("signal";x)}]};
+safe:{[f;a] @[f;a;{`error`msg`signalled!("signal";x;1b)}]};
+isRej:{[x] isErr[x] and not $[99h=type x; `signalled in key x; 0b]};   / an .api.* validation failure: the dict the entry point RETURNS, never a signal
 done:{-1 "E2E_DONE pass=",string[.t.pass]," fail=",string .t.fail; exit 0};
 '''
 
@@ -415,15 +416,22 @@ assert["both target returns rdb/hdb dictionary"; (99h=type r) and (key r)~tiers]
 r:safe[h] (`.api.query; `table`target`where`by`aggs!(`energy;`hdb;(enlist `date)!enlist `gte`lte!({D1};{D2});enlist `sym;`avgPx`n!((`avg;`consumption);(`count;`i))));
 assert["grouped aggregation over a date range"; (99h=type r) and (not isErr r) and all `avgPx`n in cols r];
 r:safe[h] (`.api.query; `table`target!(`content;`rdb));
-assert["content rejected on rdb by catalog placement"; isErr r];
+assert["content rejected on rdb by catalog placement (returned, not signalled)"; isRej[r] and r[`error]~"Table is not available on requested target: content"];
 r:safe[h] (`.api.query; `table`target!(`energy;`hdb));
-assert["hdb query without date is rejected"; isErr r];
+assert["hdb query without date is rejected (returned, not signalled)"; isRej[r] and r[`error] like "HDB queries on 'energy' must include a `date` filter*"];
+r:safe[h] (`.api.qsql; `rdb; "select from content");
+assert["q-SQL on content rejected on rdb by catalog placement"; isRej[r] and r[`error]~"Table is not available on requested target: content"];
+r:safe[h] (`.api.compareWindows; `table`target`dateCol`current`prior`aggs!(`content;`rdb;`date;({D2};{D2});({D1};{D1});(enlist `n)!enlist (`count;`i)));
+assert["compareWindows on content rejected on rdb by catalog placement"; isRej[r] and r[`error]~"Table is not available on requested target: content"];
+r:safe[h] (`.api.query; `table`target`limit!(`energy;`rdb;5));
+assert["unknown .api.query key (limit) is rejected, naming the allowed keys"; isRej[r] and r[`error]~"Unknown param(s): limit; allowed: table target where cols by aggs includeHeavy"];
 r:safe[h] (`.api.qsql; `hdb; "select from energy where date={D1}");
 assert["q-SQL select on hdb"; (98h=type r) and {PER}=count r];
 r:safe[h] (`.api.qsql; `rdb; "delete from energy");
-assert["q-SQL rejects delete"; isErr r];
+assert["q-SQL rejects delete (returned, not signalled)"; isRej[r] and r[`error]~"Only select/exec queries allowed; got head: !"];
 r:safe[h] (`.api.meta; ()!());
 assert["meta lists catalog tables"; (not isErr r) and all `energy`content`vectors in $[99h=type r;key r;$[98h=type r;r`table;r]]];
+assert["meta with (::) is the same inventory (Q3)"; r~safe[h] (`.api.meta; (::))];
 r:safe[h] (`.api.listIndexes; ()!());
 assert["listIndexes advertises hnsw0 on the vector role"; (98h=type r) and (`hnsw0 in r`index) and all `vectors=r`table];
 assert["listIndexes advertises bm25 on the vector role"; (98h=type r) and `bm25 in r`index];
@@ -459,7 +467,9 @@ r:safe[h] (`.api.searchVec; `table`index`vector`n!(`vectors;`cagra0;qv;3));
 -1 "DETAIL cagra0 without gpu -> ",200#.Q.s1 r;
 assert["cagra0 request without a GPU server fails cleanly"; isErr[r] or $[99h=type r; (`success in key r) and not r`success; 0b]];
 r:safe[h] (`.api.searchTokens; `table`tokens`n!(`energy;tokens;3));
-assert["BM25 on a non-vector table is rejected"; isErr r];
+assert["BM25 on a non-vector table is rejected (returned, not signalled)"; isRej[r] and r[`error]~"No BM25 index for requested table"];
+r:safe[h] (`.api.searchVec; `table`index!(`vectors;`hnsw0));
+assert["searchVec without a vector is rejected (returned, not signalled)"; isRej[r] and r[`error]~"Missing required param: vector"];
 w:qrh "select from WORKERS";
 assert["QR has two alive workers"; 2=count select from w where alive];
 vc:{{`vectorCapable in x}} each exec caps from w;
@@ -470,7 +480,7 @@ assert["QR inflight counters idle at zero"; all 0=exec inflight from w];
 i:0; n:0;
 while[(i<50) and 0=n; n:count safe[h] (`.api.query; `table`target!(`energy;`rdb)); if[0=n; system "sleep 0.2"; i+:1]];
 assert["streaming FH -> TP -> RTE -> RDB_N -> GW delivers rows"; 0<n];
-r:safe[h] (`.api.query; `table`target`limit!(`energy;`rdb;5));
+r:safe[h] (`.api.query; `table`target!(`energy;`rdb));
 assert["streamed rows carry non-null time and sym"; (98h=type r) and all not null r`time];
 cnt:qrh "exec count i from QUEUE";
 assert["QR queue empty when idle"; 0=cnt];
@@ -531,9 +541,9 @@ assert["rag.search returns the ingested chunk id as a string"; (99h=type rs) and
 assert["rag.search carries document text and provenance"; (99h=type rs) and any (rs`docs) like "*quarterly inspection*"];
 r:safe[h] (`.api.searchVec; `table`index`vector`n!(`vectors;`hnsw0;qv;1));
 assert["ingested chunk reachable via gateway HNSW after incremental refresh"; (99h=type r) and r[`success] and "e2e-fan-0001"~first (r`result)`vectorID];
-c:safe[h] (`.api.query; `table`target`where!(`content;`hdb;`date`sourceType!(.z.d;`doc)));
+c:safe[h] (`.api.query; `table`target`where!(`content;`hdb;`date`sourceType!(.z.D;`doc)));
 assert["ingested chunk stored as sourceType=doc content with provenance"; (98h=type c) and (1<=count c) and any (c`sourceURI) like "fan.pdf"];
-r:safe[h] (`.api.query; `table`target`where`includeHeavy!(`vectors;`hdb;`date`vectorID!(.z.d;enlist "e2e-fan-0001");1b));
+r:safe[h] (`.api.query; `table`target`where`includeHeavy!(`vectors;`hdb;`date`vectorID!(.z.D;enlist "e2e-fan-0001");1b));
 hasTok:(98h=type r) and (1=count r) and 0<count first r`tokens;
 assert[$[{'1b' if tok_ready else '0b'};"ingested chunk tokenized on write (BM25 bag present)";"ingest degraded to dense-only (tokens empty) as documented"]; $[{'1b' if tok_ready else '0b'};hasTok;not hasTok]];
 tk:"J"$":" vs/: " " vs first read0 `$"{work}/tok_fan.txt";
@@ -583,13 +593,12 @@ hclose h; hclose h0; hclose h1;
 h:hopen {GW}; tph:hopen {TP}; rdbh:hopen {RDB}; r0:hopen {RDB0}; hb:hopen {HDB};
 pre:count rdbh "energy";
 assert["leader RDB holds streamed rows before EOD"; 0<pre];
-today:.z.d;
+today:tph ".u.d";                                  / the TP's day (local clock), not UTC .z.d
 cBefore:count safe[h] (`.api.query; `table`target`where!(`content;`hdb;(enlist `date)!enlist today));
 vBefore:count safe[h] (`.api.query; `table`target`where!(`vectors;`hdb;(enlist `date)!enlist today));
 -1 "DETAIL today's partition before EOD -> ",.Q.s1 key hsym `$"{HDB_DIR}/",string today;
 tph (".u.endofday[]");
 system "sleep 4";
-today:.z.d;
 hp:safe[h] (`.api.query; `table`target`where!(`energy;`hdb;(enlist `date)!enlist today));
 assert["EOD wrote today's trade partition and query workers reloaded it"; (98h=type hp) and pre<=count hp];
 assert["base HDB reloaded today's partition"; 0<count hb ({{select from energy where date=x}}; today)];
@@ -719,11 +728,26 @@ hclose h;
             log('Phase 9: MCP server (started by the mcp component hooks)')
             mcp_port = int(E['MCP_PORT'])
             url = f'http://127.0.0.1:{mcp_port}/mcp'
-            tenv = dict(E, MCP_TEST_URL=url)
+            # PYTHONPATH: the venv's editable .pth points at the checkout it was built in; a private copy
+            # symlinking that venv must run ITS mcp_server (same rule as components/mcp/scripts/mcp.sh)
+            tenv = dict(E, MCP_TEST_URL=url, PYTHONPATH=str(MCP / 'src') + (os.pathsep + E['PYTHONPATH'] if E.get('PYTHONPATH') else ''))
             check('MCP server binds its HTTP port', port_open(mcp_port), 'mcp.sh start did not bind MCP_PORT; see PROCESS_LOG_DIR/MCP_*.log')
             r = run([MCP_PY, 'mcp-tests/test_client.py', 'list'], tenv, cwd=MCP, timeout=120)
-            tools = [ln.strip()[2:] for ln in r.stdout.splitlines() if ln.strip().startswith('- kdbx_')]
-            check('MCP lists all ten kdbx tools', len(tools) == 10, r.stdout[-600:] + r.stderr[-300:])
+            # `list` prints Tools, Prompts and Resources in the same "  - name" shape; only the Tools
+            # section counts (a prompt such as kdbx_table_analysis is not a tool)
+            tools_out = r.stdout.split('Tools (', 1)[-1].split('Prompts (', 1)[0]
+            tools = [ln.strip()[2:] for ln in tools_out.splitlines() if ln.strip().startswith('- kdbx_')]
+            # Capability gating (B13): against a dual-mode gateway the server registers 8 tools, not the 10
+            # modules' worth. kdbx_run_sql_query needs .s.e (never on the GW, which holds no data) and
+            # kdbx_similarity_search needs .ai (REQUIRES_AI_LIBS; the GW has none), so both are absent.
+            # kdbx_sim_search registers kdbx_similarity_search and kdbx_raw_hybrid_search, both absent here (REQUIRES_AI_LIBS);
+            # the gateway tool kdbx_hybrid_search is the only one of that name. Compare names, not a count.
+            expected_tools = {'kdbx_query', 'kdbx_meta', 'kdbx_run_q_sql_query',
+                              'kdbx_search', 'kdbx_search_tokens', 'kdbx_hybrid_search',
+                              'kdbx_search_content', 'kdbx_list_indexes'}
+            check('MCP lists exactly the eight gated kdbx tools', len(tools) == 8 and set(tools) == expected_tools,
+                  f'missing={sorted(expected_tools - set(tools))} unexpected={sorted(set(tools) - expected_tools)} count={len(tools)}\n'
+                  + r.stdout[-600:] + r.stderr[-300:])
             check('MCP lists kdbx://schemas resource', 'kdbx://schemas' in r.stdout, r.stdout[-300:])
             r = run([MCP_PY, 'mcp-tests/test_client.py', 'suite'], tenv, cwd=MCP, timeout=600)
             (OUT / 'mcp-suite.out').write_text(r.stdout + r.stderr)
@@ -789,7 +813,7 @@ asyncio.run(main(sys.argv[1]))
                  'fixed in Tick-X: the client validators parse TOON, so the suite passes under MCP_TOON_OUTPUT=1 where the reference recorded a failure', 'deliberate')
             run([ROOT / 'components/mcp/scripts/mcp.sh', 'restart', '-e', ENV_FILE], timeout=300)   # back to the stack's setting
         else:
-            for name in ('MCP server binds its HTTP port', 'MCP lists all ten kdbx tools', 'MCP lists kdbx://schemas resource',
+            for name in ('MCP server binds its HTTP port', 'MCP lists exactly the eight gated kdbx tools', 'MCP lists kdbx://schemas resource',
                          'MCP canned suite passes (0 failures)', 'MCP kdbx_search_content returns content joined to hits',
                          'MCP kdbx_search_content top record is the cooling record', 'MCP kdbx_search_content resolves catalog roles (table/searchTable)',
                          'MCP kdbx_hybrid_search fuses dense and lexical results (rrf_score)', 'MCP kdbx://schemas reports live placement and roles',

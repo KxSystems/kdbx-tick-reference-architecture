@@ -122,8 +122,9 @@ BAD:(
 .ut.match["the clashes: the exact names, anything under them, in every form — nothing else"; {.tsn.fmt .tsn.clashes BAD}; ".u.i.caller@2; .u.j@4; .u.i@6; .u.j@6; .u.d@8; .u.L.x@10"];
 .ut.match["case matters: .u.L and .u.l are reserved, .u.LL / .u.Lx / .u.qs.L are not"; {.tsn.isReserved each (".u.L";".u.l";".u.LL";".u.Lx";".u.qs.L";".u.i.";".u.j.x.y")}; 1100011b];
 .ut.match["an empty file scans to an empty table"; {count .tsn.scan ()}; 0];
-.ut.match["the pre-fix tp-ext.q (helpers under .u.i) is flagged on every helper it defined"; {exec distinct name from .tsn.clashes ssr[;".u.qs.";".u.i."] each read0 hsym `$absPath "components/query-scaling/src/tp-ext.q"}; (".u.i.allHdbPeers";".u.i.rdbCall";".u.i.caller";".u.i.regRDBCore";".u.i.promote")];
-.ut.true["the scanner sees tp-ext.q's public names and its .u.qs helpers"; {all (".u.RDB_HDBS";".u.rdbHdbs";".u.qs.allHdbPeers";".u.qs.regRDBCore";".u.regRDB";".u.qs.promote";".u.failoverRDB") in exec name from .tsn.scanFile "components/query-scaling/src/tp-ext.q"}];
+.ut.match["the pre-fix tp-ext.q shape (helpers under .u.i) is flagged on every .u.qs helper the file defines today, and on nothing else"; {f:"components/query-scaling/src/tp-ext.q"; qs:exec distinct name from .tsn.scanFile[f] where name like ".u.qs.*"; (asc ssr[;".u.qs.";".u.i."] each qs)~asc exec distinct name from .tsn.clashes ssr[;".u.qs.";".u.i."] each read0 hsym `$absPath f}; 1b];
+.ut.true["... and there are such helpers to flag (the election, the seams, the fenced EOD state)"; {all (".u.qs.elect";".u.qs.settle";".u.qs.rdbCall";".u.qs.caller";".u.qs.eod";".u.qs.epoch") in exec name from .tsn.scanFile "components/query-scaling/src/tp-ext.q"}];
+.ut.true["the scanner sees tp-ext.q's public names and its .u.qs helpers"; {all (".u.RDB_HDBS";".u.rdbHdbs";".u.qs.allHdbPeers";".u.qs.regRDBCore";".u.regRDB";".u.qs.promote";".u.failoverRDB";".u.end";".u.eodAck";".u.rdbReady") in exec name from .tsn.scanFile "components/query-scaling/src/tp-ext.q"}];
 
 .ut.feature "the reserved list is the TP's own (core/src/tick.q, core/src/u.q)";
 .ut.true["tick.q's header documents exactly these seven globals"; {(asc .tsn.headerNames "core/src/tick.q")~asc .tsn.reserved}];
@@ -144,22 +145,25 @@ TPFILES:.tsn.coreUtils[],.tsn.hookExts[];
 {.ut.match["no .u.i .u.j .u.L .u.l .u.d .u.t .u.w (or child) definition in ",x; {[f;d] .tsn.fmt .tsn.clashesIn f}[x]; ""]} each TPFILES;
 
 // ── 2. behaviour: tp-ext.q under the real boot ──────────────────────────
-// Loaded as failover-test.q loads it: main.q and u.q, the core .u.regRDB keyed on CUR instead
-// of .z.w, tp-ext.q, and the two seams stubbed.
+// Loaded as failover-test.q loads it: main.q and u.q, the core .u.regRDB / .u.rdbReady keyed on
+// CUR instead of .z.w, tp-ext.q, and the seams stubbed. Leadership follows readiness (the
+// election), so an RDB "joins" by registering and announcing readiness.
 system"l ",home,"/core/utils/main.q";
 system"l ",home,"/core/src/u.q";
 .u.t:`symbol$();
 CUR:0i;
-.u.regRDB:{[pn;leader] `.u.RDB_CONNECTIONS upsert (CUR; `$$[10h=abs type pn; pn; string pn]; 1b; leader)};
+.u.regRDB:{[pn;spec] s:.u.regSpec spec; `.u.RDB_CONNECTIONS upsert (CUR; `$$[10h=abs type pn; pn; string pn]; 1b; s`leader; s`role; s`priority; 0b)};
+.u.rdbReady:{[pn] if[CUR in key .u.RDB_CONNECTIONS; .u.RDB_CONNECTIONS[CUR;`ready]:1b]};
 system"l ",home,"/components/query-scaling/src/tp-ext.q";
 .u.qs.caller:{[] CUR};
 CALLS:(); LOGS:();
 .u.qs.rdbCall:{[h;msg] CALLS,:enlist (h;msg); `ok};
+.u.qs.subCall:{[hs;msg] `ok};
 .log.warn:{[m] LOGS,:enlist $[10h=type m; m; " " sv {$[10h=type x; x; .Q.s1 x]} each m]};
 .log.error:.log.warn; .log.info:.log.warn; .log.debug:{[m]};
 logged:{[s] any 0<count each LOGS ss\: s};
-reset:{[] delete from `.u.RDB_CONNECTIONS; delete from `.u.RDB_HDBS; CALLS::(); LOGS::()};
-connect:{[h;pn;leader] CUR::h; .u.regRDB[pn;leader]; .u.RDB_CONNECTIONS[h;`leader]};
+reset:{[] delete from `.u.RDB_CONNECTIONS; delete from `.u.RDB_HDBS; .u.qs.eod:`date`saver`started`expired!(0Nd; 0Ni; 0Np; 0b); CALLS::(); LOGS::()};
+connect:{[h;pn;leader] CUR::h; .u.regRDB[pn;leader]; .u.rdbReady[pn]; .u.RDB_CONNECTIONS[h;`leader]};
 alive:{[] select procName, leader from .u.RDB_CONNECTIONS where alive};
 close:{[h] .z.pc h};
 
@@ -182,7 +186,7 @@ loadNsDefs:{[file;ns;names]
  };
 
 .ut.feature "the extension before the boot (what failover-test.q covers)";
-.ut.match["the real .u.ld / .u.tick / .u.endofday load under .u"; {loadNsDefs["core/src/tick.q"; ".u"; `ld`tick`endofday]; type each (.u.ld; .u.tick; .u.endofday)}; 100 100 100h];
+.ut.match["the real .u.ld / .u.tick / .u.endofday load under .u"; {loadNsDefs["core/src/tick.q"; ".u"; `ld`tick`endofday`bootDate]; type each (.u.ld; .u.tick; .u.endofday)}; 100 100 100h];
 .ut.true["registration works on the un-booted TP"; {reset[]; connect[1i;`RDB;1b]}];
 .ut.false["a reserved name is not yet assigned (.u.i is free for an extension to misuse)"; {`i in key `.u}];
 // The F1 shape: a helper placed under .u.i while .u.i is free — exactly what the pre-fix
@@ -198,10 +202,11 @@ loadNsDefs:{[file;ns;names]
 .ut.true["tp-ext.q's helpers survive: every .u.qs.* is still a function"; {all 100h<=type each get each `.u.qs.regRDBCore`.u.qs.rdbCall`.u.qs.caller`.u.qs.promote`.u.qs.allHdbPeers}];
 .ut.true["so do its public names"; {all `RDB_HDBS`rdbHdbs`regRDB`failoverRDB in key `.u}];
 .ut.true["the registration wrapper still works: the first -role leader is leader"; {connect[10i;`RDB;1b]}];
-.ut.false["... a second -role leader is demoted to follower"; {connect[11i;`RDB_0;1b]}];
-.ut.true["... with the warning naming the holder"; {logged["asked to be leader"] and logged["RDB_0"]}];
+.ut.false["... a second -role leader stays a follower (equal priority never preempts)"; {connect[11i;`RDB_0;1b]}];
+.ut.true["... and its request was logged"; {logged["asked to be leader"] and logged["RDB_0"]}];
 .ut.match["... the HDB announcements still land"; {.u.rdbHdbs[`RDB; enlist "localhost"; enlist "5012"]; .u.rdbHdbs[`RDB_0; enlist "localhost"; enlist "5041"]; .u.qs.allHdbPeers[]}; (("localhost";"5012");("localhost";"5041"))];
 .ut.match["... and closing the leader promotes the follower, MAIN_FLAG first then both peers"; {CALLS::(); close 10i; (exec procName from alive[] where leader; (first CALLS) 0; count CALLS)}; (enlist `RDB_0; 11i; 3)];
+.ut.match["the real .u.endofday goes through the fenced .u.end: the RDBs get .u.endAs, the day is pending, the saver is the leader"; {CALLS::(); .u.w[`trade],:enlist (11i;`); d0:.u.d; .u.endofday[]; .u.w[`trade]:(); r:(first CALLS; .u.qs.eod`date; .u.qs.eod`saver); .u.qs.eod[`date]:0Nd; r}; ((11i; (`.u.endAs; .z.D; 1b)); .z.D; 11i)];
 .ut.match["the core close hook still cleans the subscription map .u.init rebuilt"; {.u.w[`trade],:enlist (11i;`); close 11i; (count .u.w`trade; exec procName from alive[] where leader)}; (0; `symbol$())];
 
 .ut.feature "after .u.endofday (reassigns .u.d .u.l .u.i .u.j) the extension still works";

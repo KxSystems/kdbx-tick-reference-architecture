@@ -34,15 +34,20 @@ vec:(enlist `vector)!enlist 1 2 3e;
 
 .ut.feature ".api.validateSearchParams";
 SP:{[sp] V vec,(enlist `searchParams)!enlist sp; LAST[1]`searchParams};
+// a rejection comes back from .api.searchVec as the `error`msg dictionary (never a signal);
+// the texts are plain ASCII (" - allowed:") so they survive the MCP server unchanged
+SPE:{[sp] V vec,(enlist `searchParams)!enlist sp};
 .ut.match["valid keys pass through"; {SP `itopk_size`max_iterations!(256;10)}; `itopk_size`max_iterations!(256;10)];
-.ut.err["an unknown key names the allowed set"; {SP (enlist `topk)!enlist 10}; "Unknown searchParams key(s): topk — allowed: max_queries itopk_size*"];
-.ut.err["every unknown key is listed"; {SP `topk`foo!(10;1)}; "Unknown searchParams key(s): topk foo — allowed: *"];
+.ut.errDict["an unknown key names the allowed set"; {SPE (enlist `topk)!enlist 10}; "Unknown searchParams key(s): topk - allowed: max_queries itopk_size*"];
+.ut.errDict["every unknown key is listed"; {SPE `topk`foo!(10;1)}; "Unknown searchParams key(s): topk foo - allowed: *"];
+.ut.match["(and nothing was dispatched)"; {SPE `topk`foo!(10;1); LAST}; ()];
 .ut.match["string keys (JSON clients) are normalised to symbols"; {key SP (enlist "itopk_size")!enlist 256}; enlist `itopk_size];
 .ut.match["algo as a symbol"; {(SP (enlist `algo)!enlist `MULTI_CTA)`algo}; `MULTI_CTA];
 .ut.match["algo as a string is normalised"; {(SP (enlist `algo)!enlist "MULTI_KERNEL")`algo}; `MULTI_KERNEL];
-.ut.err["an invalid algo"; {SP (enlist `algo)!enlist `FAST}; "Invalid searchParams`algo — allowed: SINGLE_CTA MULTI_CTA MULTI_KERNEL AUTO"];
+.ut.errDict["an invalid algo"; {SPE (enlist `algo)!enlist `FAST}; "Invalid searchParams`algo - allowed: SINGLE_CTA MULTI_CTA MULTI_KERNEL AUTO"];
 .ut.match["hashmap_mode as a string is normalised"; {(SP (enlist `hashmap_mode)!enlist "SMALL")`hashmap_mode}; `SMALL];
-.ut.err["an invalid hashmap_mode"; {SP (enlist `hashmap_mode)!enlist `BIG}; "Invalid searchParams`hashmap_mode — allowed: HASH SMALL AUTO_HASH"];
+.ut.errDict["an invalid hashmap_mode"; {SPE (enlist `hashmap_mode)!enlist `BIG}; "Invalid searchParams`hashmap_mode - allowed: HASH SMALL AUTO_HASH"];
+.ut.err["the validator itself still signals when called directly (helpers signal; the entry point's guard returns it)"; {.api.validateSearchParams (enlist `searchParams)!enlist (enlist `algo)!enlist `FAST}; "Invalid searchParams`algo - allowed: *"];
 .ut.match["the validator is also callable directly"; {(.api.validateSearchParams (enlist `searchParams)!enlist (enlist `algo)!enlist "AUTO")[`searchParams;`algo]}; `AUTO];
 
 .ut.feature "hdb-gpu-ext.q env helpers";
@@ -51,12 +56,23 @@ setenv[`UT_GPU_J; ""]; setenv[`UT_GPU_S; ""]; setenv[`UT_GPU_F; ""]; setenv[`UT_
 .ut.match["envJ unset -> default; set -> long"; {r:.hdb.cuvs.i.envJ[`UT_GPU_J; 7]; setenv[`UT_GPU_J; "42"]; (r; .hdb.cuvs.i.envJ[`UT_GPU_J; 7])}; 7 42];
 .ut.match["envS unset -> default; set -> symbol"; {r:.hdb.cuvs.i.envS[`UT_GPU_S; `cagra0]; setenv[`UT_GPU_S; "gpu0"]; (r; .hdb.cuvs.i.envS[`UT_GPU_S; `cagra0])}; `cagra0`gpu0];
 .ut.match["envF unset -> default; set -> float"; {r:.hdb.cuvs.i.envF[`UT_GPU_F; 0.5]; setenv[`UT_GPU_F; "0.25"]; (r; .hdb.cuvs.i.envF[`UT_GPU_F; 0.5])}; 0.5 0.25];
-.ut.match["envB unset -> default"; {.hdb.cuvs.i.envB[`UT_GPU_B; 1b]}; 1b];
-// G2 (see the report): envB compares the char ATOM "1" to getenv's char VECTOR with ~, the
-// atom-vs-vector trap this file's own CUVS_ENABLE comment warns about — so an env value of "1"
-// reads as 0b and CUVS_SEARCH_PERSISTENT can never be switched on through the environment.
-.ut.skip["envB: CUVS_SEARCH_PERSISTENT=1 -> 1b"; "runtime bug G2 (reports/2026-10-30-contract-unit.md): .hdb.cuvs.i.envB uses \"1\"~v (atom vs vector), always 0b when set"];
-.ut.match["(G2 repro) envB with the value 1 returns 0b"; {setenv[`UT_GPU_B; enlist "1"]; .hdb.cuvs.i.envB[`UT_GPU_B; 1b]}; 0b];
+.ut.match["envB unset -> default (1b)"; {.hdb.cuvs.i.envB[`UT_GPU_B; 1b]}; 1b];
+.ut.match["envB unset -> default (0b)"; {.hdb.cuvs.i.envB[`UT_GPU_B; 0b]}; 0b];
+.ut.match["envB never-set variable -> default"; {.hdb.cuvs.i.envB[`UT_GPU_B_NEVER_SET; 1b]}; 1b];
+// G2 (fixed): envB used to compare the char ATOM "1" to getenv's char VECTOR with ~ (always 0b for
+// a set value), so CUVS_SEARCH_PERSISTENT=1 could never be switched on; it now parses like the
+// CUVS_ENABLE gate. The value is set with enlist: setenv takes a char vector.
+.ut.match["envB: CUVS_SEARCH_PERSISTENT=1 -> 1b (G2)"; {setenv[`UT_GPU_B; enlist "1"]; .hdb.cuvs.i.envB[`UT_GPU_B; 0b]}; 1b];
+.ut.match["envB: the value 1 is 1b whatever the default"; {setenv[`UT_GPU_B; enlist "1"]; .hdb.cuvs.i.envB[`UT_GPU_B; 1b]}; 1b];
+.ut.match["envB: the value 0 -> 0b (default 1b)"; {setenv[`UT_GPU_B; enlist "0"]; .hdb.cuvs.i.envB[`UT_GPU_B; 1b]}; 0b];
+.ut.match["envB: the value 0 -> 0b (default 0b)"; {setenv[`UT_GPU_B; enlist "0"]; .hdb.cuvs.i.envB[`UT_GPU_B; 0b]}; 0b];
+.ut.match["envB: empty -> default, either way"; {setenv[`UT_GPU_B; ""]; (.hdb.cuvs.i.envB[`UT_GPU_B; 1b]; .hdb.cuvs.i.envB[`UT_GPU_B; 0b])}; 10b];
+.ut.match["envB: a CRLF value (WSL .env) still enables, as the CUVS_ENABLE gate does"; {setenv[`UT_GPU_B; "1\r"]; .hdb.cuvs.i.envB[`UT_GPU_B; 0b]}; 1b];
+.ut.match["envB: true/yes/2 do not enable (exactly 1, as documented for CUVS_ENABLE)"; {{setenv[`UT_GPU_B; x]; .hdb.cuvs.i.envB[`UT_GPU_B; 1b]} each ("true"; "yes"; enlist "2")}; 000b];
+.ut.match["the old \"1\"~getenv idiom is provably 0b for a set value (the trap, documented)"; {setenv[`UT_GPU_B; enlist "1"]; "1"~getenv`UT_GPU_B}; 0b];
+// (`like` with text between two `*` is nyi over a list of strings, so locate the row with ss)
+.ut.true["the search-spec row for CUVS_SEARCH_PERSISTENT reads through envB with default 0b"; {ls:read0 hsym `$.ut.home,"/components/gpu/src/hdb-gpu-ext.q"; l:first ls where 0<count each ls ss\: "`CUVS_SEARCH_PERSISTENT;"; (0<count l ss "(`persistent;") and (0<count l ss ".hdb.cuvs.i.envB;") and 0<count l ss "0b);"}];
+setenv[`UT_GPU_B; ""];
 .ut.match["fsize of a missing file is 0"; {.hdb.cuvs.i.fsize .ut.tmpdir[],"/nope"}; 0];
 .ut.match["fsize of a file is its byte count"; {f:.ut.tmpdir[],"/f"; (hsym `$f) 0: enlist "12345"; .hdb.cuvs.i.fsize f}; 6];
 
@@ -70,7 +86,7 @@ setenv[`UT_GPU_J; ""]; setenv[`UT_GPU_S; ""]; setenv[`UT_GPU_F; ""]; setenv[`UT_
 .ut.match["a caller override replaces the default"; {(.hdb.cuvs.i.searchParams[10; (enlist `algo)!enlist `MULTI_CTA])`algo}; `MULTI_CTA];
 
 .ut.feature "hdb-gpu-ext.q corpus helpers (q paths only)";
-.ut.loadDefs["components/gpu/src/hdb-gpu-ext.q"; `.hdb.cuvs.i.collapse`.hdb.cuvs.normalize];
+.ut.loadDefs["components/gpu/src/hdb-gpu-ext.q"; `.hdb.cuvs.i.collapse`.hdb.cuvs.normalize`.hdb.cuvs.i.normalizeQ];
 corpus:([] vector:(1 0e;0 1e;1 0e;1 1e;0 1e); vectorID:("a";"b";"c";"d";"e"); date:2026.01.01 2026.01.01 2026.01.02 2026.01.02 2026.01.03);
 .ut.match["collapse: one row per distinct vector, in first-seen order"; {(.hdb.cuvs.i.collapse corpus)`vectorID}; ("a";"b";"d")];
 .ut.match["collapse: canonical date is the first occurrence's"; {(.hdb.cuvs.i.collapse corpus)`date}; 2026.01.01 2026.01.01 2026.01.02];
@@ -80,10 +96,22 @@ corpus:([] vector:(1 0e;0 1e;1 0e;1 1e;0 1e); vectorID:("a";"b";"c";"d";"e"); da
 .ut.match["collapse: the vectors are kept as given"; {(.hdb.cuvs.i.collapse corpus)`vector}; (1 0e;0 1e;1 1e)];
 .ut.match["collapse: an empty corpus is returned as is"; {.hdb.cuvs.i.collapse 0#corpus}; 0#corpus];
 .ut.match["collapse: no duplicates -> same rows"; {count .hdb.cuvs.i.collapse select from corpus where vectorID in ("a";"b";"d")}; 3];
-// G3 (see the report): .hdb.cuvs.normalize is @[{.cuvs.cagra.normalize x}; m; {[x] "e"$x%'sqrt ...}]
-// — the trap handler receives the ERROR TEXT, not m, so without kx.cuvs the q fallback runs on
-// a string and signals 'type; the intended CPU path never executes.
-.ut.skip["normalize (q fallback, no kx.cuvs): rows become unit vectors and stay real"; "runtime bug G3 (reports/2026-10-30-contract-unit.md): the fallback lambda is applied to the error string, not the matrix"];
-.ut.err["(G3 repro) .hdb.cuvs.normalize without kx.cuvs signals type"; {.hdb.cuvs.normalize (3 4e;0 2e)}; "type"];
-.ut.match["(G3) the fallback formula itself is right when given the matrix"; {r:{"e"$x%'sqrt sum each x*x} (3 4e;0 2e); (type each r; sum each r*r)}; (8 8h; 1 1e)];
+// G3 (fixed): .hdb.cuvs.normalize used to trap the module call with the q fallback as the handler,
+// so the fallback received the ERROR TEXT, not m, and signalled 'type. It now resolves
+// .cuvs.cagra.normalize under a trap and calls it only when that is a function; otherwise the q
+// fallback .hdb.cuvs.i.normalizeQ computes the normalisation. kx.cuvs is absent in this child.
+.ut.true["no kx.cuvs in this process (the fallback path is what runs below)"; {(::)~@[{.cuvs.cagra.normalize}; ::; {[e] (::)}]}];
+.ut.match["normalize (q fallback): known rows become unit vectors and stay real (G3)"; {r:.hdb.cuvs.normalize (3 4e;0 2e); (r; type each r)}; ((0.6 0.8e; 0 1e); 8 8h)];
+.ut.match["normalize (q fallback): row norms are 1"; {sum each r*r:.hdb.cuvs.normalize (3 4e;0 2e)}; 1 1e];
+.ut.match["normalize (q fallback): one row (the search path's enlist vec)"; {.hdb.cuvs.normalize enlist 3 4e}; enlist 0.6 0.8e];
+.ut.match["normalize (q fallback): no rows -> an empty real list, no signal"; {r:.hdb.cuvs.normalize (); (count r; type r)}; (0; 8h)];
+.ut.match["normalize (q fallback): a zero row is defined (null components, as .cuvs.cagra.normalize returns), no divide-by-zero signal"; {r:.hdb.cuvs.normalize (0 0e; 3 4e); (all null r 0; r 1; type each r)}; (1b; 0.6 0.8e; 8 8h)];
+.ut.match["normalize (q fallback): float and long input come back real and unit"; {(.hdb.cuvs.normalize (3 4f; 0 2f); .hdb.cuvs.normalize (3 4; 0 2))}; ((0.6 0.8e; 0 1e); (0.6 0.8e; 0 1e))];
+.ut.match["normalize (q fallback): an already-unit row is unchanged"; {.hdb.cuvs.normalize enlist 0 1e}; enlist 0 1e];
+.ut.match["the fallback formula on its own agrees"; {.hdb.cuvs.i.normalizeQ (3 4e;0 2e)}; (0.6 0.8e; 0 1e)];
+// With the module present (stubbed here) the module function receives m itself and its result is
+// returned unchanged — the real cuVS path is the same call as before the fix
+.ut.match["normalize with a resident .cuvs.cagra.normalize: it receives m and its result is returned as is"; {.cuvs.cagra.normalize:{[m] NORM_ARG::m; `stubbed}; r:.hdb.cuvs.normalize (3 4e;0 2e); (r; NORM_ARG)}; (`stubbed; (3 4e;0 2e))];
+.ut.err["normalize with a resident module that fails: the module's own error surfaces (not hidden by the fallback)"; {.cuvs.cagra.normalize:{[m] '"cuvs boom"}; .hdb.cuvs.normalize (3 4e;0 2e)}; "cuvs boom"];
+.ut.match["after the stub is removed the q fallback is back"; {delete normalize from `.cuvs.cagra; .hdb.cuvs.normalize (3 4e;0 2e)}; (0.6 0.8e; 0 1e)];
 .ut.skip["CAGRA build / load / search, GPU status, persistence"; "needs kx.cuvs + kx.gpu and a GPU: covered by the gpu component's e2e suite and scripts/hooks.sh verify"];

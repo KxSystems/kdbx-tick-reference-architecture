@@ -14,8 +14,12 @@ if[not `api in key `; .ra.fatal["dual-mode gw-ext.q needs the query-api componen
 .api.searchParamMode:$[0=count m:getenv`SEARCH_PARAM_MODE; `permissive; `$m];
 if[not .api.searchParamMode in `permissive`strict;
     .ra.fatal["SEARCH_PARAM_MODE must be permissive or strict, got: ",string .api.searchParamMode]];
+// Error contract: as every .api entry point, the search entry points below return
+// `error`msg!(text;"") for a validation failure and never signal to the client — each is a
+// trampoline through query-api's .api.i.guard around a signalling body (api.q).
 // @desc Search configuration for clients/MCP: the parameter mode and the defaults it applies
-.api.searchConfig:{[params]
+.api.searchConfig:{[params] .api.i.guard[.api.i.searchConfig; enlist params]};
+.api.i.searchConfig:{[params]
     `mode`defaultTable`defaultIndex`requiredVec`requiredTokens!(.api.searchParamMode;
         $[`permissive=.api.searchParamMode; .dm.vectors; `];
         $[`permissive=.api.searchParamMode; `hnsw0; `];
@@ -34,7 +38,8 @@ if[not .api.searchParamMode in `permissive`strict;
 // index name to its designated workers
 .api.searchTargetFor:{[params] `searchVec};
 // Backend-specific search parameters (`searchParams): the default accepts any dict; a backend
-// component (gpu) replaces this with its key/enum checks. Must return the params or signal.
+// component (gpu) replaces this with its key/enum checks. Must return the params or signal (the
+// entry point's guard returns the signal to the client as the `error`msg dictionary).
 .api.validateSearchParams:{[params] params};
 
 // Shared validation of the optional post-search where filter against a result schema
@@ -70,8 +75,10 @@ if[not .api.searchParamMode in `permissive`strict;
 // @desc Dense vector search. params: `vector (real/float list, required), `table (default the
 // vectors role) and `index (default `hnsw0) — both required under SEARCH_PARAM_MODE=strict, `database, `n, `where (vectorID/date/distance),
 // `n_overfetch, `includeVector, `includeDuplicates, `searchParams (backend-specific, see
-// .api.validateSearchParams), `query (logged). Returns the .aiu envelope `success`result`error.
-.api.searchVec:{[params]
+// .api.validateSearchParams), `query (logged). Returns the .aiu envelope `success`result`error,
+// or `error`msg!(text;"") for a validation failure.
+.api.searchVec:{[params] .api.i.guard[.api.i.searchVec; enlist params]};
+.api.i.searchVec:{[params]
     if[not 99h=type params; '"params must be a dict"];
     if[not `vector in key params; '"Missing required param: vector"];
     if[not type[params`vector] in 8 9h; '"vector must be a real or float list"];
@@ -93,8 +100,10 @@ if[not .api.searchParamMode in `permissive`strict;
  };
 
 // @desc Sparse (BM25) search. params: `tokens (`long$id -> `long$count, required), `table
-// (the vectors role; required under SEARCH_PARAM_MODE=strict), `n, `where (vectorID/date/score), `n_overfetch, `query. Returns a table.
-.api.searchTokens:{[params]
+// (the vectors role; required under SEARCH_PARAM_MODE=strict), `n, `where (vectorID/date/score), `n_overfetch, `query. Returns a table,
+// or `error`msg!(text;"") for a validation failure.
+.api.searchTokens:{[params] .api.i.guard[.api.i.searchTokens; enlist params]};
+.api.i.searchTokens:{[params]
     if[not 99h=type params; '"params must be a dict"];
     if[not `tokens in key params; '"Missing required param: tokens"];
     if[not 99h=type params`tokens; '"tokens must be a dict (`long$tokenID->`long$count)"];
@@ -107,7 +116,8 @@ if[not .api.searchParamMode in `permissive`strict;
  };
 
 // @desc Indexes advertised by the answering HDB: (table; index; kind; column; dims; metric)
-.api.listIndexes:{[params]
+.api.listIndexes:{[params] .api.i.guard[.api.i.listIndexes; enlist params]};
+.api.i.listIndexes:{[params]
     if[not ((::)~params) or 99h=type params; '"params must be a dict or (::)"];
     .kxgw.query[`hdb; ({[x] .hdb.indexList[]}; ::)]
  };

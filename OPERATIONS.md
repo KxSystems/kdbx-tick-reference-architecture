@@ -126,10 +126,32 @@ h (`.kxgw.query; `all; "count energy")         / one count per tier
 
 The sample feed publishes its first rows one `FH_TIMER` after the FH starts, so the first
 `rdb` count may be 0. With query-api attached, `.api.qsql[`rdb;"select count i by sym from
-energy"]`; with dual-mode, `.api.listIndexes[]` and `.api.searchVec`; with doc-ingest,
+energy"]` (an `.api.*` call never signals: a rejected query comes back as
+`` `error`msg!("Only select/exec queries allowed; got head: !";"") ``, a table the catalog does
+not place on the target as `` `error`msg!("Table is not available on requested target: x";"") ``,
+and a tier failure as `` `error`msg!("RDB query failed";"type") `` — check for the `` `error ``
+key); with dual-mode, `.api.listIndexes[]` and `.api.searchVec`; with doc-ingest,
 `(hopen `::5020) (`.rag.ping;`)` answers `` `pong ``; with mcp, `curl localhost:8000/health`
 answers `ok`. REST: `curl "localhost:5013/energy/meta"` on the core GW, or port 5019 when
 query-scaling is attached (the GW's own REST listener is then off).
+
+REST errors never come back as a 200. Both servers (the core GW's listener and the
+query-scaling adapters) map the gateway's `` `error`msg `` dictionary and a handler's own
+rejection through `core/utils/rest.q` to one JSON body, `{"code","text","details"}`, with the
+class tag at the start of `details`:
+
+| What went wrong | HTTP | `text` | `details` starts with |
+| --- | --- | --- | --- |
+| validation: unknown target or tier (`/energy/idb` without intraday-writedown), unknown table or column, a malformed typed parameter (`?d=notadate`, `?t1=garbage`), a missing required parameter | 400 | `bad_request` (kx.rest's own `missing` for an absent required parameter) | `BAD_REQUEST:` |
+| no live connection for the tier, router or gateway not connected, no workers | 503 | `service_unavailable` | `UNAVAIL:` |
+| queue full (query-scaling backpressure) | 503 | `busy` | `BUSY:` |
+| request or database timeout | 504 | `gateway_timeout` | `TIMEOUT:` |
+| the query failed on the tier (`HDB query failed: nosuchtable`) | 500 | `query_failed` | `QUERY:` |
+| the client went away mid-request | 500 | `cancelled` | `CANCEL:` |
+
+An `all` result in which every tier failed takes the common class (or 500 when they differ);
+one in which only some tiers failed is a 200 whose JSON carries the error dictionary in the
+failed tier's slot, so the rows that did come back are not lost. Unknown paths are 404.
 
 ### 5. Restart one process, stop everything
 
@@ -142,38 +164,77 @@ pgrep -fl -- '-procName'                                   # nothing left
 `restart.sh` and `scale.sh` take their options in any position (`restart.sh -e E RDB` works).
 A relative `-e` is resolved against the directory you run the script from, in every script.
 
-After restarting a database process (RDB, HDB, IDB, CHAINED_RDB) the GW reconnects on its next
-timer tick (60 s); `h ".kxgw.reconnect[]"` does it at once. Until then that tier answers
-`` `error`msg!("No available RDB";"") `` inside the `all` dictionary. Query-scaling workers
-and the MCP server reconnect on their own. Shutdown kills only q processes launched from this
+After restarting a database process (RDB, HDB, IDB, CHAINED_RDB) the GW reconnects on its own
+within `GW_RECONNECT_MS` (default 5000 ms, floor 250): when a tier's handle drops it lowers its
+timer to that cadence and restores the 60 s housekeeping period once every tier answers again;
+`h ".kxgw.reconnect[]"` still does it at once. Until then that tier answers
+`` `error`msg!("No available RDB";"") `` inside the `all` dictionary (over REST: 503 for a
+single-tier route, 200 with the error slot for an `all` result). Query-scaling workers and the
+MCP server reconnect on their own. Shutdown kills only q processes launched from this
 checkout by this user whose `-procName` and configured port match the recorded topology, stops
 the MCP server, and leaves a watchdog pause flag that the next `startup.sh` clears.
 
 After `restart.sh TP` the RDB, RTE and FH reconnect on their own. The RDB and RTE lower their
 housekeeping timer to `TP_RECONNECT_MS` (default 2000 ms, floor 250) while the tickerplant is
 unreachable and restore it on reconnect, so both are resubscribed within a few seconds; the RDB
-replays the day's log on reconnect and comes back complete. The RTE does not replay: raw rows
-the TP received while the RTE was disconnected are never enriched, so the final tables
-(`energy` from `energyRaw`, `weatherHeatIndex` from `weather`) miss them for good while the raw
-tables in the TP log are complete. Keep TP restarts to quiet periods. After one, compare
-`count energyRaw` in the TP log with `count energy` on the RDB and re-enrich from the log if the
-difference matters. The fix is the subscriber helper's replay mode
-(`reports/2026-11-04-subscriber-helper-spec.md`), not built yet.
+replays the day's log on reconnect and comes back complete. The restarted TP resumes the day it
+was on: it takes its date from the newest `<TPLOG_NAME><yyyy.mm.dd>` log in `TPLOG_DIR` when that
+log is dated today or later (a forced `.u.endofday[]` leaves the TP a day ahead of the calendar),
+otherwise today. It never reopens a day the RDB has already saved. To return a TP to the
+calendar date after a forced end of day, stop it and move the later-dated log out of `TPLOG_DIR`
+before restarting. The RTE runs on the shared subscriber helper (`core/utils/sub.q`, core
+1.4.0) with replay `none`: it is stateless and republishes what it enriches, so replaying the
+day's log would publish every enriched row a second time. Raw rows the TP received while the
+RTE was disconnected are therefore never enriched, and the final tables (`energy` from
+`energyRaw`, `weatherHeatIndex` from `weather`) miss them for good while the raw tables in the
+TP log are complete. Keep TP restarts to quiet periods. After one, compare `count energyRaw` in
+the TP log with `count energy` on the RDB and re-enrich from the log if the difference matters.
+Closing the gap needs a replay from the message index at disconnect, a follow-up of the helper.
+`.sub.status[]` on the RTE (and on any process built on the helper) shows the subscription's
+state, handle, replay status and reconnect count; the `sub_*` metrics carry the same figures.
 
-Under query-scaling `restart.sh RDB` does not hand end of day back to the core RDB. The TP's
-registry is authoritative: when the leader's connection dropped the TP promoted a follower and
-gave it every announced HDB reload list, and the returning `-role leader` RDB rejoins as a
-follower. There is always exactly one leader; the next end of day is saved once and reloads the
-core HDB and every worker HDB. Which follower is promoted is whichever connected to the TP first
-(RDB_0 and RDB_1 start together, so either). A failed save on any RDB logs
-`END OF DAY SAVE FAILED`, keeps the rows in memory, and sets `.rdb.eodFailed` (metric
-`rdb_eod_failed`); fix the cause and run `.u.end[date]` on that RDB.
+Under query-scaling the TP elects the RDB that owns end of day by priority among the RDBs
+that have replayed: the core RDB at 0, replicas at 100, component roles never (null) unless
+they set one (the intraday-writedown RDB sets 0). Within a class the order is by name (`RDB_0`
+before `RDB_1`, then `RDB_9` before `RDB_10`). When the leader's connection drops the TP promotes
+the next in order and gives it every announced HDB reload list; when a higher-priority RDB
+returns and replays (`restart.sh RDB`) it reclaims the role (the replica is demoted first), and
+`restart.sh TP` re-derives the same leader because the priorities are static configuration.
+There is always exactly one leader when any eligible RDB is up; the next end of day is saved
+once and reloads the core HDB and every worker HDB. To pin the order, set `RDB_EOD_PRIORITY`
+(every RDB of the stack, so the order is then by name), `RDB_EOD_PRIORITY_<procName>` (one
+process, e.g. `RDB_EOD_PRIORITY_RDB_1=5`) or `-eodPriority n` on the q line; a null or
+non-numeric value means ineligible. The TP log has one line per change
+(`Leader RDB: old -> new (priority p) epoch n reason register|ready|close|saveFailed`) and
+`tp_leader_epoch` counts them; `No eligible RDB` means `tp_leader_present` 0 — an error when a sitting
+leader was just lost (reason `close` / `saveFailed`), a warning during start-up (reason `register` / `ready`:
+the RDBs have registered but none has replayed yet).
+
+End of day under query-scaling is fenced. The TP tells each RDB whether it saves
+(`.u.endAs[date;isLeader]`); the leader saves and confirms (`.u.eodAck`), and every other RDB
+holds the closing day in memory (`.rdb.held`, metrics `rdb_eod_held_days` / `rdb_eod_held_rows`)
+until the TP relays the confirmation (`.u.eodConfirmed`). New rows keep flowing into the
+emptied live tables, so a hold never blocks the next day. If the leader's save fails
+(`END OF DAY SAVE FAILED`, `rdb_eod_failed`, the leftover rows held under the date) or the
+leader dies before confirming, the TP promotes the next eligible RDB and tells it to save the
+day from its held rows; the intraday-writedown RDB can also save a day it was down for from
+that day's staged int-partitions. A save that is merely slow is never reissued. After
+`RDB_EOD_ACK_TIMEOUT_MS` (default 300000) an unconfirmed day is an error on the TP
+(`tp_eod_unconfirmed`) and on every holder (`rdb_eod_unconfirmed`), and the holders keep the
+rows: check the partition under `HDB_DIR`, then either `.u.qs.resolveEod[date]` on the TP (every
+RDB releases the day) or `.u.endAs[date;1b]` on one holder (it saves and confirms). A TP
+restarted during a save loses the pending state; the leader re-sends its confirmation when it
+reconnects, and a holder whose confirmation never arrives reports it after the timeout.
+Without query-scaling nothing is fenced: the core TP sends plain `.u.end`, the leader saves,
+every other RDB clears at once, and a failed save keeps the rows in the live tables — fix the
+cause and run `.u.end[date]` on that RDB.
 
 `restart.sh MCP` returns once `/health` answers again (up to 180 s on a first start while the
 venv syncs and the model loads); `NOT READY` is exit 1 from the hook. `mcp.sh stop|status` act
 on this stack's server only: the pid in `$PROCESS_LOG_DIR/MCP.pid`, else the process listening
-on this stack's `MCP_PORT` when it is this checkout's server binary. `mcp.sh` with no action
-defaults to `start`.
+on this stack's `MCP_PORT` when it is this checkout's server binary. `mcp.sh` needs an action
+(`start|stop|restart|status`); with none, or an unknown one, it prints the usage and exits 1 rather
+than starting the server.
 
 ## Components: processes, ports, settings
 
@@ -182,7 +243,7 @@ combination can run on one host with no port changes.
 
 | Component | Processes it adds | Ports (variable) | Settings most often changed | What to check after startup |
 | --- | --- | --- | --- | --- |
-| core | TP, RDB, HDB, FH, RTE, GW | 5010 TP (`TICK_PORT`), 5011 RDB, 5012 HDB, 5013 GW q-IPC + REST (`GW_PORT`), 5014 FH, 5016 RTE | `HDB_DIR TPLOG_DIR PROCESS_LOG_DIR FH_TIMER LOG_LEVEL QUERY_TIMEOUT`; `TP_RECONNECT_MS` (default 2000: RDB/RTE reconnect cadence while the TP is down; the housekeeping period is lowered to it and restored on reconnect, floor 250) | `monitor.sh status` 6/6 OK; `.kxgw.query[`all;"count energy"]` |
+| core | TP, RDB, HDB, FH, RTE, GW | 5010 TP (`TICK_PORT`), 5011 RDB, 5012 HDB, 5013 GW q-IPC + REST (`GW_PORT`), 5014 FH, 5016 RTE | `HDB_DIR TPLOG_DIR PROCESS_LOG_DIR FH_TIMER LOG_LEVEL QUERY_TIMEOUT`; `TP_RECONNECT_MS` (default 2000: RDB/RTE reconnect cadence while the TP is down; the housekeeping period is lowered to it and restored on reconnect, floor 250); `GW_RECONNECT_MS` (default 5000: the GW's cadence while a tier is down, same scheme); `RDB_EOD_PRIORITY` / `RDB_EOD_PRIORITY_<procName>` (end-of-day election order under query-scaling, lower wins; default by role), `RDB_EOD_ACK_TIMEOUT_MS` (default 300000: how long an unconfirmed fenced end of day waits quietly) | `monitor.sh status` 6/6 OK; `.kxgw.query[`all;"count energy"]` |
 | intraday-writedown | IDB (before the core RDB), CHAINED_RDB; the core RDB runs `-role writedown` | 5015 IDB (`IDB_PORT`), 5017 CHAINED_RDB (`CHAINED_RDB_PORT`); the GW's `rdb` tier points at 5017 | `IDB_DIR FLUSH_INTV_MIN` (default 5 min) | `.kxgw.tiers[]` is `` `rdb`hdb`idb ``; after the first flush `IDB_DIR/today/<i>/` and `IDB_DIR/.watermark` exist |
 | query-scaling | QR (before the core), per worker i: RDB_i, HDB_i, QP_i; REST_GW_j adapters | 5018 QR (`QR_PORT`), 5019 REST adapters (`REST_PORT`, shared), workers from 5040 (`PARALLEL_PORT_RANGE_START`): RDB_i = base+3i, HDB_i = +1, QP_i = +2 | `-m N` workers, `REST_GW_COUNT`, `REQ_TIMEOUT`, `MAX_QUEUE_DEPTH` | "Waiting for N worker(s) ... ready."; `scale.sh status -e`; REST on 5019 (the GW's REST is off); `(hopen `::5018) "select from WORKERS"` all `alive` |
 | query-api | none (extends the GW) | — | — | `h ".api.tables[]"`; `.api.qsql[`rdb;"exec .q.system from energy"]` is rejected |
@@ -214,7 +275,7 @@ wall-clock from `startup.sh` to "Stack started" on a laptop.
 | `gpu` (macOS, no kx.cuvs, `RA_SKIP_MODULE_CHECK=1`) | 6 | 3 s | starts; reports `kx.cuvs unavailable — cagra0 not served`; `cuvsCapable` false; `cagra0` request returns a clear error while `hnsw0` serves | HDB |
 | `mcp` | 6 + server | 6 s | `/health` `ok`, `/ready`; tool list (structured tools only); `kdbx_query` call; `mcp.sh status`; server stopped by `shutdown.sh` | MCP |
 | `all -m 2` | 17 + server | 15 s | every readiness line; `all` keyed `rdb`hdb`idb` through the router; `.api.searchVec`; `searchVecGpu` rejected with "No QP workers available" (no GPU); `.rag.ping`; `/ready`; REST 5019 | CHAINED_RDB, QP_0 |
-| `intraday-writedown,query-scaling -m 2` | 16 | 4 s | `all` keyed `rdb`hdb`idb` through the workers; REST `/energy/idb`; see the caveat below | RDB_1, IDB |
+| `intraday-writedown,query-scaling -m 2` | 16 | 4 s | `all` keyed `rdb`hdb`idb` through the workers; REST `/energy/idb`; the replicas shed on the watermark (ineligible for end of day), so `all` counts every row once — `components/query-scaling/tests/run_composition_e2e.py` asserts it | RDB_1, IDB |
 
 On a host without `kx.cuvs` and `kx.gpu` the `gpu` and `all` rows need `RA_SKIP_MODULE_CHECK=1`
 (the 2026-11-04 bug hunt reran both that way). On the Linux L4 host with both modules installed
@@ -231,12 +292,17 @@ strict, 87 scaled, doc-ingest 69 and 71 scaled; mcp 73 and 79 with dual-mode
 
 ### Known limits
 
-- **`intraday-writedown` + `query-scaling`: `all` double counts after the first flush.** The
-  worker replicas (RDB_i) are followers that keep the whole day; only the CHAINED_RDB sheds
-  flushed rows. A query through the router therefore sees the flushed rows on both `rdb`
-  (RDB_i) and `idb`. Measured with `FLUSH_INTV_MIN=1`: CHAINED_RDB 68 rows, RDB_0 69, IDB 1,
-  `all` → `` `rdb`hdb`idb!69 0 1 ``. Query one tier at a time in this composition, or do not
-  attach both, until replicas shed on the watermark (ARCHITECTURE.md §7).
+- **`intraday-writedown` + `query-scaling`: the writedown RDB is the only saver.** The worker
+  replicas (RDB_i) run `rdb-chained.q` like the CHAINED_RDB: they shed on the flush watermark
+  (so `all` through the router counts every row once, the earlier double count is gone) and
+  register ineligible for end of day. While the writedown RDB is down nobody leads
+  (`tp_leader_present` 0), nothing is flushed, and the query RDBs grow from the last watermark;
+  an end of day in that window is held by every RDB and stays pending (`tp_eod_pending`) until
+  the writedown RDB returns, when the TP re-issues it and the writedown RDB saves the day
+  complete from its staged int-partitions and the day's TP log (`.rdb.eodPast`). Only a
+  missing or unreadable TP log for that day loses its un-flushed tail (at most
+  `FLUSH_INTV_MIN`, said in the RDB log). A pinned `RDB_EOD_PRIORITY` on a replica is warned
+  about and its save refused: a shedding RDB cannot write a whole day.
 - **`gpu` without `kx.cuvs` and `kx.gpu`** (macOS, any host without the modules): `startup.sh`
   refuses `-c gpu` and `-c all` before anything starts, naming the module and the module roots
   it searched. `RA_SKIP_MODULE_CHECK=1` starts the stack anyway; it then degrades: `cagra0` is
@@ -252,12 +318,20 @@ strict, 87 scaled, doc-ingest 69 and 71 scaled; mcp 73 and 79 with dual-mode
   with `./<date>/<table>. OS reports: No such file`. The loaders (`batch-load.sh`, `enrich.sh`,
   doc-ingest) run `.Q.chk` after their own writes. If a query does fail that way (a partition
   written by hand), run `.Q.chk[`:$HDB_DIR]` once and `reload-hdb.sh`.
-- **A TP restart loses enrichment.** The RTE never replays, so rows published while it was
+- **A TP restart loses enrichment.** The RTE runs on the subscriber helper with replay `none`
+  (a replay would republish the day's enriched rows), so rows published while it was
   disconnected (a few seconds with `TP_RECONNECT_MS`) are missing from the enriched tables for
-  good; see §5.
-- **`query-scaling` leader choice is not configurable.** On leader loss the TP promotes the
-  first alive follower in connection order; which replica that is depends on startup timing.
-  End of day is correct either way.
+  good; see §5. Processes that hold state (the fixture subscriber, a component's own) replay
+  the TP log at every connect and come back complete; on a `-noPersist` stack there is no log
+  and they are live-only (`.sub.status[]` reports `replayStatus` `skipped`, "no tplog").
+- **`query-scaling` leadership within one priority class is first-ready.** Across classes the
+  order is fixed (core RDB 0, intraday-writedown RDB 0, replicas 100, pins), but among equal
+  priorities a later-ready RDB never displaces a sitting leader, so after a TP restart with
+  the core RDB down the replica that replayed first leads. End of day is correct either way.
+  A TP restart during a fenced end of day loses the pending state (the leader's re-sent
+  confirmation or the operator resolves it, see §5). With intraday-writedown attached the
+  replicas are not eligible at all (previous bullet): a day closed while the writedown RDB is
+  down waits for it and is saved complete from its staging and the day's TP log.
 - **More than one REST adapter on macOS** is demonstrative: SO_REUSEPORT load-balancing is a
   Linux kernel behaviour.
 - **`mcp`** is not watched by `monitor.sh` (not a q process); use `mcp.sh status` or a
@@ -289,8 +363,13 @@ strict, 87 scaled, doc-ingest 69 and 71 scaled; mcp 73 and 79 with dual-mode
 | `./<date>/<table>. OS reports: No such file` from the hdb tier | a partition lacks a table: `q -q <<< '.Q.chk[`:'$HDB_DIR']'` then `reload-hdb.sh -e <env>`; the next end of day does this itself |
 | dual-mode: log says `vectors index DEGRADED`, `.hdb.capability[`vectorIndexDegraded]` is 1b | the live `vectors` rows could not be read or verified (usually the row above); the persisted index is still served. Fix the partitions, then `reload-hdb.sh --rebuild -e <env>`; `rm -r <parent of HDB_DIR>/aiu/<HDB procName>` forces a rebuild |
 | dual-mode: `searchVec` succeeds with no results after a restart | before 2026-11-04 an empty rebuild over the good index; now impossible without `vectorIndexDegraded`. Check `.hdb.aiu.status[]` on the writer HDB |
-| `END OF DAY SAVE FAILED` in an RDB log, `rdb_eod_failed` 1 | that RDB kept the day's rows in memory; fix the cause (usually `HDB_DIR` or the sym file) and run `.u.end[date]` on it |
-| `No available RDB` in a tier slot | that process is down or was just restarted: `monitor.sh status`, then `.kxgw.reconnect[]` on the GW |
+| `END OF DAY SAVE FAILED` in an RDB log, `rdb_eod_failed` 1 | that RDB kept the day's rows in memory (live tables under a core TP, `.rdb.held` under query-scaling); fix the cause (usually `HDB_DIR` or the sym file) and run `.u.end[date]` (core) or `.u.endAs[date;1b]` (query-scaling) on it — under query-scaling the TP has usually already had another RDB save the day |
+| `unconfirmed` in the TP or an RDB log, `tp_eod_unconfirmed` / `rdb_eod_unconfirmed` 1 | the leader never confirmed a fenced end of day; the holders keep the rows. Check the partition under `HDB_DIR`, then `.u.qs.resolveEod[date]` on the TP or `.u.endAs[date;1b]` on one holder (§5) |
+| `No eligible RDB` in the TP log, `tp_leader_present` 0 | no alive RDB has replayed with a non-null priority (a WARN with reason `register`/`ready` is normal while the RDBs replay at start-up; an ERROR with reason `close`/`saveFailed` is a lost leader); end of day is held by everyone until one connects (`restart.sh RDB`) — check `RDB_EOD_PRIORITY*` and the `-role` of each RDB |
+| `Staging dir ... is stamped` in the writedown RDB log, `stale-<date>` under `IDB_DIR` | the writedown RDB was down at that day's end of day and another RDB saved it; the int-partitions were moved aside, not merged into today. Confirm the HDB has the date, then delete the stale dir |
+| `No available RDB` in a tier slot, REST 503 `UNAVAIL:` | that process is down or was just restarted: `monitor.sh status`; the GW retries every `GW_RECONNECT_MS` (5 s) on its own, `.kxgw.reconnect[]` forces it |
+| REST 400 `BAD_REQUEST:` | the request: an unknown target (a `/…/idb` route without intraday-writedown), a malformed typed parameter (`?d=notadate`, `?t1=garbage`) — the `details` name the parameter or target |
+| REST 500 `QUERY:` | the query failed on the tier; `details` carry the q error (a missing partition, a bad column) — check the tier's log |
 | `Waiting for ... NOT READY` | the component's process log (QP_i, HDB, INGEST, `MCP_<timestamp>.log`) |
 | `No topology record` from `monitor.sh` | the stack was never started with this `PROCESS_LOG_DIR`; pass the same `-e` as `startup.sh` |
 | A tier missing from `.kxgw.tiers[]` | the component was not attached (`cat $PROCESS_LOG_DIR/.topology`) |

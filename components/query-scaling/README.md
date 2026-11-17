@@ -31,9 +31,13 @@ With this component attached:
   reconnection of every link.
 - **HTTP concurrency independent of query concurrency.** REST_GW adapters are a thin HTTP
   front over the same gateway path; add adapters without adding workers.
-- **Leader failover.** With replicas present, the TP promotes a follower to own end of day
-  when the leader RDB's connection drops, hands it every HDB reload list the RDBs announced,
-  and keeps exactly one leader: a restarted `-role leader` RDB rejoins as a follower.
+- **Leader election and a fenced end of day.** With replicas present, the TP elects the RDB
+  that owns end of day by priority (the core RDB at 0, replicas at 100, `RDB_EOD_PRIORITY`
+  pins), promotes the next in order when the leader's connection drops, hands it every HDB
+  reload list the RDBs announced, and gives the role back to a returning higher-priority RDB.
+  End of day is fenced: the TP names the saver, the replicas hold the closing day in memory
+  until the saver confirms, and a leader that dies mid-save is replaced by one that saves the
+  day from its held rows.
 
 Costs: 3N+1 more q processes plus adapters; every replica RDB holds today's data (memory is
 N× the core RDB) and every replica HDB maps the same partitions; the GW and QR remain central
@@ -47,7 +51,7 @@ settings. Do not attach it for a single-client demo.
 | Processes | 6 | 7 + 3N + R: **QR**, **RDB_i / HDB_i / QP_i** per worker, **REST_GW_j** adapters |
 | Gateway dispatch | synchronous per tier | deferred sync through the router; `-noRest` (adapters serve HTTP) |
 | Query tiers | `rdb`, `hdb` | unchanged; `all` fans out inside the worker across its peers |
-| RDB roles | one leader | leader + N followers; the TP registry keeps one leader: it promotes a follower on leader loss and registers a returning leader as a follower |
+| RDB roles | one leader | leader + N followers; the TP registry elects one leader by priority (core RDB 0, replicas 100, `RDB_EOD_PRIORITY` pins) among the RDBs that have replayed, promotes the next in order on leader loss and hands the role back to a returning higher-priority RDB; end of day is fenced (`.u.endAs`, confirmed with `.u.eodAck`) |
 | Configuration | core settings | + `QR_PORT`, `REST_PORT`, `REST_GW_COUNT`, `PARALLEL_PORT_RANGE_START`, `REQ_TIMEOUT`, `MAX_QUEUE_DEPTH`; worker count from `-m` (default 1) at startup; `scale.sh` changes it on the running stack and records it, but the next start uses its own `-m` again |
 
 ## How it attaches
@@ -59,8 +63,10 @@ Nothing in `core/` is edited. `scripts/hooks.sh`:
   `.kxgw.dispatchThen`, installs `.z.pg` (the direct-call rule), `REQUESTS`, `.kxgw.callback`,
   `.kxgw.cancel`, the timeout sweep and QR reconnection; gives the GW `-qrPort -reqTimeout` and
   `GW_NO_REST=1`;
-- attaches `src/tp-ext.q` to the TP: wraps `.u.regRDB` (one leader per stack), records the
-  HDB lists the RDBs announce (`.u.rdbHdbs`), and puts `.u.failoverRDB` on the close hook chain;
+- attaches `src/tp-ext.q` to the TP: wraps `.u.regRDB` and `.u.rdbReady` (the election,
+  `.u.qs.elect` / `.u.qs.settle`), records the HDB lists the RDBs announce (`.u.rdbHdbs`), puts
+  `.u.failoverRDB` on the close hook chain, and replaces `.u.end` and `.u.eodAck` with the fenced
+  end of day;
 - widens the leader RDB's `-hdbPort` list (`RDB_HDB_PORTS`) with every worker HDB so the core's
   end-of-day reload reaches them; declares `comp_query_scaling_scales` (so `-m` sizes it) and
   writes `REST_GW_COUNT` into the topology record through `comp_query_scaling_topology`;
@@ -134,33 +140,66 @@ the same way (there is no client message to suspend).
 
 **REST adapters.** Each adapter loads the same analytics files the core GW does and calls
 `.restgw.query`, a synchronous q-IPC call to the GW that blocks until the worker answers.
-Errors come back tagged `BUSY:`, `TIMEOUT:`, `UNAVAIL:`, `CANCEL:` or `QUERY:` in the HTTP 500
-`details` so clients can tell what to retry. N adapters share `REST_PORT` through
-SO_REUSEPORT; the Linux kernel balances connections across them (macOS semantics differ, so
-more than one adapter there is demonstrative).
+Errors take the status and tag the core's `core/utils/rest.q` assigns (identical to the core
+GW's own listener): 400 `BAD_REQUEST:` (validation, a malformed typed parameter), 503
+`UNAVAIL:` / `BUSY:` (retry), 504 `TIMEOUT:`, 500 `QUERY:` / `CANCEL:`, in one JSON body
+`{"code","text","details"}`; an `all` result where only some tiers failed is a 200 with the
+error dictionaries in their slots. N adapters share `REST_PORT` through SO_REUSEPORT; the Linux
+kernel balances connections across them (macOS semantics differ, so more than one adapter there
+is demonstrative).
 
-**Leader failover.** The core TP records every RDB and its leader flag; `tp-ext.q` makes that
-registry authoritative. At registration an RDB that asks to be leader while an alive leader
-exists is recorded as a follower, and the core RDB takes `MAIN_FLAG` from the flag the TP
-recorded, so a restarted `-role leader` RDB rejoins as a follower and leadership moves only
-when the leader's connection is lost. A follower is never promoted at registration (an
-intraday-writedown RDB connecting late must not find a replica holding its role); with no
-alive leader the next `-role leader` registration takes it. Every RDB announces its HDB
-reload list to the TP (`.u.rdbHdbs`, after connect and after `.rdb.addHdb`). When the leader's
-connection closes, `tp-ext.q` promotes the first alive follower in connection order by setting
-its `MAIN_FLAG` and hands it the union of every announced list through `.rdb.addHdb`, so its
-end of day reloads the core HDB and every worker HDB, not only its own. A failed save on any
-RDB is an `END OF DAY SAVE FAILED` error with the row count, `.rdb.eodFailed` set (metric
-`rdb_eod_failed`) and the rows kept in memory; the EOD hooks still run.
+**Leader election.** The core TP records every RDB with its role, its end-of-day priority and
+whether it has replayed (`.u.RDB_CONNECTIONS`); `tp-ext.q` makes that registry authoritative.
+Nobody is leader at registration. Once an RDB's tplog replay has succeeded it announces
+`.u.rdbReady`, and the TP settles the election (`.u.qs.elect`): the eligible RDBs are the alive,
+ready ones with a non-null priority, ordered by priority, then procName shortlex (length then
+name, so `RDB` < `RDB_0` < `RDB_9` < `RDB_10`), then handle. The first is promoted by setting
+its `MAIN_FLAG` remotely and is handed the union of every HDB reload list the RDBs announced
+(`.u.rdbHdbs`, after connect and after `.rdb.addHdb`), so its end of day reloads the core HDB and
+every worker HDB. The sitting leader is displaced only by a candidate whose priority is
+strictly lower (demoted before the newcomer is promoted; equal priority never flaps), so the
+core `-role leader` RDB (priority 0) reclaims the role from a replica (100) when it returns, and
+`restart.sh TP` re-derives the same leader from the same static configuration. Priorities:
+role default (`leader` 0, `follower` 100, component roles null = never elected; the
+intraday-writedown RDB sets 0), pinned by `-eodPriority n`, `RDB_EOD_PRIORITY_<procName>` or
+`RDB_EOD_PRIORITY`. Every change bumps `tp_leader_epoch` and logs one line
+(`Leader RDB: old -> new (priority p) epoch n reason r`); no eligible RDB at all is logged as `No eligible RDB`:
+an error when a sitting leader was just lost (reason `close` / `saveFailed`), a warning while the stack
+is still coming up (reason `register` / `ready`: nobody has finished its replay yet).
+
+**Fenced end of day.** The TP's `.u.end` sends every RDB `(.u.endAs; date; isLeader)` (the RTE
+and other subscribers keep the plain `.u.end`). The leader saves and confirms with
+`(.u.eodAck; procName; date; ok)`; every other RDB holds the closing day's tables in memory
+(`.rdb.held[date]`, new rows keep flowing into the emptied live tables) until the TP relays
+`(.u.eodConfirmed; date)`. A leader that reports a failed save is demoted and marked not ready
+(it stays out until it reconnects), and a leader that dies before confirming is caught by the
+close hook; in both cases the next eligible RDB is promoted and told `(.u.endAs; date; 1b)`, and
+it saves the day from its held snapshot. A save that is merely slow is never reissued (two
+writers on one partition would corrupt it): after `RDB_EOD_ACK_TIMEOUT_MS` (default 300000)
+the wait is an error and `tp_eod_unconfirmed` / `rdb_eod_unconfirmed`, and the followers keep
+holding. The operator then confirms by hand (`.u.eodConfirmed[date]` on the holders, or
+`.u.qs.resolveEod[date]` on the TP) or saves by hand (`.u.endAs[date;1b]` on one of them). An RDB
+asked to save a day that closed before it connected (its replay was the next day's log)
+refuses through `.rdb.eodPast` rather than write the new day under the old date; the
+intraday-writedown RDB overrides it to merge that day's staged int-partitions. A failed save
+on any RDB is an `END OF DAY SAVE FAILED` error with the row count, `.rdb.eodFailed` set
+(metric `rdb_eod_failed`) and the rows kept (held under the date when fenced); the EOD hooks
+still run.
 
 ## Composed with
 
 - **intraday-writedown**: its hooks give every QP `-idbPort`, so the IDB is a third peer of
   each worker (the QP derives one peer per `-<tier>Port` in `.catalog.tiers`) and `all`
-  through the router is keyed by all three tiers; proven by the oracle composition
-  (`tests/oracle/`). Replicas as chained RDBs that shed on the watermark remain future; see
-  ARCHITECTURE.md §7 — until then a worker's `rdb` tier keeps the flushed rows, so `all`
-  double counts `rdb` + `idb` after the first flush (query one tier at a time).
+  through the router is keyed by all three tiers; and they give every replica `RDB_i`
+  `-idbDir` plus `rdb-chained.q` through `-ext`, so a replica sheds on the flush watermark like
+  the CHAINED_RDB — a worker's `rdb` tier is the un-flushed tail, `all` counts every row once
+  (the former double count is gone) and the replica's memory is bounded like the chained
+  RDB's. A shedding replica registers ineligible for end of day (priority null, the leader
+  action refused): in this composition the intraday-writedown RDB is the only saver, nobody
+  leads while it is down, and a day closed in that window is held by every RDB, re-issued to
+  the returning writedown RDB and saved complete from its staging plus the tail recovered from
+  the day's TP log. `tests/run_composition_e2e.py` proves it; the oracle composition
+  (`tests/oracle/`) covers the routing.
 - **query-api**: its entry points (`.api.query`, `.api.qsql`, `.api.meta`,
   `.api.compareWindows`) are registered with `.kxgw.addEntryPoint`, so a direct call of any of
   them rides the router; a client lambda that composes on one of them runs synchronously (see
@@ -177,13 +216,18 @@ RDB is an `END OF DAY SAVE FAILED` error with the row count, `.rdb.eodFailed` se
 
 ## Trade-offs
 
-- Leadership follows the TP registry, not the `-role` flag: a returning `-role leader` RDB
-  rejoins as a follower, so after a failover the replica that was promoted owns end of day
-  until it is lost in turn. Which follower is promoted is the first alive one in connection
-  order; RDB_0 and RDB_1 start together, so an operator cannot predict which replica it will
-  be. Correctness does not depend on the choice (the promoted RDB holds the union of every
-  announced HDB list), only predictability does; a stable order is an open design question
-  (`reports/2026-11-05-e2e-verification.md`).
+- Leadership follows the TP registry, decided by static priorities: a returning `-role
+  leader` RDB reclaims the role from the replica that was promoted (the replicas are read
+  copies, the core RDB is the intended writer). Within one priority class the order is by
+  name at the moment of the election (`RDB_0` before `RDB_1`), and a later-ready equal-priority
+  RDB never displaces a sitting leader, so which replica leads after a TP restart depends on
+  which replayed first — predictable only across classes. The election has no quorum: a
+  partitioned TP cannot happen here (one TP, one registry), but a TP restart loses the
+  pending end-of-day state, so a save in flight across a TP restart is confirmed by the
+  leader's re-sent ack on reconnect or, failing that, by the operator.
+- The fenced end of day costs memory on the followers: each holds the closing day until the
+  leader confirms, so a slow save doubles a replica's footprint for its duration, and an
+  unconfirmed day (reported after `RDB_EOD_ACK_TIMEOUT_MS`) is kept until the operator acts.
 - A client message that computes on a `.kxgw.query` result cannot be made non-blocking: it is
   correct, runs synchronously on the GW and logs a warning. Compose with `.kxgw.queryThen` in
   a GW-local target or call an `.api.*` entry point instead.
@@ -208,8 +252,10 @@ the core `rest-test.q`, bounded-queue rejection under four concurrent slow queri
 database timeout surfacing as an error, GW request timeout when every worker dies mid-query,
 relaunched workers re-registering with zero in-flight, QR and adapter restarts, `scale.sh`
 up/down with the leader's EOD list widening, end of day reaching every worker HDB, and leader
-failover (Phase 7: killing the leader promotes a follower; `restart.sh RDB` rejoins as a
-follower leaving exactly one leader; `MAIN_FLAG` on every RDB matches the registry; the next
+election (Phase 7: killing the leader promotes exactly `RDB_0`; `restart.sh RDB` reclaims the
+role by priority leaving exactly one leader; `MAIN_FLAG` on every RDB matches the registry;
+`restart.sh TP` re-derives the same leader; the leader killed mid-save is replaced by `RDB_0`,
+which saves the held day, and every HDB holds it; the next
 end of day is saved once, reaches the core HDB and both worker HDBs, and no RDB logs
 `END OF DAY SAVE FAILED`). 79 checks on 2026-11-05. Needs only the core.
 
@@ -244,7 +290,8 @@ same contract (cycle detection, `-c deploy`, `-m` validation, relative `-e`, opt
 
 ```bash
 q tests/unit/run-unit.q -suite routing -q       # 100 assertions
-q tests/unit/run-unit.q -suite failover -q      # 40 assertions
+q tests/unit/run-unit.q -suite failover -q      # the election and the fenced end of day on the TP
+q tests/unit/run-unit.q -suite rdb-eod -q       # the RDB side (core suite): hold, confirm, saveHeld, priority
 ```
 
 Unit suites, no stack. `routing-test.q` covers the replaced dispatch: the direct-call rule for
@@ -253,10 +300,25 @@ targets, tiers and `all` reaching the QR and suspending the client, `.kxgw.query
 steps and chains (worker error dictionaries reach the continuation, a signal in it resumes
 the client with an error once, duplicate callbacks are ignored), the synchronous safety net
 with its warning for nested, console and composing-lambda calls, and timeout, cancel, QR-loss
-and client-gone cleanup. `failover-test.q` covers `tp-ext.q`'s registration wrapper (a second
-leader is registered as a follower, a stale row is superseded), promotion of the first alive
-follower with the union of announced HDB lists, a second failover, and the loud end-of-day
-failure in `rdb.q`.
+and client-gone cleanup. `failover-test.q` covers `tp-ext.q`: the election order, leadership
+following readiness, the strict-priority preemption rule, stale rows superseded, promotion
+with the union of announced HDB lists, the fenced `.u.end` / `.u.eodAck` / `.u.eodConfirmed`
+protocol, the re-issue of an unconfirmed day to the next leader, the ack timeout, and the
+orders of failure and return of the intraday-writedown composition (F2, F4-F7 of
+`reports/2026-11-16-round-report.md`).
+
+```bash
+python3 components/query-scaling/tests/run_composition_e2e.py
+```
+
+Runs core + intraday-writedown + this component with one worker (`FLUSH_INTV_MIN=1`, five to
+six minutes): the writedown RDB leads at priority 0, the chained RDB and the replica are
+ineligible and both shed to the watermark, `all` through the router (atom and per-tier
+dictionary forms) counts every row once after a flush, after an end of day and after a replica
+restart, nobody is promoted while the writedown RDB is down and it is elected again on return,
+an end of day closed without it is held by the chained RDB and the replica and saved complete
+by the returning writedown RDB (stale staging moved aside, then merged with the tail recovered
+from the TP log), and `restart.sh TP` re-derives the same leader.
 
 ## Diagram
 

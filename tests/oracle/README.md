@@ -79,6 +79,13 @@ plan promised that is not shipped; none remain). Skips are reported, never count
   Run the oracle with `SEARCH_PARAM_MODE=strict` in the stack env to take the reference's path.
 - `SKIP` (gpu component not attached): "allowlist: searchVecGpu reaches QR, not rejected at the GW".
 - Adds a `Skip:` line to the summary. 71 of the 72 checks run.
+- Error contract (2026-11-16): the Tick-X entry points **return** a validation failure as
+  `` `error`msg!(text;"") `` and never signal, where the reference signalled a string. The `run`
+  helper's trap now records a signal under `` `signalled ``, which the `` `error `` expectation
+  does not accept, so every rejection case passes only when the dictionary arrives;
+  `isMissing` reads the text from `` `error `` (not `` `msg ``); "cast: invalid literal" calls the
+  helper `.api.i.castScalar` directly, which still signals by design, so it expects the signal
+  through a predicate.
 
 ### `rest-test.q`
 
@@ -98,6 +105,13 @@ Unchanged apart from the usage comment (ports come from the harness).
 ### `e2e_oracle.py` (port of `tests/run_e2e.py`)
 
 Structure, phase order and check names are the reference's. Edits:
+
+- Error contract (2026-11-16): `safe` tags a signal (`` `signalled ``) and `isRej` asserts the
+  dictionary an `.api.*` entry point returns for a validation failure, with the exact text
+  (placement on `.api.query` / `.api.qsql` / `.api.compareWindows`, the date rule, `delete`
+  rejected, BM25 on a non-vector table, a missing vector, `.api.meta (::)`, and `limit` as an
+  unknown `.api.query` key — the streaming check no longer passes `limit`, which Tick-X rejects
+  rather than ignores).
 
 - **Stack lifecycle.** The reference's `Stack` class started every process itself; here the stack
   is already up (started by `startup.sh` through the core harness), so process control goes

@@ -39,7 +39,7 @@ csvRows:-1+count read0 hsym `$CSV;
 .t.load:{[extra] .t.sh "env ",BI,"/scripts/batch-load.sh ",extra,envArg};
 .t.q:{[target;query] gwh (`.kxgw.query; target; query)};
 .t.hdbCount:{[t;d] .t.q[`hdb; "count select from ",string[t]," where date=",string d]};
-.t.waitFor:{[pred;secs] i:0; while[(i<secs*2) and not 1b~@[pred;::;{0b}]; system "sleep 0.5"; i+:1]; i<secs*2};
+.t.waitFor:{[pred;secs] dl:.z.p+`timespan$1e9*secs; while[not ok:1b~@[pred;::;{0b}]; if[.z.p>dl; :0b]; system "sleep 0.5"]; ok};   / wall-clock deadline, not an iteration count
 // system signals on a non-zero exit, so a FAILED command yields the error branch
 ok:{[r] 0=first r};
 
@@ -98,10 +98,11 @@ r:.t.sh "env ",BI,"/scripts/reload-hdb.sh",envArg;
 .t.section "Phase 4: end of day with a batch partition present";
 fhh "system\"t 0\";neg[TP_H][];TP_H \"::\""; system "sleep 0.5";
 closing:.t.q[`rdb; "count energy"];
+today:tph ".u.d";                                  / the TP's day (local clock), not UTC .z.d: they differ for part of every evening west of UTC
 tph ".u.endofday[]"; system "sleep 3";
-.t.check["today's partition written by EOD"; {x=closing}; .t.hdbCount[`energy;.z.d]];
+.t.check["today's partition written by EOD"; {x=closing}; .t.hdbCount[`energy;today]];
 .t.check["batch partition intact after EOD"; {x=csvRows}; .t.hdbCount[`energy;D]];
-.t.check["both dates visible in one hdb query"; {all (D;.z.d) in x}; distinct (.t.q[`hdb; "select date from energy"])`date];
+.t.check["both dates visible in one hdb query"; {all (D;today) in x}; distinct (.t.q[`hdb; "select date from energy"])`date];
 // B1: the batch dates held energy only; the EOD must fill them with every partitioned table
 .t.check["EOD filled the batch dates: count weather on hdb answers (B1: ./2022.01.01/weather No such file)"; {-7h=type x}; .t.q[`hdb; "count weather"]];
 .t.check["every partitioned table answers on every batch date (empty, no error)"; {all 0=x}; raze {[d] .t.hdbCount[;d] each `weather`weatherHeatIndex} each (D;D+2)];

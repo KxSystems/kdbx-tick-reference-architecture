@@ -1,4 +1,3 @@
-import json
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -8,6 +7,8 @@ from mcp_server.utils.kdbx import async_kdbx_connection
 from mcp_server.utils.where import wrap_where_strings
 from mcp_server.utils.validate import require_date_filter_on_hdb
 from mcp_server.utils.toon import render_tool_output
+from mcp_server.utils.errors import (ENCODE, VALIDATION, decode, decoded_error_response,
+                                     exception_response, tiers_response)
 
 logger = logging.getLogger(__name__)
 MAX_ROWS_RETURNED = 1000      # hard ceiling — a caller can never exceed this
@@ -62,9 +63,23 @@ _BUILD_PARAMS = """
 # the gateway's -30! deferral owns the IPC response.
 _DISPATCH = ".api.query"
 
-# Truncate + JSON-encode. Plain sync evaluation — .api.query has already
-# resolved by this point, so no -30! is involved in this call.
-_ENCODE = "{[r;m] `rowCount`data!(count r; .j.j m sublist r)}"
+# Classify the shape on the gateway, truncate and JSON-encode (utils/errors.py ENCODE): a
+# table, an `error`msg dictionary, or for target="all" a tier-keyed dictionary whose slots may
+# be error dictionaries. Plain sync evaluation — .api.query has already resolved by this point,
+# so no -30! is involved in this call.
+_ENCODE = ENCODE
+
+
+def _validation_hint(msg: str) -> str:
+    if "must include a `date` filter" in msg:
+        return "Date-partitioned HDB tables (content, vectors, trade) need a `date` predicate so q can prune partitions."
+    if "Invalid target" in msg or "Unknown target" in msg or "Table is not available" in msg:
+        return "target must be one of: rdb, hdb, all (or a tier a component registered) and the table must be placed on it — see kdbx://schemas."
+    return "Use the kdbx://schemas resource to discover valid tables, columns, and allowed agg functions."
+
+
+# tool-specific hints per error class (the class defaults apply to the rest)
+_HINTS = {VALIDATION: _validation_hint}
 
 
 async def kdbx_query_impl(table: str, target: str,
@@ -123,13 +138,21 @@ async def kdbx_query_impl(table: str, target: str,
             result = await conn(_DISPATCH, params)
             encoded = await conn(_ENCODE, result, effective)
 
-        total = int(encoded['rowCount'])
+        decoded = decode(encoded)
+        if decoded["shape"] == "error":
+            # the gateway RETURNED the error dictionary (every .api.* entry point does; an
+            # older gateway signals instead and lands in the except below — same classification)
+            logger.warning(f"kdbx_query: gateway error: {decoded['error']} {decoded['msg']}")
+            return decoded_error_response(decoded, hints=_HINTS)
+        if decoded["shape"] == "tiers":
+            # target="all": every tier failed -> error; some failed -> partial success
+            return tiers_response(decoded, effective, hints=_HINTS)
+
+        total = decoded["total"]
         if total == 0:
             return {"status": "success", "data": [], "message": "No rows returned"}
 
-        data_py = encoded['data'].py()
-        data_str = data_py.decode('utf-8') if isinstance(data_py, (bytes, bytearray)) else str(data_py)
-        rows = json.loads(data_str)
+        rows = decoded["rows"]
         if total > effective:
             logger.info(f"kdbx_query: returning {effective} of {total} rows")
             return {
@@ -145,34 +168,10 @@ async def kdbx_query_impl(table: str, target: str,
         return {"status": "success", "data": rows}
 
     except Exception as e:
+        # an old gateway's signal, the client-side date rule, or a connection failure:
+        # classified exactly like a returned error dictionary (utils/errors.py)
         logger.error(f"kdbx_query failed: {e}")
-        msg = str(e)
-        if "must include a `date` filter" in msg:
-            return {
-                "status": "error",
-                "error_type": "validation",
-                "message": msg,
-                "hint": "Date-partitioned HDB tables (content, vectors, trade) need a `date` predicate so q can prune partitions.",
-            }
-        if any(s in msg for s in (
-            "Unknown table", "Unknown filter column", "Unknown select column",
-            "Unknown by column", "Unknown agg column", "Forbidden agg function",
-            "Unknown filter operator", "Invalid kdb+ literal",
-        )):
-            return {
-                "status": "error",
-                "error_type": "validation",
-                "message": msg,
-                "hint": "Use the kdbx://schemas resource to discover valid tables, columns, and allowed agg functions.",
-            }
-        if "Invalid target" in msg:
-            return {
-                "status": "error",
-                "error_type": "validation",
-                "message": msg,
-                "hint": "target must be one of: rdb, hdb, all (or a tier a component registered)",
-            }
-        return {"status": "error", "message": msg}
+        return exception_response(e, hints=_HINTS)
 
 
 def register_tools(mcp_server):
@@ -253,9 +252,13 @@ def register_tools(mcp_server):
 
         Returns:
             A compact TOON table (status/message fields, then a `data[N]{cols}:`
-            block with one row per line) on success, or a status/message pair on
-            error. At most `limit` rows (default 50, hard ceiling 1000); `message`
-            reports the total when the result was truncated to the sample.
+            block with one row per line) on success. At most `limit` rows (default
+            50, hard ceiling 1000); `message` reports the total when the result was
+            truncated to the sample. With target="all", `data` is keyed by tier;
+            when some tiers failed the result is still `status: success` with
+            `partial: true` and the failed tiers under `errors`, and when every tier
+            failed it is an error. On error: status, error_type (validation |
+            unavailable | timeout | runtime), message and a hint.
 
         Examples:
             # All trades for AAPL on RDB:

@@ -7,7 +7,10 @@
 # (catalog-ext.q, loaded early in every process); starting the IDB before the core RDB so the
 # first flush signal lands on a live IDB; starting a chained (query-role) RDB after the core.
 # With query-scaling attached every QP worker also gets -idbPort, so the IDB is a third peer of
-# each worker (qp.q derives one peer per -<tier>Port in .catalog.tiers) and `all fans out to it.
+# each worker (qp.q derives one peer per -<tier>Port in .catalog.tiers) and `all fans out to it;
+# and every replica RDB_i gets -idbDir plus rdb-chained.q through -ext, so it sheds on the flush
+# watermark like the CHAINED_RDB (a worker's rdb tier is the un-flushed tail, never the flushed
+# rows the idb tier also holds) and is ineligible for end of day (only the writedown RDB saves).
 
 IW_DIR="components/intraday-writedown"
 
@@ -32,6 +35,7 @@ comp_intraday_writedown_core_args() {
     RDB) echo "-idbDir $IDB_DIR -idbPort $IDB_PORT -flushIntvMin $FLUSH_INTV_MIN" ;;
     GW)  echo "-idbPort $IDB_PORT" ;;
     QP_[0-9]*) echo "-idbPort $IDB_PORT" ;;
+    RDB_[0-9]*) echo "-idbDir $IDB_DIR -ext $RA_HOME/$IW_DIR/src/rdb-chained.q" ;;
     *) ;;
   esac
 }

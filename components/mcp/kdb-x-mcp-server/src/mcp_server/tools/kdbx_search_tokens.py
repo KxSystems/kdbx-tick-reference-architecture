@@ -9,6 +9,7 @@ from mcp_server.utils.embeddings import kdbx_tokenize_query
 from mcp_server.utils.where import wrap_where_strings
 from mcp_server.utils.validate import warn_if_no_date_filter
 from mcp_server.utils.toon import render_tool_output
+from mcp_server.utils.errors import REASON_Q, VALIDATION, error_response, exception_response
 
 logger = logging.getLogger(__name__)
 REQUIRES_SEARCH = True   # registered only when .api.searchVec exists on the gateway (dual-mode)
@@ -37,9 +38,11 @@ _ENCODE = """
  $[98h=type r;
    `ok`rowCount`data!(1b; count r; .j.j m sublist r);
    (99h=type r) and `error in key r;
-     `ok`message!(0b; "GW error: ", $[10h=type r`error; r`error; -3!r`error]);
+     `ok`message!(0b; (__REASON__) r);
    `ok`message!(0b; "Unexpected response shape from .api.searchTokens")]}
-"""
+""".replace("__REASON__", REASON_Q)
+
+_HINTS = {VALIDATION: "Confirm vectors has tokenized rows (run components/dual-mode/scripts/enrich.sh --rebuild) and the HDB was started with -buildIndex 1."}
 
 
 async def kdbx_search_tokens_impl(
@@ -53,11 +56,8 @@ async def kdbx_search_tokens_impl(
         warn_if_no_date_filter("kdbx_search_tokens", where)
         tok_counts = await kdbx_tokenize_query(query)
         if not tok_counts:
-            return {
-                "status": "error",
-                "table": table,
-                "message": "Query tokenized to zero tokens — nothing to search.",
-            }
+            return error_response("Query tokenized to zero tokens — nothing to search.", error_type=VALIDATION,
+                                  hint="Use words the corpus tokenizer knows; stop words alone tokenize to nothing.", table=table)
 
         ids = list(tok_counts.keys())
         counts = list(tok_counts.values())
@@ -83,7 +83,7 @@ async def kdbx_search_tokens_impl(
         if not bool(encoded['ok']):
             msg = encoded['message']
             msg_str = msg.decode('utf-8') if isinstance(msg, (bytes, bytearray)) else str(msg)
-            return {"status": "error", "table": table, "message": msg_str}
+            return error_response(msg_str, hints=_HINTS, table=table)
 
         total = int(encoded['rowCount'])
         if total == 0:
@@ -112,29 +112,10 @@ async def kdbx_search_tokens_impl(
 
     except Exception as e:
         logger.error(f"kdbx_search_tokens failed: {e}")
-        msg = str(e)
-        if any(s in msg for s in (
-            "Unknown table", "Missing required param", "must be a symbol",
-            "tokens must be", "tokens cannot be empty", "n must be",
-            "BM25 index not built",
-            "Unknown where col", "Unknown filter operator", "where must be a dict",
-            "n_overfetch must be",
-        )):
-            return {
-                "status": "error",
-                "error_type": "validation",
-                "table": table,
-                "message": msg,
-                "hint": "Confirm vectors has tokenized rows (run components/dual-mode/scripts/enrich.sh --rebuild) and the HDB was started with -buildIndex 1.",
-            }
-        if "EMBED_MODEL" in msg:
-            return {
-                "status": "error",
-                "error_type": "config",
-                "message": msg,
-                "hint": "Set EMBED_MODEL in the MCP server's environment to match the tokenizer that produced vectors.tokens.",
-            }
-        return {"status": "error", "table": table, "message": msg}
+        if "EMBED_MODEL" in str(e):
+            return error_response(str(e), error_type="config",
+                                  hint="Set EMBED_MODEL in the MCP server's environment to match the tokenizer that produced vectors.tokens.")
+        return exception_response(e, hints=_HINTS, table=table)
 
 
 def register_tools(mcp_server):
@@ -181,7 +162,8 @@ def register_tools(mcp_server):
         Returns:
             {"status": "success", "table": ..., "recordsCount": N,
              "records": [...], "uniqueQueryTokens": K} on success, or
-            {"status": "error", "message": "..."} on failure.
+            {"status": "error", "error_type": "...", "message": "...", "hint": "..."}
+            on failure (error_type: validation | unavailable | timeout | runtime | config).
             Records are capped at 1000 rows.
 
         Examples:

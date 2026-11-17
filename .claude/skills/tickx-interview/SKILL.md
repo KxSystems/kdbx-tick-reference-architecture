@@ -62,6 +62,32 @@ pool), run the same procedure over the component's README (`components/<name>/RE
 a potential question, every `requires` is a `-c` consequence. Say in the brief that the scope
 had no reference tree.
 
+## Questions every scope gets
+
+Whenever the request adds or changes a **process that subscribes to the tickerplant** (an
+alerts engine, a running aggregate, a bespoke enricher, anything on `core/utils/sub.q`), one
+question is always on the frontier, in the first round whose prerequisites it has (what the
+process keeps in memory, and whether the deployment keeps a TP log: `REALTIME_PERSIST`):
+
+```
+❓ **Qn** - **Replay mode**: what should the process hold after a restart or a TP restart?
+   - `log` (default when the TP keeps a log): the day's TP log is replayed at every connect,
+     the state is rebuilt exactly, nothing is missed or doubled; the process needs a `reset`
+     that clears any derived state beside the subscribed tables.
+   - `none`: live only; right for a process that republishes what it receives (the RTE), since
+     a replay would publish the day's rows a second time. Rows published while it was down are
+     lost for good.
+   - `custom`: the process rebuilds from its own store (a snapshot pull from the RDB, a
+     persisted file) through `replayFn[.u.i;.u.L]`; needed on a `-noPersist` deployment that
+     must survive a restart, where `log` is skipped ("no tplog").
+   Drives: the `replay` key of `.sub.add` in the process, `REALTIME_PERSIST` in the env, and the
+   harness check ("per-sym counts equal the RDB's after a restart", as in
+   core/tests/fixtures/sub-fixture-test.q).
+
+➡️ `log` with a `reset` on a logging deployment; `none` for a republisher; `custom` only when
+   the deployment is `-noPersist` and the state must survive.
+```
+
 ## The build brief
 
 End with one message in this shape, every section filled (write "none" rather than omit):

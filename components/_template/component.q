@@ -1,5 +1,10 @@
-// components/<name>/component.q — component manifest (pure data; read by the launcher with sed
-// and by tests/test_components.py, so keep one definition per line and no expressions).
+// components/<name>/component.q — component manifest: pure data, not loadable q. It is read line
+// by line by the launcher (sed: ra_manifest_field in core/scripts/lib/launch.sh), by
+// tests/test_components.py and by tests/unit/manifests-test.q, so keep one definition per line
+// and no expressions. Never `\l` a manifest: a hyphenated name such as `batch-ingest is a bare
+// symbol literal that q would parse as `batch minus ingest (M1, decision D1 in
+// reports/2026-11-04-unit-findings-requirements.md: the manifests stay data; a q reader
+// rewrites `a-b to `$"a-b", as manifests-test.q does).
 //
 //   name        the directory name
 //   requires    other components this one needs (the dependency graph is a tree rooted at core)

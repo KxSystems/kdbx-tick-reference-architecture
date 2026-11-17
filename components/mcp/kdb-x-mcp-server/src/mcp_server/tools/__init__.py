@@ -104,8 +104,12 @@ def register_tools(mcp_server: FastMCP, probes: Optional[Dict[str, Callable[[], 
 
             if tools:
                 tools_list = tools if isinstance(tools, list) else [tools]
-                registered_tools.extend(tools_list)
                 for tool in tools_list:
+                    if tool in registered_tools:
+                        # FastMCP keeps the first registration, so a repeated name is one tool, not two
+                        logger.error(f"Duplicate tool name '{tool}' from module '{module_name}': already registered; not counted twice")
+                        continue
+                    registered_tools.append(tool)
                     logger.info(f"Registered tool: '{tool}' from module '{module_name}'")
             else:
                 logger.warning(f"Module '{module_name}' returned no tools")

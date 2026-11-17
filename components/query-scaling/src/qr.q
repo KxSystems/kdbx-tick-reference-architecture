@@ -168,7 +168,7 @@ if[not system"t"; system"t 60000"];
 .metrics.collectors[`qr]:{[]
     aliveW:select from WORKERS where alive;
     perWorkerLbl:{enlist[`worker]!enlist string x} each exec procName from WORKERS;
-    oldestQ:$[0=count QUEUE; 0Nf; `float$(.z.p - min exec ts from QUEUE) % 1000000000];
+    oldestQ:$[0=count QUEUE; 0Nf; `float$(.z.P - min exec ts from QUEUE) % 1000000000];
     raze (
         .metrics.g[`qr_workers;         "Registered QP workers.";count WORKERS];
         .metrics.g[`qr_workers_alive;   "QP workers currently alive.";count aliveW];

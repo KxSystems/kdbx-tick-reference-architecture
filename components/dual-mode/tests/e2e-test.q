@@ -51,14 +51,17 @@ D1:2025.07.01; D2:2025.07.02;
 ok:{[r] 0=first r};
 .t.isErr:{$[99h=type x; `error in key x; 0b]};
 .t.q:{[target;query] gwh (`.kxgw.query; target; query)};
-.t.call:{[fn;arg] @[gwh; (fn; arg); {`error`msg!(x;"")}]};
+// The entry-point contract: a validation failure is RETURNED as `error`msg!(text;""), never
+// signalled; a signal through IPC is recorded under another key so .t.isErr is false and the
+// check fails
+.t.call:{[fn;arg] @[gwh; (fn; arg); {`signalled`msg!(1b;x)}]};
 // Search calls: the suite's own searches name no table/index (the permissive default); under
 // strict mode they must, so these wrappers add `table`vectors / `index`hnsw0 unless the caller
 // already named them (dict join: the caller's keys win). .t.call[`.api.searchVec; ...] stays
 // for the checks that exercise the omission itself.
 .t.sv:{[p] .t.call[`.api.searchVec; $[STRICT; (`table`index!`vectors`hnsw0),p; p]]};
 .t.st:{[p] .t.call[`.api.searchTokens; $[STRICT; (enlist[`table]!enlist `vectors),p; p]]};
-.t.waitFor:{[pred;secs] i:0; while[(i<secs*2) and not 1b~@[pred;::;{0b}]; system "sleep 0.5"; i+:1]; i<secs*2};
+.t.waitFor:{[pred;secs] dl:.z.p+`timespan$1e9*secs; while[not ok:1b~@[pred;::;{0b}]; if[.z.p>dl; :0b]; system "sleep 0.5"]; ok};   / wall-clock deadline, not an iteration count
 .t.hdbCount:{[t;d] .t.q[`hdb; "count select from ",string[t]," where date=",string d]};
 // Embed a text with the same model/prefix as the corpus (embed_query.py) -> real list
 .t.embedText:{[txt]
@@ -161,7 +164,8 @@ allCols:.t.call[`.api.query; `table`target`where!(`vectors;`hdb;(enlist `date)!e
 .t.check["all-columns query drops the heavy columns"; {not any `denseVector`tokens in cols x}; allCols];
 heavy:.t.call[`.api.query; `table`target`where`includeHeavy!(`vectors;`hdb;(enlist `date)!enlist D1;1b)];
 .t.check["includeHeavy keeps them"; {all `denseVector`tokens in cols x}; heavy];
-.t.check["searchVec without a vector is rejected"; .t.isErr; .t.sv (enlist `n)!enlist 5];
+.t.check["searchVec without a vector is rejected as `error`msg!(text;\"\")"; {.t.isErr[x] and (x[`error]~"Missing required param: vector") and ""~x`msg}; .t.sv (enlist `n)!enlist 5];
+.t.check["no search entry point signals on garbage"; {all x}; raze {[f] {[f;g] r:.t.call[f;g]; (type[r] in 98 99h) and not $[99h=type r; `signalled in key r; 0b]}[f] each ((::); `sym; 1 2 3; "text"; ()!(); ([] a:1 2))} each `.api.searchVec`.api.searchTokens`.api.listIndexes];
 .t.check["searchVec with a wrong-typed vector is rejected"; .t.isErr; .t.sv (enlist `vector)!enlist "abc"];
 .t.check["searchVec with an unknown where column is rejected"; .t.isErr; .t.sv `vector`where!(qvec;(enlist `nosuch)!enlist 1)];
 .t.check["searchTokens with empty tokens is rejected"; .t.isErr; .t.st (enlist `tokens)!enlist (`long$())!`long$()];
@@ -227,10 +231,11 @@ wh:@[hopen; `$"::",string writerPort; {0Ni}];
 idxBefore:wh "count .hdb.aiu.indexedIDs";
 .t.check["writer HDB index holds every chunk before EOD"; {x=nChunks+n2}; idxBefore];
 .t.check["the index is not flagged degraded before EOD"; {x~""}; wh ".hdb.aiu.degraded"];
+today:tph ".u.d";                                  / the TP's day (local clock), not UTC .z.d: they differ for part of every evening west of UTC
 tph ".u.endofday[]"; system "sleep 4";
 .t.check["after EOD every partitioned table answers on hdb: content, vectors, energy, weather"; {all -7h=type each x};
     {.t.q[`hdb; "count ",string x]} each `content`vectors`energy`weather];
-.t.check["today's partition carries content/vectors stubs"; {all x}; {not ()~key ` sv hsym[`$HDB_DIR],(`$string .z.d),x} each `content`vectors];
+.t.check["today's partition carries content/vectors stubs"; {all x}; {not ()~key ` sv hsym[`$HDB_DIR],(`$string today),x} each `content`vectors];
 .t.check["the document dates carry the structured tables"; {all x};
     raze {[d] {[d;t] not ()~key ` sv hsym[`$HDB_DIR],(`$string d),t}[d] each `energy`weather} each (D1;D2)];
 // Phase 5 re-chunks the same PDF pages for D2, so the probe's D2 copy (same text, so the same

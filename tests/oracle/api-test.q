@@ -36,10 +36,13 @@ skipped:0;
 // ORACLE: a check that cannot apply to Tick-X by design is reported, not counted
 skip:{[name;reason] -1 "  [SKIP] ",name," — ",reason; skipped+:1};
 
-// Test runner
+// Test runner. ORACLE: the Tick-X entry points RETURN a validation failure as
+// `error`msg!(text;"") and never signal (the reference signalled); a signal is therefore
+// recorded under `signalled, which `error does NOT accept, so a rejection must arrive as the
+// dictionary to pass.
 run:{[name;expr;expected]
     total+:1;
-    res:@[expr; ::; {`error`msg!("test error";x)}];
+    res:@[expr; ::; {`signalled`msg!(1b;x)}];
     // A keyed table (`select … by …` output) has type 99h with a flipped
     // table as its value — distinguish from a plain dict (and from an error
     // dict, where the value is a 2-element list of strings). Short-circuit
@@ -56,7 +59,7 @@ run:{[name;expr;expected]
         $[
             type[expected] within 100 112h; 1b~expected res;   // ORACLE: custom predicate (mode-dependent checks)
             expected~`any;      not isErr res;             // any NON-ERROR result
-            expected~`error;    isErr res;                 // expect error dict or signal
+            expected~`error;    isErr res;                 // expect the `error`msg dict (a signal fails)
             expected~`table;    (98h=type res) or isKeyed res;   // table or keyed table
             expected~`dict;     (99h=type res) and not isErr res;
             expected~`all;      (99h=type res) and $[99h=type res; (key res)~tiers; 0b];
@@ -304,7 +307,7 @@ searchMode:@[h; ".api.searchParamMode"; {`permissive}];
 -1 "  search param mode on the GW: ",string searchMode;
 strictMode:`strict=searchMode;
 dims:$[0<count getenv`EMBED_DIMS; "J"$getenv`EMBED_DIMS; 384];
-isMissing:{[what;res] $[99h=type res; (`error in key res) and res[`msg]~"Missing required param: ",what; 0b]};
+isMissing:{[what;res] $[99h=type res; (`error in key res) and res[`error]~"Missing required param: ",what; 0b]};   / ORACLE: the text is in `error, `msg is ""
 resolved:{[res] $[99h=type res; (1b~res`success) and 98h=type res`result; 0b]};
 
 run[$[strictMode; "searchVec: missing table (strict: rejected)"; "searchVec: missing table (permissive: resolves to the vectors role)"];
@@ -477,9 +480,11 @@ run["cast: symbol (s)";
     {h ".api.i.castScalar[\"s\";\"AAPL\"]"};
     `AAPL];
 
-run["cast: invalid literal raises with friendly message";
+// ORACLE: .api.i.castScalar is a helper, not an entry point: it signals (the entry point's
+// guard turns that into the client's dictionary — see "bad date literal" in the e2e)
+run["cast: invalid literal signals with friendly message";
     {h ".api.i.castScalar[\"d\";\"not-a-date\"]"};
-    `error];
+    {[res] $[99h=type res; (`signalled in key res) and res[`msg] like "Invalid kdb+ literal 'not-a-date' for type 'd' - produced null"; 0b]}];
 
 run["cast: scalar non-string passes through";
     {h ".api.i.castScalar[\"d\";2026.04.17]"};

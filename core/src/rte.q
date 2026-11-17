@@ -21,6 +21,13 @@
 //
 // q core/src/rte.q -p $RTE_PORT -tpPort $TICK_PORT -schemaDir $SCHEMA_DIR [-enrichFile <path>] -procName RTE
 //
+// The TP connection is the shared subscriber helper's (core/utils/sub.q, core 1.4.0): one
+// subscription named `tp with .rte.upd as its handler, replay `none. The RTE is stateless and
+// republishes what it enriches, so replaying the day's log would publish every enriched row a
+// second time; the residual gap of a TP restart (raw rows published while the RTE was away
+// are never enriched) therefore stays — see OPERATIONS.md "Known limits". A replay from the
+// message index at disconnect would close it and is a follow-up of the helper.
+//
 // Extension point: after the enrichment file is loaded and raw/final pairs are registered,
 // before the TP connect.
 
@@ -29,18 +36,48 @@ system"l ",.ra.i.core,"/utils/main.q";
 
 .log.info["Initializing RTE"];
 
-// @desc Tickerplant handle — null until `.rte.connectTP[]` succeeds; cleared on disconnect
+// @desc Tickerplant handle — a mirror of .sub.h[`tp] kept for .rte.pub and for operators and
+// tests that read TP_H on every core process; null until the subscription is live
 TP_H:0N;
 
 // @desc Enrichment function -> source table registry — populated by `.rte.addEnrichment`
 .rte.enrichmentDict: ()!();
 
-// @desc Table -> sym-filter registry — populated by `.rte.addSubscription`
+// @desc Table -> sym-filter registry — populated by `.rte.addSubscription`; the merged sets the
+// helper holds for the `tp subscription (.sub.status[]`tp)
 .rte.subscriptions: ()!();
 
 // Schemas: source of truth for the raw/final mapping and for column order on publish
 .main.loadDir["Schema"; $[`schemaDir in key CLI_ARGS; first CLI_ARGS[`schemaDir]; getenv`SCHEMA_DIR]];
 .catalog.checkSchemas[tables`.];
+
+// @desc upd handler for the TP subscription — runs every enrichment registered for `t`.
+// Per-function errors are caught and logged; sibling functions still run.
+//
+// @param t       {symbol}    Source table name
+// @param x       {table}     Rows just published by TP
+.rte.upd:{[t;x]
+    .log.debug[("[FLOW RTE] upd received | table=%s rows=%d"; string t; $[98h=type x; count x; count first x])];
+    if[not t in value[.rte.enrichmentDict];
+        .log.warn[("No enrichment function registered for table [%s]"; string t)];
+        :()
+        ];
+    enrichmentFuncs: where .rte.enrichmentDict = t;
+    .log.debug[("Enrichment functions for table [%s]: [%s]"; string[t]; ", " sv string enrichmentFuncs)];
+    {[f;t;x]
+        .log.debug[("Running enrichment function [%s] for table [%s]"; string f; string t)];
+        @[value[f];  x; {[f;t;e] .log.error[("Enrichment function [%s] failed for table [%s]: %s"; string f; string t; e)]}[f;t;]]
+        }[;t;x] each enrichmentFuncs;
+    };
+
+// The TP subscription: registered now with no table (an empty `tables: nothing until
+// .rte.addSubscription extends it while the enrichment file and the raw/final pairs load),
+// connected after the extension point.
+.sub.add[`tp; `tables`handler`replay`connect`onConnect`onDisconnect`onEnd!(
+    `symbol$(); .rte.upd; `none; 0b;
+    {[h] TP_H::h};
+    {[h] TP_H::0N};
+    {[d] .log.info[("RTE received .u.end for date %s"; string d)]})];
 
 // @desc Register / extend a TP subscription for `tab` (union of syms; ` means all)
 //
@@ -52,10 +89,8 @@ TP_H:0N;
         .log.error[("Subscription rejected for table [%s]: syms type does not match, expected symbol but got type [%s]"; string[tab]; string type syms)];
         :()
         ];
-    merged:$[tab in key .rte.subscriptions; .rte.subscriptions[tab],syms; (),syms];
-    .rte.subscriptions[tab]:$[` in merged; `; distinct merged];
+    .rte.subscriptions[tab]:.sub.extend[`tp; tab; syms];
     .log.info[("Subscription for [%s] now [%s]"; string tab; ", " sv string (),.rte.subscriptions tab)];
-    if[not null TP_H; TP_H (`.u.sub; tab; .rte.subscriptions tab)];
     };
 
 // @desc Register an enrichment function for `tab` (same name overwrites, with a warning)
@@ -71,33 +106,8 @@ TP_H:0N;
     .log.info[("Added enrichment function [%s] for table [%s]"; string[func]; string[tab])];
     };
 
-// @desc Connect to TP and subscribe to every table registered in `.rte.subscriptions`.
-// No `.u.rep` wrapper — enrichment is stateless so the initial snapshot is discarded.
-.rte.connectTP:{[]
-    h:@[hopen; .tls.dial[.cli.host`tpHost; first CLI_ARGS[`tpPort]]; {.log.warn["Failed to connect to TP: ",x]; 0N}];
-    if[null h; :0b];
-    TP_H::h;
-    {[t;s] TP_H (`.u.sub; t; s)} ' [key[.rte.subscriptions];value[.rte.subscriptions]];
-    .log.info[("Connected to TP at port [%s] and subscribed to [%s]";
-        first CLI_ARGS[`tpPort]; ", " sv string key .rte.subscriptions)];
-    1b
-    };
-
-// @desc Open a TP connection with exponential backoff + jitter
-.rte.connectTPWithRetry:{[maxRetries]
-    i:0;
-    connected:0b;
-    while[(i < maxRetries) and not connected;
-        connected:.rte.connectTP[];
-        if[not connected;
-            delay:(0.1 * 2 xexp i) + 0.1 * first 1?1f;
-            .log.warn[("TP connect attempt %d/%d failed, retrying in %s ms";i+1;maxRetries;string`long$1000*delay)];
-            system"sleep ",string delay;
-        ];
-        i+:1;
-    ];
-    connected
-    };
+// @desc One connect attempt now (the helper's; kept as the operator's entry point)
+.rte.connectTP:{[] .sub.reconnect`tp};
 
 // @desc Publish enriched rows back to TP — called from inside enrichment functions.
 // Rows are reordered to the target schema's columns when the schema is known, and sent in
@@ -142,28 +152,6 @@ TP_H:0N;
     raw!fin
     };
 
-// @desc upd handler called by TP on publish — runs every enrichment registered for `t`.
-// Per-function errors are caught and logged; sibling functions still run.
-//
-// @param t       {symbol}    Source table name
-// @param x       {table|*}   Rows just published by TP
-upd:{[t;x]
-    .log.debug[("[FLOW RTE] upd received | table=%s rows=%d"; string t; $[98h=type x; count x; count first x])];
-    if[not t in value[.rte.enrichmentDict];
-        .log.warn[("No enrichment function registered for table [%s]"; string t)];
-        :()
-        ];
-    enrichmentFuncs: where .rte.enrichmentDict = t;
-    .log.debug[("Enrichment functions for table [%s]: [%s]"; string[t]; ", " sv string enrichmentFuncs)];
-    {[f;t;x]
-        .log.debug[("Running enrichment function [%s] for table [%s]"; string f; string t)];
-        @[value[f];  x; {[f;t;e] .log.error[("Enrichment function [%s] failed for table [%s]: %s"; string f; string t; e)]}[f;t;]]
-        }[;t;x] each enrichmentFuncs;
-    };
-
-// @desc EOD handler — RTE has no persistence, so this is a no-op beyond logging
-.u.end:{[d] .log.info[("RTE received .u.end for date %s"; string d)]};
-
 // Optional enrichment file — loaded before the raw/final pairing so .rte.enrich.<X> transforms
 // are in place when pairs register, and before TP connect so subscriptions go out together.
 .rte.enrichFile:$[(`enrichFile in key CLI_ARGS) and not any first[CLI_ARGS[`enrichFile]]~/:(();""); first CLI_ARGS[`enrichFile];
@@ -180,10 +168,14 @@ if[count .rte.enrichFile;
 // on reconnect, so a TP restart costs seconds rather than a 60 s tick. The gc entry runs at the
 // fast cadence meanwhile (cheap: the RTE holds no data). A period of 0 is left alone.
 //
-// Residual gap, by design until the shared subscriber helper lands: the RTE is stateless and
-// does not replay the TP log, so raw rows the feed published while the RTE was disconnected are
-// never enriched — the final tables miss those rows for good. The fast cadence shrinks the gap
-// to a few seconds; it does not close it.
+// These are the RTE's own cadence functions, plugged into the helper below (.sub.fastOn /
+// .sub.fastOff / .sub.fastReconnect) so the helper's reconnect timer drives them and the
+// message names the RTE's residual gap.
+//
+// Residual gap, by design: the RTE is stateless and does not replay the TP log (replaying would
+// republish every enriched row of the day), so raw rows the feed published while the RTE was
+// disconnected are never enriched — the final tables miss those rows for good. The fast cadence
+// shrinks the gap to a few seconds; it does not close it.
 .rte.tpReconnectMs:{v:"J"$getenv`TP_RECONNECT_MS; $[null v; 2000; 250|v]}[];
 .rte.i.tpTimerSaved:0N;
 .rte.i.tpFastOn:{[]
@@ -202,21 +194,19 @@ if[count .rte.enrichFile;
  };
 // @desc 1b while the timer runs at the reconnect cadence
 .rte.tpFastReconnect:{[] not null .rte.i.tpTimerSaved};
-
-// @desc Reconnection timer — re-establishes the TP subscription when `TP_H` is null
-.timer.funcs[`rteReconnectTP]:{[] if[null TP_H; .rte.i.tpFastOn[]; .log.info["Attempting TP reconnect"]; if[.rte.connectTP[]; .rte.i.tpFastOff[]]]};
+.sub.fastOn:.rte.i.tpFastOn;
+.sub.fastOff:.rte.i.tpFastOff;
+.sub.fastReconnect:.rte.tpFastReconnect;
 
 // @desc Periodic garbage collection
 .timer.funcs[`gc]:{[] .Q.gc[]};
 
-// @desc Clear `TP_H` when the tracked TP handle closes and switch to the fast reconnect cadence
-.hooks.pc[`rteTp]:{[h] if[h~TP_H; .log.warn["Lost connection to TP"]; TP_H::0N; .rte.i.tpFastOn[]]};
-
 // ── Extension point ──────────────────────────────────────────────────────
 .ra.extend[];
 
-// Initial TP connect. If TP is not yet available, the timer reconnects when it comes up.
-if[not .rte.connectTPWithRetry[10];
+// Initial TP connect (10 attempts, backoff with jitter). If TP is not yet available, the
+// helper's timer reconnects when it comes up.
+if[not .sub.connect[`tp];
     .log.warn["TP not available on startup - timer will retry"];
     ];
 

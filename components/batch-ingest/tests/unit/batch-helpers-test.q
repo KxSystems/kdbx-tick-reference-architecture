@@ -10,7 +10,7 @@ schemaCols:`time`sym`price`eventTime`note; schemaTypes:"nsfp ";
 CLI_ARGS:()!(); TABLE:`vectors; COL_MAP:();
 .ut.loadDefs["components/batch-ingest/src/batch.q";
     `.batch.i.delim`TYPE_MAP`.batch.buildSrcTypeStr`.batch.cellParsers`.batch.i.applyCellParsers`.batch.epochCols`.batch.epochUnitMults`.batch.epochMult,
-    `.batch.i.detectMult`.batch.epochToTs`.batch.parseEpochCol`.batch.nullFor`.batch.applyColMap`.batch.mergeQuotedLines`.batch.restoreNewlines];
+    `.batch.i.detectMult`.batch.epochToTs`.batch.parseEpochCol`.batch.nullFor`.batch.colMapMissing`.batch.applyColMap`.batch.mergeQuotedLines`.batch.restoreNewlines];
 
 .ut.feature ".batch.i.delim";
 .ut.match["no -delimiter -> comma (the documented direct-invocation default)"; {CLI_ARGS::()!(); .batch.i.delim[]}; ","];
@@ -80,11 +80,15 @@ t:([] Src:`A`B; Px:1 2f; qty:3 4);
 .ut.match["no mapping -> unchanged"; {COL_MAP::(); .batch.applyColMap t}; t];
 .ut.match["renames each (src;tgt) pair, other columns kept"; {COL_MAP::((`Src;`sym);(`Px;`price)); r:.batch.applyColMap t; COL_MAP::(); cols r}; `sym`price`qty];
 .ut.match["values move with their columns"; {COL_MAP::((`Src;`sym);(`Px;`price)); r:.batch.applyColMap t; COL_MAP::(); r`price}; 1 2f];
-// B1 (see the report): a mapping whose source column is absent indexes past the end of the
-// column list (`c?first m` = count c) and the amend signals 'length — the loader dies with a
-// bare q error instead of reporting the unknown source column.
-.ut.skip["a mapping for a missing source column is ignored (or reported)"; "runtime gap B1 (reports/2026-10-30-contract-unit.md): .batch.applyColMap signals 'length on an unknown -colMap source column"];
-.ut.err["(B1 repro) an unknown source column signals length"; {COL_MAP::enlist (`Nope;`x); r:@[.batch.applyColMap; t; {COL_MAP::(); 'x}]; COL_MAP::(); r}; "length"];
+// B1 (fixed): a mapping whose source column is absent indexed past the end of the column list
+// (`c?first m` = count c) and the amend signalled a bare 'length. The loader now stops with an
+// error that names the column(s) and lists the data's columns; batch.q applies the same check
+// (.batch.colMapMissing) to the file header before the first chunk is read.
+.ut.err["a mapping for a missing source column is reported, naming it and listing the data's columns (B1)"; {COL_MAP::enlist (`Nope;`x); r:@[.batch.applyColMap; t; {COL_MAP::(); 'x}]; COL_MAP::(); r}; "-colMap source column(s) not in the data: Nope; data columns: Src, Px, qty"];
+.ut.err["(B1) every missing source column is named, in -colMap order; the present one is not"; {COL_MAP::((`Nope;`x);(`Src;`sym);(`Also;`y)); r:@[.batch.applyColMap; t; {COL_MAP::(); 'x}]; COL_MAP::(); r}; "-colMap source column(s) not in the data: Nope, Also; data columns: *"];
+.ut.match["(B1) colMapMissing: the absent sources, empty when every mapping applies"; {COL_MAP::((`Nope;`x);(`Src;`sym)); r:(.batch.colMapMissing cols t; .batch.colMapMissing `Nope`Src`Px); COL_MAP::(); r}; (enlist `Nope; `symbol$())];
+.ut.match["(B1) colMapMissing with no mapping is empty"; {COL_MAP::(); .batch.colMapMissing cols t}; `symbol$()];
+.ut.true["(B1) batch.q checks the file header with colMapMissing and exits 1 naming the file's columns"; {ls:read0 hsym `$.ut.home,"/components/batch-ingest/src/batch.q"; i:first where ls like "*missing:.batch.colMapMissing srcCols*"; (not null i) and any (ls i+1+til 3) like "*exit 1*"}];
 
 .ut.feature ".batch.mergeQuotedLines (quote-aware record merging)";
 .ut.match["no quotes: one record per line, nothing carried"; {.batch.mergeQuotedLines ("a,b";"c,d")}; (("a,b";"c,d"); ())];
