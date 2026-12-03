@@ -10,6 +10,8 @@
 .comp.extends:`symbol$();
 .comp.env:`RELOAD_CONCURRENCY`RELOAD_STAGGER_SECS;
 .comp.tiers:`symbol$();
-.comp.version:"0.1.0";
-.comp.core:"1.0.0";
+.comp.version:"0.2.0";
+.comp.core:"1.5.0";
 .comp.modules:`symbol$();
+.comp.writers:enlist `batch;
+.comp.owns:enlist `batch.rest;

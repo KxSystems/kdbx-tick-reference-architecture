@@ -14,3 +14,5 @@
 .comp.version:"0.1.0";
 .comp.core:"1.0.0";
 .comp.modules:`symbol$();
+.comp.writers:`symbol$();
+.comp.owns:`symbol$();

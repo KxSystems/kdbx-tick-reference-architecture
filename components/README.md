@@ -9,7 +9,7 @@ and [CONTRIBUTING.md](../CONTRIBUTING.md) for the step-by-step guide to writing 
 
 | Component | Adds | Depends on | Status |
 | --- | --- | --- | --- |
-| [`intraday-writedown/`](intraday-writedown/README.md) | periodic flush to int-partitions, chained query RDB, `idb` tier (the former tick-x) | core | implemented |
+| [`intraday-writedown/`](intraday-writedown/README.md) | a standalone writedown database (WDB) that flushes int-partitions every few minutes, merges them at end of day and rebuilds days it missed from the TP log; an IDB serving the flushed rows on the `idb` tier; the core RDB as a query-only RDB (the former tick-x, rebuilt on the WDB in core 1.5) | core | implemented |
 | [`query-scaling/`](query-scaling/README.md) | query router, N worker triplets (QP + replica RDB/HDB), deferred-sync GW, REST adapter pool, leader failover | core | implemented |
 | [`query-api/`](query-api/README.md) | validated structured query API (`.api.query`, `.api.qsql`, `.api.meta`, `.api.compareWindows`) on the GW | core | implemented |
 | [`batch-ingest/`](batch-ingest/README.md) | one-shot loader of delimited files into date partitions, HDB refresh tooling | core | implemented |
@@ -45,7 +45,7 @@ never edits `mkdocs.yml`.
 
 ## Contract version
 
-Every manifest carries three version fields (see [ARCHITECTURE.md §5.1](../ARCHITECTURE.md)):
+Every manifest carries three contract-version fields (see [ARCHITECTURE.md §5.1](../ARCHITECTURE.md)):
 
 | Field | Meaning | Checked by |
 | --- | --- | --- |
@@ -57,8 +57,35 @@ The core exposes its version to every process as `.ra.coreVersion`. Bump `.comp.
 a component changes what it declares or exposes; bump `.comp.core` when it starts relying on a
 newer core hook. A component whose `.comp.core` major does not match the running core is
 refused by `startup.sh` with a message naming both versions. Only the major is compared:
-`core/VERSION` is 1.4.0 today (1.1.0 added `.kxgw.addRoutedTarget`, 1.2.0 added
+`core/VERSION` is 1.5.0 today (1.1.0 added `.kxgw.addRoutedTarget`, 1.2.0 added
 `.kxgw.queryThen`, `.kxgw.addEntryPoint`, `.rdb.fillPartitions` and the `scales` / `topology`
 launcher hooks, 1.3.0 the priority election and fenced end of day, 1.4.0 the shared TP
-subscriber `core/utils/sub.q`, all additive) and every shipped manifest still pins
-`.comp.core:"1.0.0"`, which the launcher accepts; a component built on `.sub.*` pins `"1.4.0"`.
+subscriber `core/utils/sub.q`, 1.5.0 per-table storage ownership and the partition primitives
+`core/utils/part.q`, all additive). The components built on 1.5 (intraday-writedown,
+query-scaling, batch-ingest, doc-ingest, dual-mode) pin `.comp.core:"1.5.0"`; the others still
+pin `"1.0.0"`, which the launcher accepts; a component built on `.sub.*` pins `"1.4.0"`.
+
+## Storage ownership
+
+Since core 1.5 every manifest also carries two ownership fields, twelve fields in all:
+
+| Field | Meaning |
+| --- | --- |
+| `.comp.writers` | the writer roles the component brings: the roles of its processes that write HDB partitions; `` `symbol$() `` for none |
+| `.comp.owns` | the tables those roles own, as `<role>.<selector>` symbols (`persisted`, `rest`, a key of `.catalog.roles`, or a table name); `` `symbol$() `` for none |
+
+| Component | `.comp.writers` | `.comp.owns` | Claim at run time |
+| --- | --- | --- | --- |
+| intraday-writedown | `wdb` | `wdb.persisted` | `src/catalog-ext.q`: the persisted tables go to the WDB; the core RDB then owns nothing and never saves |
+| batch-ingest | `batch` | `batch.rest` | none needed: the core default (every partitioned table nobody else claims) |
+| doc-ingest | `ingest` | `ingest.content`, `ingest.vectors` | `src/catalog-ext.q`: the two text tables go to the INGEST listener |
+| query-scaling, query-api, dual-mode, gpu, mcp, deploy | none | none | none (dual-mode's embedding loader runs as the `batch` role) |
+
+Each partitioned table has exactly one owning role. Two roles claiming one table stops every
+process at start-up; a role never writes a table it does not own, except that the `batch` role
+may write another role's table for a closed date, as a delegate. With doc-ingest attached, a
+batch load or an enrichment of `content` or `vectors` for the current day is therefore
+refused. The rule, the on-disk markers and the per-date closure record are described in
+[OPERATIONS.md](../OPERATIONS.md#storage-who-writes-what-and-when-a-day-is-saved);
+[CONTRIBUTING.md §4.1](../CONTRIBUTING.md#41-a-component-that-writes-the-hdb) is the guide for
+a component that writes.

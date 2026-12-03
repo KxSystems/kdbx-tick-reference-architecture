@@ -4,11 +4,16 @@
 # Attaches by: starting the INGEST listener after the core (it dials the GW for .rag.search and
 # every HDB for the post-write refresh). The HDB list comes from the topology: the core HDB,
 # plus every query-scaling worker HDB when that component is attached, so a refresh reaches the
-# vector writer and all readers without a ps-grep. Nothing in a core process changes.
+# vector writer and all readers without a ps-grep. One early extension (catalog-ext.q, every
+# process) claims the content and vectors role tables for the INGEST writer role; no core
+# process's behaviour changes.
 
 DI_DIR="components/doc-ingest"
 
 comp_doc_ingest_env() {
+  # table ownership: INGEST (writer role ingest) owns the content and vectors role tables;
+  # every process loads the claim so every writer agrees on the owner
+  ra_add_ext ALL "$DI_DIR/src/catalog-ext.q"
   echo "  Doc ingest:       [INGEST on $INGEST_PORT, tokenize=$INGEST_TOKENIZE]"
 }
 

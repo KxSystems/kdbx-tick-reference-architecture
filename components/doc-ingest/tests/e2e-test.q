@@ -10,6 +10,11 @@
 //              (sourceType=`doc, content.vectorID backfilled), the HDB appended them to hnsw0
 //              incrementally, a one-hot query retrieves its own chunk first through .api.searchVec,
 //              and (tokenizer permitting) BM25 retrieves it through .api.searchTokens
+//   Phase 3b — table ownership: the listener (writer role ingest) owns content and vectors in
+//              every process (.catalog.owners on the GW and the HDB); the partitions carry its
+//              .owner marker and no build is left under stage$; the batch loader is refused on
+//              content for the current day (exit 3, nothing changed) and loads a past date as
+//              the listener's delegate (delegate=1)
 //   Phase 4  — wire parity: the PyKX client script (how the NVIDIA blueprint talks to a KDB-X
 //              target) when a Python with pykx is available
 //   Phase 5  — lifecycle: restart.sh INGEST comes back with the persisted collection catalogue
@@ -132,6 +137,27 @@ if[not .t.skipIf[not tok; "BM25: token bags written and the chunk retrieves itse
     .t.check["searchTokens returns vectorID/date/score rows"; {(98h=type x) and all `vectorID`date`score in cols x}; st];
     .t.check["BM25 ranks the id2 chunk first"; {x~string id2}; first st`vectorID];
     .t.check[".api.listIndexes shows bm25"; {(98h=type x) and `bm25 in x`index}; idx]];
+
+// ── Phase 3b: table ownership ────────────────────────────────────────────
+.t.section "Phase 3b: table ownership";
+HDB_DIR:getenv`HDB_DIR;
+BI:.ra.home,"/components/batch-ingest";
+.t.marker:{[d;t] f:hsym `$HDB_DIR,"/",string[d],"/",string[t],"/.owner"; $[()~key f; ()!(); [l:read0 f; l:l where l like "*=*"; (`$(l?\:"=")#'l)!(1+l?\:"=")_'l]]};
+.t.rc:{[cmd] r:system cmd," >/dev/null 2>&1; echo $?"; "J"$last r};
+.t.check["the GW resolved the claim: ingest owns content and vectors"; {x~`ingest`ingest}; gwh ".catalog.owner each `content`vectors"];
+.t.check["the HDB resolved the same owners (the claim is an early extension in every process)"; {x~`ingest`ingest}; hdbh ".catalog.owner each `content`vectors"];
+.t.check["the persisted tables keep their saver"; {x~`rdb}; gwh ".catalog.owner `energy"];
+.t.check["today's content and vectors carry the listener's .owner marker"; {all {(x[`role]~"ingest") and (x[`writer]~"ingest") and x[`delegate]~enlist "0"} each x}; .t.marker[.z.D] each `content`vectors];
+.t.check["no build left under stage$"; {0=count x}; (),@[key; hsym `$HDB_DIR,"/stage$"; {()}]];
+ccsv:HDB_DIR,"/../own-content.csv";
+(hsym `$ccsv) 0: ("sourceID,recordID,content,sourceType"; "b1,br1,batch text,note");   / not a `doc row, not the listener's collection
+nToday:.t.hdbCount[`content];
+.t.check["the batch loader is refused on content for the current day: exit 3"; {x=3}; .t.rc["env ",BI,"/scripts/batch-load.sh -f ",ccsv," -t content -d ",string[.z.D]," -s ownership",envArg]];
+.t.check["...and today's content is unchanged"; {x=nToday}; .t.hdbCount[`content]];
+PAST:2024.02.29;
+.t.check["a past date loads as the listener's delegate: exit 0"; {x=0}; .t.rc["env ",BI,"/scripts/batch-load.sh -f ",ccsv," -t content -d ",string[PAST]," -s ownership",envArg]];
+.t.check["...marked delegate=1 for the owner ingest"; {(x[`role]~"ingest") and (x[`writer]~"batch") and x[`delegate]~enlist "1"}; .t.marker[PAST;`content]];
+.t.check["...and served by the hdb tier"; {x=1}; .t.q[`hdb; "count select from content where date=",string PAST]];
 
 // ── Phase 4: wire parity (PyKX client) ───────────────────────────────────
 .t.section "Phase 4: PyKX wire parity";

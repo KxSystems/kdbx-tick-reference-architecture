@@ -47,6 +47,21 @@ if[0=count GW_PORT; .ra.fatal["GW port unknown: pass -gwPort or set GW_PORT"]];
 if[any null (.ingest.content;.ingest.vectors); .ra.fatal["doc-ingest: .catalog.roles`content / `vectors are not set — is the dual-mode component attached (catalog-ext.q early extension)?"]];
 if[not all (.ingest.content;.ingest.vectors) in tables`.; .ra.fatal["doc-ingest: content/vectors role tables not loaded from SCHEMA_DIR"]];
 
+// ── Ownership (writer role `ingest) ───────────────────────────────────────
+// This process owns the content and vectors role tables (src/catalog-ext.q claims them, in
+// every process). It refuses to start when the catalog says otherwise — the claim was not
+// loaded, or another role claims the tables — instead of failing at the first insert. Every
+// write is checked again (.hdbw.savePart -> .part.check). The first write of a date, and a
+// write over a stub, are built aside and renamed in; later writes append in place.
+.part.setRole`ingest;
+{[t] if[not `ingest~o:.catalog.owner t;
+    .ra.fatal["doc-ingest: table ",string[t]," is owned by the writer role [",string[o],"], not [ingest]: load components/doc-ingest/src/catalog-ext.q as an early extension (RA_EXT_ALL / -extAll; the launcher's env hook does), and check that no other role claims it"]]
+ } each (.ingest.content;.ingest.vectors);
+@[.part.ensureSym; HDB_DIR; {[e] .ra.fatal["doc-ingest: cannot create the HDB sym file under ",(1_string HDB_DIR),": ",e]}];
+// Builds a dead writer left under <HDB_DIR>/stage$ are removed (every writer sweeps at start;
+// a live build, and another host's recent one, are kept: .part.sweep)
+@[.part.sweep[;.part.staleMin]; HDB_DIR; {[e] .log.warn["Could not sweep abandoned builds under stage$: ",e]}];
+
 // ── Tokenizer (pykx + transformers), best effort ─────────────────────────
 // Mirrors the offline producer's tokenization (same model tokenizer, add_special_tokens=False)
 // so ingested chunks land token-aligned with the enrichment pipeline's token bags. The encode
@@ -251,9 +266,18 @@ if[not all (.ingest.content;.ingest.vectors) in tables`.; .ra.fatal["doc-ingest:
         chunkType:`$.ingest.sf[;`type] each cms;
         metadata:cmRaw);
     scCh:cols .ingest.content; scCV:cols .ingest.vectors;
+    // Each write is checked against the table's owner (.hdbw.savePart -> .part.check; this
+    // process is the owner, so a refusal means the catalog changed under it). The first write
+    // of a date, and a write over a stub, are built aside and renamed in; later ones append.
     // Content FIRST, then vectors: two splay writes with no transaction between them. A
     // vectors-side failure leaves content rows whose chunks are simply unsearchable (nothing
     // wrong is ever returned); the reverse order would index vectors with no text behind them.
+    // savePart signals only when the rows themselves could not be written: its closing step,
+    // empty tables where a partition lacks one (.hdbw.fill, core/utils/part.q), builds each
+    // stub aside and renames it in only where nothing exists, never touches another writer's
+    // table directory, and logs rather than signals — so a batch that is on disk is never
+    // reported as failed (the former .Q.chk raised after the write when it met another
+    // writer's half-written table, and a client retry then duplicated the batch).
     @[{[a] .hdbw.savePart[HDB_DIR; a`dt; .ingest.content; a`t; a`sc]};
         `dt`t`sc!(dt; scCh xcols ch; scCh);
         {[e] .log.error["ingest: content write FAILED — nothing committed for this batch: ",e];

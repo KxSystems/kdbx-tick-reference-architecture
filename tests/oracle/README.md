@@ -39,7 +39,7 @@ for D1–D7 (IMPLEMENTATION.md "Known defects"), so the oracle is expected to pa
 ## How it runs
 
 `run_oracle.py` runs the standalone security suite, then drives `core/tests/run_e2e.py` with the
-component list, `-m 2`, `--port QR_PORT REST_PORT INGEST_PORT [IDB_PORT CHAINED_RDB_PORT] [MCP_PORT]`,
+component list, `-m 2`, `--port QR_PORT REST_PORT INGEST_PORT [IDB_PORT WDB_PORT] [MCP_PORT]`,
 `--port-range 12`, the reference e2e stack's settings (`QUERY_TIMEOUT=3`, `REQ_TIMEOUT=6`,
 `MAX_QUEUE_DEPTH=2`, `VECTOR_HDB_COUNT=2`, MiniLM 384d CS, tokenize-on-write) and
 `--suite tests/oracle/oracle-suite.q`. The wrapper suite starts `e2e_oracle.py` against the running

@@ -178,18 +178,24 @@ spec:
                 -tplogDir /opt/ra/app/tplogs -hdbDir /opt/ra/app/hdb -schemaDir "$SCHEMA_DIR" \
                 -tpPort 5010 -tpHost tp.{{ $suffix }} \
                 -hdbPort 5041 -hdbHost hdb-replica-${IDX}.hdb-replica.{{ $suffix }} \
-                -role follower -procName RDB_${IDX}
+                -role follower{{ if $c.intradayWritedown.enabled }} -idbDir /opt/ra/app/idb -idbPort 5015 -idbHost idb.{{ $suffix }}{{ end }}{{ include "kdbx-tick.extArgs" (dict "root" . "role" "rdb-replica") }} -procName RDB_${IDX}
           ports: [{ containerPort: 5040 }]
           {{- include "kdbx-tick.resources" . | nindent 10 }}
           {{- include "kdbx-tick.probes" (dict "root" . "role" "rdb-replica") | nindent 10 }}
           volumeMounts:
             - { name: hdb-data, mountPath: /opt/ra/app/hdb }
             - { name: tplogs,   mountPath: /opt/ra/app/tplogs }
+            {{- if $c.intradayWritedown.enabled }}
+            - { name: idb-data, mountPath: /opt/ra/app/idb, readOnly: true }
+            {{- end }}
             - { name: license,  mountPath: /opt/kx/k4.lic, subPath: k4.lic, readOnly: true }
             {{- include "kdbx-tick.tlsVolumeMount" . | nindent 12 }}
       volumes:
         {{- include "kdbx-tick.hdbVolume" . | nindent 8 }}
         {{- include "kdbx-tick.tplogsVolume" . | nindent 8 }}
+        {{- if $c.intradayWritedown.enabled }}
+        {{- include "kdbx-tick.idbVolume" . | nindent 8 }}
+        {{- end }}
         - { name: license, secret: { secretName: {{ .Values.license.secretName }} } }
         {{- include "kdbx-tick.tlsVolume" . | nindent 8 }}
 ---

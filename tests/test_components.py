@@ -9,6 +9,9 @@ with an underscore, excluding deploy):
   * README.md exists, starts with a `# ` title, has the required sections, and is picked up
     by the generated docs nav (scripts/mkdocs_hooks.py; mkdocs.yml is never edited by hand)
   * scripts/hooks.sh, if present, parses (bash -n) and defines only comp_<name>_* functions
+  * .comp.writers / .comp.owns declare table ownership: every <role>.<selector> names one of
+    the component's writer roles, and every claim beyond the core defaults is made at run time
+    by src/catalog-ext.q, loaded in every process (ra_add_ext ALL in scripts/hooks.sh)
   * .comp.version and .comp.core are semver strings, .comp.core's major equals core/VERSION's
     major, and .comp.modules names only KDB-X-shipped kx.* modules that the component's own
     sources actually `use` (the KDB-X-only dependency rule; the launcher checks they are
@@ -27,7 +30,8 @@ _spec.loader.exec_module(mkdocs_hooks)
 COMPONENTS = ROOT / 'components'
 FIELDS = ('name', 'requires', 'processes', 'overrides', 'extends', 'env', 'tiers')
 STRING_FIELDS = ('version', 'core')          # semver strings, e.g. .comp.core:"1.0.0";
-SYMBOL_FIELDS = ('modules',)                 # symbol lists like the FIELDS above
+SYMBOL_FIELDS = ('modules', 'writers', 'owns')   # symbol lists like the FIELDS above
+CORE_OWNERSHIP_DEFAULTS = {'rdb.persisted', 'batch.rest'}   # core/utils/catalog.q's built-in claims
 SEMVER = re.compile(r'^(\d+)\.(\d+)\.(\d+)$')
 USE_MODULE = re.compile(r'use\s*`(kx\.[a-z0-9_.]+)')
 CORE_VERSION = (ROOT / 'core/VERSION').read_text().strip()
@@ -95,6 +99,36 @@ class ComponentContract(unittest.TestCase):
                     self.assertRegex(mod, r'^kx\.[a-z0-9_.]+$',
                                      f'module {mod} is not a KDB-X-shipped kx.* module (only kx.* may be declared)')
                 self.assertEqual(len(m['modules']), len(set(m['modules'])), 'duplicate module declared')
+
+    def test_ownership_fields(self):
+        """.comp.writers / .comp.owns: present, well formed, and backed by a run-time claim."""
+        seen = {}
+        for comp in [COMPONENTS / '_template', COMPONENTS / 'deploy'] + components():
+            with self.subTest(component=comp.name):
+                m = manifest(comp)
+                for field in ('writers', 'owns'):
+                    self.assertIn(field, m, f'.comp.{field} missing or not a one-line symbol list')
+                for entry in m['owns']:
+                    self.assertRegex(entry, r'^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$',
+                                     f'.comp.owns entry {entry} is not <role>.<selector>')
+                    role, selector = entry.split('.', 1)
+                    self.assertIn(role, m['writers'], f'{entry}: role {role} is not in .comp.writers')
+                    other = seen.setdefault(selector, (role, comp.name))
+                    self.assertEqual(other[0], role,
+                                     f'selector {selector} is declared for {other[0]} by {other[1]} and for {role} here')
+                claims = [e for e in m['owns'] if e not in CORE_OWNERSHIP_DEFAULTS]
+                if not claims:
+                    continue
+                ext = comp / 'src/catalog-ext.q'
+                self.assertTrue(ext.is_file(), f'{claims} need src/catalog-ext.q to claim them at run time')
+                text = re.sub(r'[ \t]', '', ext.read_text())
+                for entry in claims:
+                    role, selector = entry.split('.', 1)
+                    self.assertIn(f'.catalog.claim[`{role};`{selector};', text,
+                                  f'src/catalog-ext.q has no .catalog.claim for {entry}')
+                hooks = (comp / 'scripts/hooks.sh').read_text()
+                self.assertRegex(hooks, r'(?m)^\s*ra_add_ext\s+ALL\s+\S*catalog-ext\.q',
+                                 'scripts/hooks.sh does not load src/catalog-ext.q in every process (ra_add_ext ALL)')
 
     def test_modules_match_sources(self):
         """Every kx.* module a component's runtime sources `use` is declared in .comp.modules."""

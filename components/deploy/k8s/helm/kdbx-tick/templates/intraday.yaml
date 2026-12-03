@@ -2,11 +2,17 @@
 {{- $suffix := include "kdbx-tick.svcSuffix" . -}}
 {{- $img := include "kdbx-tick.image" . -}}
 {{- $q := .Values.qConfig -}}
-# ── intraday-writedown: IDB (int-partitions) and CHAINED_RDB (query role) ───
-# The core RDB runs with -role writedown (core.yaml) and flushes to IDB_DIR every
-# intradayWritedown.flushIntervalMin; the IDB serves those partitions as the `idb tier; the
-# chained RDB serves the un-flushed tail as the GW's rdb tier. IDB_DIR is one shared volume
-# (RWX in multi-node clusters) mounted by all three.
+{{- $c := .Values.components -}}
+{{- $tc := int .Values.tripletCount -}}
+# ── intraday-writedown: IDB (the current day's int-partitions) and WDB (the only saver) ───
+# The core RDB runs with -role query (core.yaml): it serves the `rdb tier, holds only the rows
+# the WDB has not flushed and never saves. The WDB subscribes to the TP on its own connection,
+# flushes to IDB_DIR every intradayWritedown.flushIntervalMin, merges the day into the HDB at
+# end of day and rebuilds unclosed days from their TP logs when it starts; the IDB serves the
+# current day's flushed partitions as the `idb tier. IDB_DIR is one shared volume (RWX in
+# multi-node clusters): WDB read-write, IDB and every RDB read. The WDB also needs the HDB
+# volume read-write and the TP logs. Restarting a dead WDB pod is the StatefulSet's job; the
+# WDB recovers its own state on every start.
 apiVersion: v1
 kind: Service
 metadata:
@@ -50,7 +56,8 @@ spec:
           args:
             - |
               exec q components/intraday-writedown/src/idb.q -p 5015 -T {{ $q.queryTimeoutSecs }} -s 0 \
-                -hdbDir /opt/ra/app/hdb -idbDir /opt/ra/app/idb -schemaDir "$SCHEMA_DIR" -procName IDB
+                -hdbDir /opt/ra/app/hdb -idbDir /opt/ra/app/idb -schemaDir "$SCHEMA_DIR" \
+                -tpPort 5010 -tpHost tp.{{ $suffix }} -procName IDB
           ports: [{ containerPort: 5015 }]
           {{- include "kdbx-tick.resources" . | nindent 10 }}
           {{- include "kdbx-tick.probes" (dict "root" . "role" "idb") | nindent 10 }}
@@ -68,37 +75,39 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: chained-rdb
+  name: wdb
   labels:
     {{- include "kdbx-tick.labels" . | nindent 4 }}
 spec:
-  selector: { app: chained-rdb }
+  selector: { app: wdb }
   ports: [{ port: 5017, name: q-ipc }]
 ---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: chained-rdb
+  name: wdb
   labels:
     {{- include "kdbx-tick.labels" . | nindent 4 }}
 spec:
-  serviceName: chained-rdb
+  serviceName: wdb
   replicas: 1
-  selector: { matchLabels: { app: chained-rdb } }
+  selector: { matchLabels: { app: wdb } }
   template:
     metadata:
-      labels: { app: chained-rdb }
-      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "chained-rdb") }}
+      labels: { app: wdb }
+      {{- with include "kdbx-tick.scrapeAnnotations" (dict "root" . "role" "wdb") }}
       annotations:
         {{- . | nindent 8 }}
       {{- end }}
     spec:
       securityContext:
         {{- include "kdbx-tick.securityContext" . | nindent 8 }}
+      terminationGracePeriodSeconds: {{ .Values.gracefulShutdown.terminationGracePeriodSeconds }}
       {{- include "kdbx-tick.podExtras" . | nindent 6 }}
-      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "chained-rdb") | nindent 6 }}
+      {{- include "kdbx-tick.chownInit" (dict "root" . "dirs" "/opt/ra/app/tplogs /opt/ra/app/hdb /opt/ra/app/idb") | nindent 6 }}
+      {{- include "kdbx-tick.topologySpread" (dict "root" . "role" "wdb") | nindent 6 }}
       containers:
-        - name: chained-rdb
+        - name: wdb
           image: {{ $img }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
@@ -106,13 +115,18 @@ spec:
           command: ["sh","-c"]
           args:
             - |
-              exec q core/src/rdb.q -p 5017 -T {{ $q.queryTimeoutSecs }} -s 0 \
-                -tplogDir /opt/ra/app/tplogs -hdbDir /opt/ra/app/hdb -schemaDir "$SCHEMA_DIR" \
-                -tpPort 5010 -tpHost tp.{{ $suffix }} -hdbPort 5012 -hdbHost hdb-0.hdb.{{ $suffix }} \
-                -idbDir /opt/ra/app/idb -role chained{{ include "kdbx-tick.extArgs" (dict "root" . "role" "chained-rdb") }} -procName CHAINED_RDB
+              {{- /* the saver's HDB reload list: the core HDB plus every worker HDB (query-scaling) */}}
+              components/deploy/docker/entrypoints/ensure-sym.sh /opt/ra/app/hdb || exit 1
+              exec q components/intraday-writedown/src/wdb.q -p 5017 -s 0 \
+                -tpPort 5010 -tpHost tp.{{ $suffix }} -tplogDir /opt/ra/app/tplogs \
+                -hdbDir /opt/ra/app/hdb -idbDir /opt/ra/app/idb -idbPort 5015 -idbHost idb.{{ $suffix }} \
+                -schemaDir "$SCHEMA_DIR" \
+                -hdbPort 5012{{ if $c.queryScaling.enabled }}{{ range $i := until $tc }} 5041{{ end }}{{ end }} \
+                -hdbHost hdb-0.hdb.{{ $suffix }}{{ if $c.queryScaling.enabled }}{{ range $i := until $tc }} hdb-replica-{{ $i }}.hdb-replica.{{ $suffix }}{{ end }}{{ end }} \
+                -flushIntvMin {{ .Values.intradayWritedown.flushIntervalMin }} -procName WDB
           ports: [{ containerPort: 5017 }]
           {{- include "kdbx-tick.resources" . | nindent 10 }}
-          {{- include "kdbx-tick.probes" (dict "root" . "role" "chained-rdb") | nindent 10 }}
+          {{- include "kdbx-tick.probes" (dict "root" . "role" "wdb") | nindent 10 }}
           volumeMounts:
             - { name: idb-data, mountPath: /opt/ra/app/idb }
             - { name: hdb-data, mountPath: /opt/ra/app/hdb }

@@ -1,14 +1,15 @@
 // tests/unit/manifests-test.q — every components/<name>/component.q manifest, checked from q
 // (the launcher reads them with sed and tests/test_components.py checks them from Python; this
-// pins the same contract where a q process would read it): the ten fields, their types, the
+// pins the same contract where a q process would read it): the twelve fields, their types, the
 // name/directory agreement, requires pointing at real components, overrides/extends naming core
 // processes, semver strings, a core major that matches core/VERSION, kx.* module names, and
-// every declared env var exported by component.env.
+// every declared env var exported by component.env, and the table-ownership declaration
+// (.comp.writers / .comp.owns) with its run-time claim (src/catalog-ext.q, ra_add_ext ALL).
 // Run through: q tests/unit/run-unit.q -suite manifests -q
 compDir:.ut.home,"/components";
 names:string (key hsym `$compDir) except `README.md;
 names:names where {not ()~key hsym `$x} each (compDir,"/"),/:names,\:"/component.q";
-fields:`name`requires`processes`overrides`extends`env`tiers`version`core`modules;
+fields:`name`requires`processes`overrides`extends`env`tiers`version`core`modules`writers`owns;
 coreProcs:`TP`RDB`HDB`GW`FH`RTE;
 coreMajor:"J"$first "." vs trim first read0 hsym `$.ut.home,"/core/VERSION";
 isSemver:{[v] $[not 10h=type v; 0b; not 3=count p:"." vs v; 0b; all (0<count each p) and all each p in\: "0123456789"]};
@@ -33,6 +34,24 @@ manifest:{[n]
     v:{(1+x?":")_x} each ls;
     k!value each fixSyms each v
  };
+// Ownership declaration. An entry of .comp.owns is `<role>.<selector>: split at the first dot.
+ownRole:{[o] `$(s?".")#s:string o};
+ownSel:{[o] `$(1+s?".")_s:string o};
+// The core's own defaults (core/utils/catalog.q): restating one needs no run-time claim; every
+// other entry is a level-1 claim the component must make from an early extension.
+coreDefaults:`rdb.persisted`batch.rest;
+needsClaim:{[owns] $[11h=type owns; owns where not owns in coreDefaults; `symbol$()]};
+// Selectors a list of owns entries names for more than one role
+dupSel:{[owns] if[not 11h=type owns; :enlist `$"<owns is not a symbol list>"]; o:distinct owns; s:ownSel each o; (`symbol$()),distinct s where 1<sum each s=/:s};
+// Roles of owns entries that are not among `writers`
+strayRoles:{[owns;writers] if[not all 11h=type each (owns;writers); :enlist `$"<not symbol lists>"]; (`symbol$()),(distinct ownRole each owns) except writers};
+isPrefix:{[p;l] p~(count p)#l};
+// Lines of a component file with blanks removed ("" list when the file is absent)
+squashed:{[n;rel] f:hsym `$compDir,"/",n,"/",rel; $[()~key f; (); {x except " \t"} each read0 f]};
+// Does src/catalog-ext.q hold `.catalog.claim[`<role>;`<selector>;...` for this entry?
+hasClaim:{[n;o] any isPrefix[".catalog.claim[`",string[ownRole o],";`",string[ownSel o],";"] each squashed[n;"src/catalog-ext.q"]};
+// Does hooks.sh add that file as an early extension (every process)?
+hasExtAll:{[n] any {isPrefix["ra_add_extALL";x] and 0<count ss[x;"catalog-ext.q"]} each squashed[n;"scripts/hooks.sh"]};
 // Variables component.env exports
 envExports:{[n]
     f:hsym `$compDir,"/",n,"/component.env";
@@ -50,7 +69,7 @@ check:{[n]
     .ut.feature "components/",n,"/component.q";
     N::n;
     .ut.true["the manifest loads"; {M::manifest N; 99h=type M}];
-    .ut.match["defines exactly the ten contract fields"; {asc key M}; asc fields];
+    .ut.match["defines exactly the twelve contract fields"; {asc key M}; asc fields];
     .ut.type["name is a symbol atom"; {M`name}; -11h];
     $[n~"_template";
         .ut.match["the template's name is `template"; {M`name}; `template];
@@ -65,6 +84,15 @@ check:{[n]
     .ut.true["core is a semver string"; {isSemver M`core}];
     .ut.eq["core major matches core/VERSION"; {"J"$first "." vs M`core}; coreMajor];
     .ut.true["modules are kx.* names"; {all {x like "kx.*"} each string M`modules}];
+    .ut.type["writers is a symbol list"; {M`writers}; 11h];
+    .ut.type["owns is a symbol list"; {M`owns}; 11h];
+    .ut.true["every owns entry is <role>.<selector>, both non-empty"; {$[11h=type M`owns; all {(not null ownRole x) and not null ownSel x} each M`owns; 0b]}];
+    .ut.match["every role in owns is one of the component's writers"; {strayRoles[M`owns; M`writers]}; `symbol$()];
+    .ut.match["no table selector is claimed for two roles by one manifest"; {dupSel M`owns}; `symbol$()];
+    $[count needsClaim M`owns;
+        [.ut.match["every claim beyond the core defaults is made by src/catalog-ext.q (.catalog.claim[`role;`selector;...])"; {(`symbol$()),o where not hasClaim[N] each o:needsClaim M`owns}; `symbol$()];
+         .ut.true["and hooks.sh loads it in every process (ra_add_ext ALL ...catalog-ext.q)"; {hasExtAll N}]];
+        .ut.true["no claim beyond the core defaults: nothing to register at run time"; {1b}]];
     $[count M`env;
         [.ut.true["component.env exists when env vars are declared"; {not ()~key hsym `$compDir,"/",N,"/component.env"}];
          .ut.match["every declared env var is exported by component.env"; {M[`env] except envExports N}; `symbol$()]];
@@ -107,4 +135,11 @@ mf:{[n] MF names?n};                            / manifest by directory name (st
 .ut.match["every query tier a component registers is a non-core tier name"; {t:raze {(),x`tiers} each MF; t except `rdb`hdb}; raze {(),x`tiers} each MF];
 .ut.true["mcp is q-free: no processes, no overrides, no extends, requires query-api"; {m:mf "mcp"; (0=count m`processes) and (0=count m`overrides) and (0=count m`extends) and ((),m`requires)~enlist `$"query-api"}];
 .ut.true["deploy is a packaging layer: no processes, no extends, no env"; {m:mf "deploy"; all 0=count each m`processes`extends`env}];
+.ut.match["ownership helpers: role and selector split at the first dot"; {(ownRole `ingest.content; ownSel `ingest.content; ownSel `batch.rest)}; `ingest`content`rest];
+.ut.match["ownership helpers: the core defaults need no run-time claim, anything else does"; {needsClaim `rdb.persisted`batch.rest`wdb.persisted`ingest.content}; `wdb.persisted`ingest.content];
+.ut.true["ownership self-check: doc-ingest's claims are found, a claim it does not make is not"; {(all hasClaim["doc-ingest"] each `ingest.content`ingest.vectors) and (not hasClaim["doc-ingest";`ingest.nosuch]) and not hasClaim["batch-ingest";`batch.rest]}];
+.ut.match["the writer roles the components bring (batch, ingest and the intraday saver)"; {asc distinct raze {(),x`writers} each MF}; asc `batch`ingest`wdb];
+.ut.match["no two components declare the same <role>.<selector>, and no selector is declared for two roles"; {o:(`symbol$()),raze {(),x`owns} each MF; (count[o]-count distinct o; dupSel o)}; (0; `symbol$())];
+.ut.match["ownership self-check: a selector declared for two roles is reported"; {dupSel `wdb.persisted`rdb.persisted`batch.rest}; enlist `persisted];
+.ut.match["batch-ingest restates the core default (batch owns the rest); doc-ingest owns the content and vectors roles"; {((mf "batch-ingest")`owns; (mf "doc-ingest")`owns)}; (enlist `batch.rest; `ingest.content`ingest.vectors)];
 .ut.true["requires form a tree rooted at core: query-api, batch-ingest, intraday-writedown and query-scaling need nothing"; {all 0=count each {(mf x)`requires} each ("query-api";"batch-ingest";"intraday-writedown";"query-scaling")}];

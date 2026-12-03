@@ -141,14 +141,23 @@ loading, indexing and search plumbing can be exercised without a model.
   overrides `.api.searchTargetFor` / `.api.validateSearchParams` so a GPU index name routes to
   `searchVecGpu` with validated CAGRA search parameters.
 - **doc-ingest**: a resident listener (`INGEST`) appending to today's content/vectors
-  partitions with `.hdb.refresh` (incremental) fanned writer-first to every HDB.
+  partitions with `.hdb.refresh` (incremental) fanned writer-first to every HDB. It owns the
+  two role tables, so `batch-load.sh -t content` and `enrich.sh` are then refused for the
+  current day (exit 3) and write closed dates only, as delegates.
 - **mcp**: exposes `.api.searchVec/searchTokens/listIndexes` and the structured API to an LLM
   client; it registers the search tools only when `.api.searchVec` exists on the GW.
 
 ## Trade-offs
 
-- The association `content.vectorID` is a positional column rewrite; `enrich-load.q` refuses
-  if the partition changed between read and write, so run enrichment in a quiet window.
+- Table ownership: this component brings no writer role of its own. Its loaders run as the
+  `batch` role, which owns the content and vectors tables by the core default (any date may be
+  loaded) unless doc-ingest is attached. `enrich-load.q` checks both tables before it writes
+  either; the vectors partition is built aside and renamed in, so a failed load leaves it as
+  it was.
+- The association `content.vectorID` is a positional column rewrite, still made in place: the
+  nested column is two files and cannot be swapped by one rename. `enrich-load.q` refuses if
+  the partition changed between read and write, so run enrichment with no concurrent writer
+  of that content partition. See "Known gap" below for what a failure in that write leaves.
 - One writer per index copy: a second writer on the same `AIUROOT` is blocked by the library's
   lock. Readers are eventually consistent (next refresh or timer retry).
 - A degraded index is served, not withheld: searches keep answering from the persisted copy
@@ -156,6 +165,48 @@ loading, indexing and search plumbing can be exercised without a model.
   repaired. The alternative (refusing every search) was judged worse for a reference stack.
 - Model, dimension, metric and prefixes are deployment constants; changing them means
   re-enriching every date and `--rebuild`.
+
+## Known gap: the in-place `content/vectorID` rewrite
+
+Every other partition write in the stack is built aside under `$HDB_DIR/stage$` and renamed
+into place. One write is not: the last step of `src/enrich-load.q`,
+``(` sv cPath,`vectorID) set newVID``, replaces the nested column `vectorID` of the live
+`$HDB_DIR/<date>/<content table>` directory. A nested column is two files, `vectorID` and
+`vectorID#`, and `set` writes them one after the other. This is accepted for now and is not
+planned to change in this release.
+
+The failure window opens when that `set` starts and closes when both files are complete.
+It is short for a small partition and grows with the number of content rows of the date.
+Inside it:
+
+- **The loader is killed, the host dies, or the disk fills.** The two files no longer
+  belong together: one is new and the other old, or one is truncated. The column is
+  corrupt. A query that reads `vectorID` for that date fails or returns associations that
+  belong to other rows. Every other column of the partition, the `vectors` table and the
+  sym file are untouched. Nothing rolls the column back, because no copy of the old column
+  is kept.
+- **A reader maps the partition.** An HDB that reads `vectorID` for that date during the
+  window can see the same mismatch for that query. It clears when the write completes and
+  the HDB reloads.
+- **Another writer changes the same content partition.** `enrich-load.q` snapshots
+  `sourceID` and `recordID`, builds the new column by position, re-reads both columns and
+  refuses if they changed. A writer that appends to or re-sorts the partition after that
+  re-read and before the `set` completes leaves `vectorID` short or misaligned, with no
+  error. The ownership check narrows this: with doc-ingest attached the loader is a delegate
+  and is refused on any open date, which is the only date the listener writes. It does not
+  cover a second `enrich-load.q` or a batch load of the same content date.
+
+The write also leaves the table's `.owner` marker as it was, so the marker does not record
+that a delegate changed the directory.
+
+Recovery is to re-run `enrich-load.q` for the same date with the same vectors file and its
+map file. The column is derived only from the map file and from `sourceID` and `recordID`,
+which the rewrite never touches, so a second run rewrites both files completely. The
+`vectors` partition of the first run was already committed before the failed write, so pass
+`-mode overwrite` when that partition came from this one file: the default `append` would
+add the same vector rows a second time. Keep both files until the load has exited 0 and a
+query on `vectorID` for the date succeeds, and reload the HDBs only then. To stay out of the
+window, run enrichment for a date with no other writer of that content partition.
 
 ## Testing
 
@@ -172,7 +223,9 @@ API rules, incremental refresh, when scaled capability routing, and finally an e
 followed by a restart of the writer HDB: every partitioned table still answers on the `hdb`
 tier and the persisted index comes back with its original row count instead of being rebuilt
 empty. Without a model it falls back to `--fake` vectors and skips the semantic checks.
-`q tests/unit/run-unit.q -suite index-rebuild -q` covers the rebuild policy without a stack.
+`q tests/unit/run-unit.q -suite index-rebuild -q` covers the rebuild policy without a stack,
+and `-suite enrich-ownership` runs `enrich-load.q` as a real process against a scratch HDB
+(owner, delegate, refusals on an open date, both tables checked before either write).
 
 ## Diagram
 

@@ -113,6 +113,9 @@ echo ""
 for c in $RA_COMPONENTS; do ra_call "$c" pre_core; done
 
 core_launch TP
+# Components that must be subscribed before any publisher starts (intraday-writedown under
+# REALTIME_PERSIST=0: with no TP log, what is published before the WDB registers is never saved)
+for c in $RA_COMPONENTS; do ra_call "$c" post_tp; done
 core_launch RDB
 core_launch HDB
 core_launch FH

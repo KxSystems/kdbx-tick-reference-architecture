@@ -71,6 +71,11 @@ SCRATCH=/opt/ra/app/enrich
   exit 1
 }
 
+# The HDB sym file must exist before enrich-load.q's first .Q.en: this job can be a first writer
+# of a fresh HDB alongside the stack's own writers (ensure-sym.sh: atomic, a no-op when sym is
+# in place). Done before the embedding step so a damaged HDB is reported before the GPU time.
+"$(dirname "${BASH_SOURCE[0]}")/ensure-sym.sh" /opt/ra/app/hdb || exit 1
+
 FAKE_ARGS=()
 [ "$ENRICH_FAKE" = "1" ] && FAKE_ARGS=(--fake)
 REUSE_ARGS=()

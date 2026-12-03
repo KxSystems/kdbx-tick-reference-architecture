@@ -105,7 +105,7 @@ def main():
            '--env', 'HF_HUB_OFFLINE=1', '--env', 'TRANSFORMERS_OFFLINE=1', '--env', 'INGEST_TOKENIZE=1',
            '--env', f'INGEST_PYTHON={PY}', '--env', f'DM_PYTHON={PY}']
     if 'intraday-writedown' in COMPS.split(','):
-        cmd += ['--port', 'IDB_PORT', '--port', 'CHAINED_RDB_PORT']
+        cmd += ['--port', 'IDB_PORT', '--port', 'WDB_PORT']
     if WITH_MCP:
         cmd += ['--port', 'MCP_PORT', '--env', 'MCP_TOON_OUTPUT=0', '--env', 'EMBED_DEVICE=cpu']
     if KEEP:

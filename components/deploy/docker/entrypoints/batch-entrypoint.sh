@@ -47,6 +47,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/reload-ports.sh"
 [ -n "$BATCH_DATE" ]  || { echo "ERROR: set BATCH_DATE env var (compose: LOAD_DATE=2026.04.17)" >&2; exit 1; }
 [ -s /opt/ra/input.csv ] || { echo "ERROR: set BATCH_FILE env var to a non-empty host CSV path" >&2; exit 1; }
 
+# The HDB sym file must exist before the first .Q.en: this job can be a first writer of a fresh
+# HDB alongside the stack's own writers (ensure-sym.sh: atomic, a no-op when sym is in place).
+"$(dirname "${BASH_SOURCE[0]}")/ensure-sym.sh" /opt/ra/app/hdb || exit 1
+
 echo "── batch.q: $BATCH_TABLE / $BATCH_DATE (mode=$BATCH_MODE) ──"
 OPT_ARGS=()
 [ -n "$BATCH_COLMAP" ] && OPT_ARGS+=(-colMap "$BATCH_COLMAP")

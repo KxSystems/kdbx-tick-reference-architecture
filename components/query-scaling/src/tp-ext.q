@@ -19,7 +19,7 @@
 //                 priorities are static configuration (role default or RDB_EOD_PRIORITY), so a
 //                 TP restart re-derives the same leader once the RDBs have reconnected; nobody
 //                 has to ask for the role, and a returning higher-priority RDB (the core -role
-//                 leader, the intraday-writedown RDB) reclaims it.
+//                 leader) reclaims it.
 //   registration  .u.regRDB is wrapped: a re-registration under a procName whose earlier handle
 //                 is still marked alive supersedes it, and nobody is leader at registration —
 //                 the flag follows readiness. The core RDB reads the flag the TP recorded back
@@ -38,6 +38,16 @@
 //                 tp_eod_unconfirmed metric, and the followers keep holding. The operator then
 //                 confirms by hand (.u.eodConfirmed[date] on the holders) or saves by hand
 //                 (.u.endAs[date;1b] on one of them).
+//
+// Saver mode. When a component hands the end-of-day save to a standalone saver process
+// (`.u.eodOwner` is `saver: intraday-writedown's tp-ext.q, whose WDB is the only saver), none of
+// the above applies: no RDB is elected, promoted or demoted (MAIN_FLAG is never set remotely),
+// `.u.regRDB` only records the row (still superseding a stale one of the same name), and `.u.end`
+// delegates to the end of day that component installed. Either load order of the two extensions
+// gives the same result: loaded after it, this file's `.u.end` hands over to it; loaded before
+// it, its `.u.end` is the one in force. The leader metrics then report the saver
+// (tp_leader_present) and zero (tp_eod_pending, tp_eod_unconfirmed: the tp_wdb_* metrics carry
+// them). A core without `.u.eodOwner` reads as `rdb, the behaviour described above.
 //
 // Runs after the core's own close hook (which clears `alive`), so the dead leader is never a
 // candidate. Every message to an RDB goes through .u.qs.rdbCall (async), the seam the unit
@@ -77,7 +87,12 @@
 // reported (RDB_EOD_ACK_TIMEOUT_MS, default 300000). Nothing is reissued or dropped by it.
 .u.qs.ackTimeoutMs:{v:"J"$getenv`RDB_EOD_ACK_TIMEOUT_MS; $[null v; 300000; 0|v]}[];
 
-// @desc The core registration and end of day, kept
+// @desc 1b when a standalone saver process owns the end-of-day save (see "Saver mode" in the
+// header); read at every use, so the load order of the extensions does not matter.
+.u.qs.saver:{[] `saver~@[value; `.u.eodOwner; `rdb]};
+
+// @desc The core registration and end of day, kept (in saver mode .u.qs.endCore is the saver
+// component's end of day when that extension loaded first)
 .u.qs.regRDBCore:.u.regRDB;
 .u.qs.endCore:.u.end;
 
@@ -92,7 +107,7 @@
         .log.warn[("RDB [%s] re-registered on handle %d while handle(s) %s were still marked alive — superseding"; string pn; me; "," sv string stale)];
         update alive:0b, leader:0b, ready:0b from `.u.RDB_CONNECTIONS where handle in stale];
     s:.u.regSpec spec;
-    if[s`leader; .log.info[("RDB [%s] asked to be leader (role %s, priority %s): the TP elects by priority once it is ready"; string pn; string s`role; .u.qs.prStr s`priority)]];
+    if[s[`leader] and not .u.qs.saver[]; .log.info[("RDB [%s] asked to be leader (role %s, priority %s): the TP elects by priority once it is ready"; string pn; string s`role; .u.qs.prStr s`priority)]];
     .u.qs.regRDBCore[pn; `role`priority`leader!(s`role; s`priority; 0b)];
     .u.qs.settle[`register];
  };
@@ -150,6 +165,7 @@
 // registered but none has finished its replay yet — expected on every scaled start). Then, if
 // an end of day is still waiting for a saver who is gone, the new leader is told to save it.
 .u.qs.settle:{[reason]
+    if[.u.qs.saver[]; :()];                         / a saver process owns end of day: nobody is elected, promoted or demoted
     order:.u.qs.elect[];
     cur:.u.qs.leader[];
     if[0=count order;
@@ -190,6 +206,7 @@
 // plain (.u.end; d). Records the date as awaiting the leader's confirmation. With no leader
 // every RDB holds the day and the next RDB to become eligible is told to save it.
 .u.end:{[d]
+    if[.u.qs.saver[]; :.u.qs.endCore d];            / saver mode: the saver component's end of day (hold on every RDB, the saver closes the day)
     rdbs:exec handle from .u.RDB_CONNECTIONS where alive;
     ldr:.u.qs.leader[];
     subs:union/[.u.w[;;0]];
@@ -261,8 +278,8 @@
 .metrics.collectors[`tpLeader]:{[]
     raze (
         .metrics.g[`tp_leader_epoch;     "Leadership changes since the TP started (.u.qs.epoch).";.u.qs.epoch];
-        .metrics.g[`tp_leader_present;   "1 if an alive RDB holds the leader flag.";not null .u.qs.leader[]];
-        .metrics.g[`tp_eod_pending;      "1 while an end of day awaits the leader's confirmation.";not null .u.qs.eod`date];
-        .metrics.g[`tp_eod_unconfirmed;  "1 if that wait has exceeded RDB_EOD_ACK_TIMEOUT_MS.";.u.qs.ackOverdue[]]
+        .metrics.g[`tp_leader_present;   "1 if an alive RDB holds the leader flag; in saver mode, 1 if a saver is registered.";$[.u.qs.saver[]; not null @[value; `.u.wdb.h; 0Ni]; not null .u.qs.leader[]]];
+        .metrics.g[`tp_eod_pending;      "1 while an end of day awaits the leader's confirmation; 0 in saver mode (see tp_wdb_eod_unacked_days).";$[.u.qs.saver[]; 0b; not null .u.qs.eod`date]];
+        .metrics.g[`tp_eod_unconfirmed;  "1 if that wait has exceeded RDB_EOD_ACK_TIMEOUT_MS; 0 in saver mode.";$[.u.qs.saver[]; 0b; .u.qs.ackOverdue[]]]
     )
  };

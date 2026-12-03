@@ -1,7 +1,24 @@
 // components/batch-ingest/src/batch.q — bulk loader: CSV/TXT into date-partitioned splayed tables
 // Standalone one-shot process — exits after the load completes. Bypasses the tickerplant and
-// writes the partition directly with the shared splay primitives (utils/hdbwrite.q), then the
-// caller (batch-load.sh) reloads the running HDBs.
+// writes the partition with the shared splay primitives (utils/hdbwrite.q), then the caller
+// (batch-load.sh) reloads the running HDBs.
+//
+// Ownership (writer role `batch). The loader owns every partitioned table no other writer
+// claims (the catalog default; .catalog.owners). For a table another role owns (the persisted
+// tables: the end-of-day saver; content / vectors with doc-ingest attached) it may write CLOSED
+// dates only, as a delegate: a historical backfill or a correction. It is refused, before the
+// file is read, on the current day and on any day that is still open (the day's tickerplant log
+// or intraday staging exists and the saver has not written its closure record yet); exit code 3.
+// The decision is .part.check (core/utils/part.q). It needs TPLOG_DIR / TPLOG_NAME / IDB_DIR
+// from the stack environment to see an open day: batch-load.sh composes them. Started bare
+// (`q batch.q ...` with no stack environment) only the calendar rule (date >= today) and the
+// closure record apply.
+//
+// The partition is never written in place: the load is built under <HDB_DIR>/stage$/<op>/ and
+// renamed in at the end (.hdbw.open / .put / .commit), so a load that fails or is killed leaves
+// the live partition exactly as it was. -mode append copies the existing partition into the
+// build first; -mode overwrite replaces it. Empty tables for the other partitioned tables are
+// filled by the commit (.part.end), not by `.Q.chk`.
 //
 // Usage: q components/batch-ingest/src/batch.q -file <path> -table <name> -date <YYYY.MM.DD> [opts] -procName BATCH
 //   -file      Path to CSV file
@@ -15,6 +32,8 @@
 //   -colMap    Column rename mapping: "SrcCol:tgtCol,SrcCol2:tgtCol2"
 //   -stream    UNSUPPORTED — rejected at startup (see below); it silently loaded 0 rows
 //   -chunkSize Chunked-read threshold/size in bytes (default: 10MB)
+// Exit codes: 0 loaded; 1 a bad argument, a bad file or a failed write; 2 -stream; 3 refused by
+// table ownership (nothing read, nothing written).
 
 // Bootstrap
 .ra.i.core:$[count c:getenv`RA_CORE; c; $[count h:getenv`RA_HOME; h; first system"pwd"],"/core"];
@@ -112,6 +131,25 @@ if[not TABLE in .catalog.partitioned;
  ];
 
 .log.info[("Batch load | table=[%s] date=[%s] cols=[%s] types=[%s]";string TABLE;string DATE;", " sv string schemaCols;schemaTypes)];
+
+// ── Ownership ───────────────────────────────────────────────────────────
+// Before the file is read: may the batch role write this table for this date? `owner (a table
+// the loader owns: any date) or `delegate (another role's table, a closed date). Anything else
+// stops here with exit 3 and nothing touched.
+.part.setRole`batch;
+.batch.kind:@[.hdbw.check[HDB_DIR;DATE]; TABLE;
+    {[e] .log.error["Batch load refused: ",e];
+         .log.error[("Table '%s' is owned by the writer role [%s]. The batch loader writes another role's table for CLOSED dates only (a historical backfill or a correction), never for the current day or a day whose end-of-day save has not finished.";
+             string TABLE; string .catalog.owner TABLE)];
+         exit 3}];
+if[.batch.kind~`delegate;
+    .log.info[("Table '%s' is owned by [%s]; %s is closed, so this load is written as a delegate (.owner: delegate=1)";
+        string TABLE; string .catalog.owner TABLE; string DATE)]];
+// The shared sym file exists before the first enumeration (a start that bypassed the launcher)
+@[.part.ensureSym; HDB_DIR; {[e] .log.error["Cannot create the HDB sym file under ",(1_string HDB_DIR),": ",e]; exit 1}];
+// Builds a dead writer left under <HDB_DIR>/stage$ are removed (every writer sweeps at start;
+// a live build, and another host's recent one, are kept: .part.sweep)
+@[.part.sweep[;.part.staleMin]; HDB_DIR; {[e] .log.warn["Could not sweep abandoned builds under stage$: ",e]}];
 
 // ── Type mapping ────────────────────────────────────────────────────────
 
@@ -265,9 +303,13 @@ if[not null EPOCH_UNIT;
 
 .batch.partPath:{.hdbw.partDir[HDB_DIR;DATE;TABLE]};
 
+// The build this load writes into (.hdbw.open, set in Main once the extensions are loaded)
+.batch.build:(::);
+
 .batch.saveToHDB:{[data]
-    // Shared splay-write primitive (.Q.en + upsert). See utils/hdbwrite.q.
-    n:.hdbw.append[HDB_DIR;DATE;TABLE;data];
+    // Shared splay-write primitive (.Q.en + upsert) into the build, not the live partition.
+    // See utils/hdbwrite.q.
+    n:.hdbw.put[.batch.build; data];
     .batch.totalRows+:n;
     .log.info[("Saved %d rows (total: %d)";n;.batch.totalRows)];
  };
@@ -454,19 +496,15 @@ if[not null EPOCH_UNIT;
 .log.info[("Batch load starting | file=[%s] table=[%s] date=[%s] mode=[%s]";
     FILE; string TABLE; string DATE; string MODE)];
 
-// Clear existing partition if overwrite mode OR if it's an empty stub (from .Q.chk)
-partStr:1_string .batch.partPath[];
-if[not ()~key .batch.partPath[];
-    clearPart:{[p] .log.info["Clearing partition at ",p]; system "rm -rf ",p};
-    $[MODE=`overwrite;
-        clearPart partStr;
-      // Empty stub from .Q.chk: first column has 0 rows
-      0=count get ` sv .batch.partPath[],first schemaCols;
-        clearPart partStr;
-      // Non-empty partition in append mode — keep it
-      (::)
-    ];
- ];
+// Open the build. Nothing is cleared: -mode overwrite starts from an empty build that replaces
+// the live table at the commit; -mode append starts from a copy of the live table when there
+// is a real one (a stub, or no table, starts empty). The live partition is not touched until
+// the commit's rename, so every `exit` below leaves it as it was (the abandoned build is
+// removed by the next writer's sweep).
+.batch.build:@[{.hdbw.open[HDB_DIR;DATE;TABLE;x]}; MODE;
+    {[e] .log.error["Cannot start the load: ",e]; exit $[e like "ownership*"; 3; 1]}];
+.log.info[("Building aside in %s (%s%s)"; 1_string .batch.build`staged; string MODE;
+    $[(MODE=`append) and not ()~key .batch.build`dir; ", on a copy of the existing partition"; ""])];
 
 fileSize:hcount `$FILE;
 .log.info[("File size: %d bytes (%d MB)";fileSize;`long$fileSize%1024*1024)];
@@ -519,20 +557,22 @@ $[STREAM;
     ]
  ];
 
-// Post-load: set .d file, sort by sym on disk, apply parted attribute on sym,
-// fill missing partitions. p# matches the realtime EOD path (.Q.hdpf) so the
-// on-disk attribute is consistent regardless of which writer produced the
-// partition. xasc on a splay path sorts the partition in place on disk (sets
-// s# on the sort col); we then overwrite with p# — a sorted column trivially
+// Post-load, still in the build: set .d, sort by sym on disk, apply the parted attribute on
+// sym. p# matches the realtime EOD path (.Q.hdpf) so the on-disk attribute is consistent
+// regardless of which writer produced the partition. xasc on a splay path sorts it on disk
+// (sets s# on the sort col); it is then overwritten with p# — a sorted column trivially
 // satisfies the parted invariant and p# is what HDB lookups expect.
-if[not ()~key .batch.partPath[];
-    .hdbw.finalise[HDB_DIR;DATE;TABLE;schemaCols];
-    .log.info["Sorted partition by sym and applied p# attribute to sym column"];
- ];
-
-// Fill missing tables across all date partitions (prevents query errors)
-.Q.chk[HDB_DIR];
-.log.info["Ran .Q.chk to fill missing partitions"];
+// Then the commit (.part.end): ownership checked again, the .owner marker written, the table
+// renamed into place (the whole date in one rename when the date is new), and every partition
+// given an empty table for whatever it lacks (what `.Q.chk` did, without writing in place).
+res:@[.hdbw.commit[.batch.build]; schemaCols;
+    {[e] .log.error["Batch load FAILED at the commit - the live partition is unchanged: ",e]; exit $[e like "ownership*"; 3; 1]}];
+if[TABLE in res`skipped;
+    .log.error[("The commit left %s/%s alone (it was written by a delegate and this load did not force it); nothing was published"; string DATE; string TABLE)];
+    exit 1];
+$[TABLE in res`committed;
+    .log.info[("Committed %s/%s as %s: sorted by sym, p# on sym, .owner written, stubs filled"; string DATE; string TABLE; string .batch.kind)];
+    .log.warn["No rows were read: nothing was published"]];
 
 .log.info[("Batch load complete | table=[%s] date=[%s] rows=[%d]";string TABLE;string DATE;.batch.totalRows)];
 exit 0;

@@ -233,11 +233,12 @@ spec:
                 -hdbPort 5012{{ if $c.queryScaling.enabled }}{{ range $i := until $tc }} 5041{{ end }}{{ end }} \
                 -hdbHost hdb-0.hdb.{{ $suffix }}{{ if $c.queryScaling.enabled }}{{ range $i := until $tc }} hdb-replica-{{ $i }}.hdb-replica.{{ $suffix }}{{ end }}{{ end }} \
                 {{- if $c.intradayWritedown.enabled }}
-                -role writedown -idbDir /opt/ra/app/idb -idbPort 5015 -idbHost idb.{{ $suffix }} -flushIntvMin {{ .Values.intradayWritedown.flushIntervalMin }} \
+                -role query -idbDir /opt/ra/app/idb -idbPort 5015 -idbHost idb.{{ $suffix }} \
                 {{- else }}
                 -role leader \
                 {{- end }}
-                {{- include "kdbx-tick.extArgs" (dict "root" . "role" "rdb") }} -procName RDB
+                {{- /* no left trim on the next action: "{{-" would eat the newline after the backslash above and leave "\ -ext", which the shell reads as a literal space, so the role's -ext files and -procName were swallowed into the previous option's value */}}
+                {{ include "kdbx-tick.extArgs" (dict "root" . "role" "rdb") }} -procName RDB
           ports: [{ containerPort: 5011 }]
           {{- include "kdbx-tick.resources" . | nindent 10 }}
           {{- include "kdbx-tick.probes" (dict "root" . "role" "rdb") | nindent 10 }}
@@ -384,19 +385,19 @@ spec:
           command: ["sh","-c"]
           args:
             - |
-              {{- /* intraday: the rdb tier is the chained RDB and an idb tier is added; query-scaling: router + no in-process REST */}}
+              {{- /* intraday: an idb tier is added (the rdb tier stays the core RDB); query-scaling: router + no in-process REST */}}
               exec q core/src/gw.q -p 5013 -s 0 \
-                {{- if $c.intradayWritedown.enabled }}
-                -rdbPort 5017 -rdbHost chained-rdb.{{ $suffix }} -idbPort 5015 -idbHost idb.{{ $suffix }} \
-                {{- else }}
                 -rdbPort 5011 -rdbHost rdb.{{ $suffix }} \
+                {{- if $c.intradayWritedown.enabled }}
+                -idbPort 5015 -idbHost idb.{{ $suffix }} \
                 {{- end }}
                 -hdbPort 5012 -hdbHost hdb-0.hdb.{{ $suffix }} \
                 -analyticsDir {{ $q.analyticsDir }} \
                 {{- if $c.queryScaling.enabled }}
                 -qrPort 5018 -qrHost qr.{{ $suffix }} -reqTimeout {{ .Values.queryScaling.reqTimeoutSecs }} -noRest 1 \
                 {{- end }}
-                {{- include "kdbx-tick.extArgs" (dict "root" . "role" "gw") }} -procName GW
+                {{- /* no left trim on the next action: "{{-" would eat the newline after the backslash above and leave "\ -ext", which the shell reads as a literal space, so the role's -ext files and -procName were swallowed into the previous option's value */}}
+                {{ include "kdbx-tick.extArgs" (dict "root" . "role" "gw") }} -procName GW
           ports: [{ containerPort: 5013 }]
           {{- include "kdbx-tick.resources" . | nindent 10 }}
           {{- include "kdbx-tick.probes" (dict "root" . "role" "gw") | nindent 10 }}

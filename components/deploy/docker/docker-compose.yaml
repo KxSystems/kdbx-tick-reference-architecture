@@ -11,7 +11,7 @@
 # ADDITIONAL containers exist, so keep them consistent with RA_STACK:
 #
 #   profile    component            RA_STACK must contain       containers
-#   intraday   intraday-writedown   intraday-writedown          idb, chained_rdb (+ the core rdb becomes writedown)
+#   intraday   intraday-writedown   intraday-writedown          idb, wdb (+ the core rdb becomes a query RDB)
 #   query      query-scaling        query-scaling               qr, rdb_0 hdb_0 qp_0, rdb_1 hdb_1 qp_1, rest_gw_0
 #                                                               (TWO triplets are defined; RA_SCALE must equal the
 #                                                               number defined — see "Worker count" below)
@@ -132,12 +132,12 @@ services:
     profiles: [intraday]
     container_name: kdbx-idb
     command: ["run-proc.sh", "IDB"]
-  chained_rdb:
+  wdb:
     <<: *q
     profiles: [intraday]
-    container_name: kdbx-chained-rdb
-    depends_on: [tp, hdb]
-    command: ["run-proc.sh", "CHAINED_RDB"]
+    container_name: kdbx-wdb
+    depends_on: [tp, hdb, idb]
+    command: ["run-proc.sh", "WDB"]
 
   # ── query-scaling (RA_SCALE=2 worker triplets; add rdb_i/hdb_i/qp_i for more) ──
   qr:

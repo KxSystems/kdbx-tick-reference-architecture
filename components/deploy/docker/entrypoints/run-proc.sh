@@ -3,7 +3,7 @@
 #
 # Usage (container CMD):  run-proc.sh <PROC>      PROC = TP RDB HDB FH RTE GW, or a component's
 #                                                  process (QR, RDB_0, HDB_0, QP_0, REST_GW_0,
-#                                                  IDB, CHAINED_RDB, INGEST)
+#                                                  IDB, WDB, INGEST)
 # Env: RA_STACK   comma list of attached components (same meaning as startup.sh -c); every
 #                 container of one stack must carry the same value, because a component changes
 #                 the core processes' arguments (RDB role, GW tiers, HDB index flags, -ext lists)
@@ -27,6 +27,8 @@ ra_resolve_components "${RA_STACK:-}"
 ra_env_compose "${RA_ENV_FILE:-}"
 ra_source_hooks
 for c in $RA_COMPONENTS; do ra_call "$c" env >/dev/null || true; done
+# Also creates <HDB_DIR>/sym (ra_ensure_sym: temp file + hard link), so every container of the
+# stack may be the first to reach a fresh HDB volume and no two writers race to create it.
 ra_ensure_dirs
 export RA_TOPOLOGY_FILE="${RA_TOPOLOGY_FILE:-/tmp/.topology}"
 ra_record_topology

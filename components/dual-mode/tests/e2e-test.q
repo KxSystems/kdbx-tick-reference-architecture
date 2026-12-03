@@ -118,6 +118,13 @@ r:.t.sh "env ",DM,"/scripts/enrich.sh -i ",csv1," -d ",string[D1]," -o ",WORK,"/
     .t.q[`hdb; "count select from content where date=",string[D1],", 0<count each vectorID"]];
 .t.check["dense vectors have EMBED_DIMS entries"; {all x="J"$getenv`EMBED_DIMS};
     .t.q[`hdb; "exec distinct count each denseVector from select denseVector from vectors where date=",string D1]];
+// table ownership: with no document ingest attached the role tables are the batch role's own
+// (the core default), so both loaders wrote as the owner; each commit left an .owner marker and
+// no build under stage$
+.t.marker:{[d;t] f:hsym `$HDB_DIR,"/",string[d],"/",string[t],"/.owner"; $[()~key f; ()!(); [l:read0 f; l:l where l like "*=*"; (`$(l?\:"=")#'l)!(1+l?\:"=")_'l]]};
+.t.check["the catalog resolves content and vectors to the batch role"; {x~`batch`batch}; gwh ".catalog.owner each `content`vectors"];
+.t.check["content and vectors carry the batch role's .owner marker (delegate=0)"; {all {(x[`role]~"batch") and (x[`writer]~"batch") and x[`delegate]~enlist "0"} each x}; .t.marker[D1] each `content`vectors];
+.t.check["no build left under stage$ after the load and the enrichment"; {0=count x}; (),@[key; hsym `$HDB_DIR,"/stage$"; {()}]];
 .t.check["token bags present"; {all x>0};
     .t.q[`hdb; "exec count each tokens from select tokens from vectors where date=",string D1]];
 .t.check["a vector-capable HDB came online within 60s"; {x};

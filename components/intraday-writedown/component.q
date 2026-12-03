@@ -1,16 +1,19 @@
 // components/intraday-writedown/component.q — manifest (pure data, one definition per line)
 //
-// Intraday writedown: the RDB flushes int-partitions to disk every FLUSH_INTV_MIN minutes
-// (writedown role), a chained RDB serves the un-flushed tail on the `rdb tier, and an IDB
-// serves the flushed partitions on a new `idb tier. End of day merges the int-partitions into
-// the HDB date partition.
+// Intraday writedown: a standalone writedown database (WDB) flushes int-partitions to disk
+// every FLUSH_INTV_MIN minutes and is the only saver of the persisted tables; the core RDB
+// keeps the query role and serves the un-flushed tail on the `rdb tier; an IDB serves the
+// current day's flushed partitions on a new `idb tier. End of day merges the int-partitions
+// into the HDB date partition and writes the day's closure record.
 .comp.name:`intraday-writedown;
 .comp.requires:`symbol$();
-.comp.processes:`IDB`CHAINED_RDB;
-.comp.overrides:`RDB;
-.comp.extends:`TP`GW;
-.comp.env:`IDB_DIR`IDB_PORT`CHAINED_RDB_PORT`FLUSH_INTV_MIN;
+.comp.processes:`IDB`WDB;
+.comp.overrides:`symbol$();
+.comp.extends:`TP`RDB`GW;
+.comp.env:`IDB_DIR`IDB_PORT`WDB_PORT`FLUSH_INTV_MIN`RDB_EOD_HOLD_MAX_MB`WDB_SAVER_TIMEOUT_MS`WDB_SAVER_BUSY_TIMEOUT_MS`WDB_REPLAY_CHUNK_ROWS;
 .comp.tiers:enlist `idb;
-.comp.version:"0.3.0";
-.comp.core:"1.0.0";
+.comp.version:"0.4.0";
+.comp.core:"1.5.0";
 .comp.modules:`symbol$();
+.comp.writers:enlist `wdb;
+.comp.owns:enlist `wdb.persisted;

@@ -47,11 +47,13 @@ Do not attach it when documents arrive as files on a schedule: `enrich.sh` is th
 |---|---|---|
 | `start` / `processes` / `port` / `owns` / `restart` / `verify` | `scripts/hooks.sh` | launches `INGEST` after the core with `-gwPort $GW_PORT -hdbPort <core HDB [worker HDBs]>` (the worker list comes from query-scaling when attached) and waits for `.rag.ping` |
 | catalog roles | `.catalog.roles` (set by dual-mode's early extension, inherited through `RA_EXT_ALL`) | the listener never names tables: it writes `.catalog.roles`content` and `.catalog.roles`vectors` |
+| `RA_EXT_ALL` | `src/catalog-ext.q` | table ownership: the writer role `ingest` claims the content and vectors role tables in every process (`.comp.owns`), so every writer agrees on the owner |
 | HDB | `.hdb.refresh`, `.hdb.tmo.disarm/restore`, `.hdb.capability`vectorWriter` | incremental refresh with the query timeout disarmed; writer detected by capability |
 | GW | `.api.searchVec`, `.kxgw.query[`hdb; …]` | `.rag.search` and the document listings |
 | splay primitives | `components/batch-ingest/utils/hdbwrite.q` | partitions byte-identical to the loader's and the EOD layout |
 
-No core process is extended. Requires `dual-mode` (which brings `query-api` and
+No core process's behaviour changes; the one early extension only registers the ownership
+claim. Requires `dual-mode` (which brings `query-api` and
 `batch-ingest`), resolved automatically:
 
 ```bash
@@ -91,6 +93,14 @@ partitions through `.hdbw.savePart`: content first, then vectors. The two writes
 atomic; a vectors-side failure leaves text that is unsearchable (and a log line naming the id
 range to re-ingest), never a wrong answer. Repeated insertion appends; it does not replace.
 
+**Ownership.** `INGEST` runs as writer role `ingest` and owns the two role tables. It refuses
+to start when the catalog names another owner (its claim was not loaded, or another role
+claims a table), and every write is checked again. The first write of a date, and a write
+over an empty stub, are built aside under `$HDB_DIR/stage$/` and renamed into place with an
+`.owner` marker; later writes of the day append in place, which only the owner may do. With
+this component attached the batch loader and `enrich.sh` (role `batch`) are refused on the
+content and vectors tables for the current day and may write closed dates only, as delegates.
+
 **Refresh.** The listener dials every `-hdbPort`, asks each `.hdb.capability`vectorWriter`,
 disarms the HDB's `-T` through `.hdb.tmo.disarm`, calls `.hdb.refresh` (the dual-mode
 `afterLoad` hook appends the new vectorIDs to hnsw0 and BM25 and persists them), restores the
@@ -121,7 +131,8 @@ the raw `content_metadata` JSON is kept verbatim in `content.metadata`.
 ## Composed with
 
 - **dual-mode**: required. Ingested chunks and enriched chunks share the same tables, indexes
-  and search API; `enrich.sh` on a later date is unaffected.
+  and search API. `batch-load.sh -t content` and `enrich.sh` keep working for past dates (as
+  delegates of the listener) and are refused for the current day.
 - **query-scaling**: the refresh list grows to every worker HDB (`HDB_0` the writer, readers
   after it); searches route through the router to vector-capable workers.
 - **gpu**: `.rag.search` uses `hnsw0`; CAGRA has no incremental append and serves its snapshot
@@ -138,6 +149,8 @@ the raw `content_metadata` JSON is kept verbatim in `content.metadata`.
   boundary.
 - Every insert re-maps partitions on every HDB; batch inserts (hundreds of chunks) rather than
   one call per chunk.
+- A later append is in place: an HDB that re-maps during it can see the partition mid-write
+  (the first write of a date is a rename and has no such window).
 - Deletion is an explicit error: content, vectors and indexes cannot be reconciled atomically
   here, so applications own that workflow (then `reload-hdb.sh --rebuild`).
 
@@ -153,6 +166,8 @@ the partitions and the incremental index refresh, retrieves the ingested chunks 
 `.api.searchVec` and (tokenizer permitting) `.api.searchTokens`, runs the PyKX wire-parity
 client when a Python with pykx is available, restarts `INGEST` and checks the persisted
 catalogue, and when scaled checks the fan-out to the worker HDBs.
+`q tests/unit/run-unit.q -suite doc-ingest -q` covers the ownership claim, the start-up
+refusal and the rename-then-append write path without a stack.
 
 ## Diagram
 

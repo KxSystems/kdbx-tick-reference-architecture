@@ -8,6 +8,8 @@
 #                                 (the caller's directory is kept in RA_CALLER_PWD: a relative
 #                                 -e path is resolved against it, not against RA_HOME)
 #   ra_env_compose FILE           source FILE (may be empty), then core.env, then component envs
+#   ra_ensure_dirs [DIR...]       create the log, tplog and HDB directories (plus DIR...) and the
+#                                 HDB sym file (ra_ensure_sym DIR: atomic, idempotent, race-safe)
 #   ra_resolve_components LIST    comma list ("all" may appear in it) -> RA_COMPONENTS in
 #                                 dependency order; refuses _* (templates), deploy (packaging
 #                                 layer, not attachable) and a `requires` cycle (path printed)
@@ -35,6 +37,9 @@
 # Component hooks (components/<name>/scripts/hooks.sh; <name> with dashes as underscores):
 #   comp_<n>_env                 adjust launch variables (GW_RDB_PORT, RDB_HDB_PORTS, RA_EXT_*)
 #   comp_<n>_pre_core            start processes the core needs first (e.g. IDB before RDB)
+#   comp_<n>_post_tp             startup.sh only, right after the TP and before every other core
+#                                process: a subscriber that must be registered before any publisher
+#                                starts (the WDB when there is no TP log)
 #   comp_<n>_core_args PROC      echo extra q args for a core process
 #   comp_<n>_core_env PROC       echo VAR=value words placed in front of that process's q only
 #                                (values must not contain whitespace: the list is word-split)
@@ -109,6 +114,94 @@ ra_ensure_dirs() {
     fi
   done
   [ -w "$PROCESS_LOG_DIR" ] || { echo "ERROR: PROCESS_LOG_DIR is not writable: $PROCESS_LOG_DIR" >&2; exit 1; }
+  ra_ensure_sym "$HDB_DIR"
+}
+
+# ── HDB sym file: created once, atomically, before any writer enumerates against it ──
+# ra_ensure_sym DIR makes sure DIR/sym exists as a valid q symbol file. q creates a missing sym
+# file through a temp name every process shares (`sym$`, then rename), so two first writers of a
+# fresh HDB can wipe each other's symbols and leave columns decoding to the wrong values. Once
+# the file exists q extends it under a whole-file lock and concurrent writers are safe
+# (reports/2026-11-30-sym-file-locking*.md). This runs per process and per container, never
+# "once before any writer", so it has to be idempotent and safe against itself:
+#   * the content is the 8-byte empty symbol list (ff 01 0b 00 00 00 00 00). A zero-byte file
+#     makes every .Q.en and every `\l` of the HDB fail with 'parse;
+#   * it is written to a private temp file and hard-linked into place with ln. link(2) fails
+#     when sym exists, so exactly one caller creates it and nobody replaces it. Not `mv -n`
+#     (check-then-rename on macOS, lost symbols in 2 of 353 trials), not q `set` (the shared
+#     `sym$` again), not `touch`;
+#   * temp and lock names end in `$`: q's `\l <hdb>` parses every other entry of the root, a
+#     leading dot included, and a file that vanishes mid-walk would fail an HDB reload.
+# An existing non-empty sym is never opened, replaced or touched. A zero-byte sym is repaired in
+# an HDB with no data yet (under an O_EXCL lock file, re-checked, so a second repairer cannot wipe
+# what a writer added after the first repair) and refused when the HDB already holds data: symbol
+# columns on disk were enumerated against the lost contents, and an empty sym would decode them
+# to the wrong symbols silently. Where the file cannot be created (read-only mount, a filesystem
+# without hard links) this warns and returns: q then creates it on first write, as before.
+# Works with macOS, GNU and uutils userlands (ln, mv, cat, rm, printf, wc; no GNU-only flags).
+ra_ensure_sym() {
+  local dir=${1%/} sym tmp lock tok cur seen e i has_data=0 made=0
+  [ -n "$dir" ] && [ -d "$dir" ] || return 0
+  sym="$dir/sym"
+  if [ -f "$sym" ] && [ -s "$sym" ]; then return 0; fi
+  if [ -e "$sym" ] && [ ! -f "$sym" ]; then
+    echo "WARN: $sym exists but is not a regular file; the HDB sym file was not created" >&2
+    return 0
+  fi
+  [ -w "$dir" ] || return 0
+  for e in "$dir"/*/; do
+    [ -d "$e" ] || continue
+    case $e in *'$/') continue ;; esac
+    has_data=1; break
+  done
+  if [ -e "$sym" ] && [ "$has_data" = 1 ]; then
+    echo "ERROR: $sym is empty (zero bytes) but $dir holds data." >&2
+    echo "       Symbol columns on disk were enumerated against the lost contents, so the file is not" >&2
+    echo "       recreated: restore sym from a backup, or move the data aside to start the HDB over." >&2
+    exit 1
+  fi
+  # private temp file holding the header, created with O_EXCL (noclobber) so a name is never shared
+  for i in 1 2 3 4 5; do
+    tmp="$dir/sym.init.${HOSTNAME:-host}.$$.$RANDOM\$"
+    if ( set -C; printf '\377\001\013\000\000\000\000\000' > "$tmp" ) 2>/dev/null; then made=1; break; fi
+  done
+  if [ "$made" != 1 ] || [ "$(wc -c < "$tmp" | tr -d '[:space:]')" != 8 ]; then
+    [ "$made" = 1 ] && rm -f "$tmp"
+    echo "WARN: could not write a temp file in $dir; the HDB sym file was not created" >&2
+    return 0
+  fi
+  if [ ! -e "$sym" ]; then
+    [ "$has_data" = 1 ] && echo "WARN: $dir holds data but has no sym file; creating an empty one (symbol columns already on disk will not decode: restore sym from a backup)" >&2
+    ln "$tmp" "$sym" 2>/dev/null || true          # EEXIST: another process created it first
+  fi
+  if [ -f "$sym" ] && [ ! -s "$sym" ]; then
+    # zero bytes, no data in the HDB: replace it, one repairer at a time
+    # The lock is a file the shell itself creates with O_EXCL (noclobber), holding this caller's
+    # token. Not `mkdir`: uutils coreutils (Ubuntu 25.10 and later) exits 0 when mkdir(2) fails
+    # with EEXIST and the path is a directory, so two repairers both "took" a mkdir lock and the
+    # second one's mv replaced a sym a writer had already extended.
+    lock="$dir/sym.repair.lock\$"
+    tok="${HOSTNAME:-host}.$$.$RANDOM.$RANDOM"
+    seen=""; i=0
+    until ( set -C; printf '%s\n' "$tok" > "$lock" ) 2>/dev/null; do
+      cur=$(cat "$lock" 2>/dev/null) || cur=""    # unreadable: a directory, the lock of an earlier build
+      if [ "$cur" != "$seen" ]; then seen=$cur; i=0; fi   # another holder took it: the wait starts over
+      i=$((i+1))
+      # held for a few milliseconds; the same one still there after 5 s was left by a killed process
+      if [ "$i" -ge 50 ]; then rm -f "$lock" 2>/dev/null || rmdir "$lock" 2>/dev/null || true; seen=""; i=0; fi
+      sleep 0.1
+    done
+    if [ -f "$sym" ] && [ ! -s "$sym" ]; then
+      if mv -f "$tmp" "$sym"; then echo "WARN: $sym was empty (zero bytes); replaced with an empty symbol list" >&2; fi
+    fi
+    cur=$(cat "$lock" 2>/dev/null) || cur=""
+    if [ "$cur" = "$tok" ]; then rm -f "$lock"; fi      # never another holder's (ours was taken over as stale)
+  fi
+  rm -f "$tmp"
+  if [ ! -f "$sym" ] || [ ! -s "$sym" ]; then
+    echo "WARN: could not create $sym (does the filesystem support hard links?); q will create it on first write, which is not safe with concurrent first writers" >&2
+  fi
+  return 0
 }
 
 # ── Components ────────────────────────────────────────────────────────────

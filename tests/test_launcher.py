@@ -461,6 +461,197 @@ class OtherScripts(unittest.TestCase):
                 self.assertFalse(logs.exists(), 'a refused action must not create the log dir')
 
 
+class WritedownProcessSet(unittest.TestCase):
+    """Core 1.5: intraday-writedown brings the IDB and the standalone saver (WDB); the chained RDB is gone."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='launcher-wdb-')).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.envfile = write_env(self.tmp, IDB_PORT=31115, WDB_PORT=31117)
+        self.scripts = ROOT / 'core/scripts'
+
+    def would_start(self, components, *extra):
+        r = sh([self.scripts / 'startup.sh', '-n', '-e', self.envfile, '-c', components, *extra])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout.split('Would start:')[1].split('[')[1].split(']')[0].split()
+
+    def test_the_component_processes_are_idb_and_wdb(self):
+        self.assertEqual(self.would_start('intraday-writedown'), 'TP RDB HDB FH RTE GW IDB WDB'.split())
+
+    def test_no_chained_rdb_with_query_scaling_either(self):
+        names = self.would_start('intraday-writedown,query-scaling', '-m', '2')
+        self.assertIn('IDB', names)
+        self.assertIn('WDB', names)
+        self.assertIn('RDB_1', names)
+        self.assertNotIn('CHAINED_RDB', names)
+
+    def test_monitor_expects_idb_and_wdb(self):
+        (self.tmp / 'proclogs').mkdir()
+        (self.tmp / 'proclogs/.topology').write_text(f'COMPONENTS=intraday-writedown\nSCALE=1\nSECONDARIES=0\nENV_FILE={self.envfile}\n')
+        bin_ = fake_bin(self.tmp, [])
+        r = sh([BASH, str(self.scripts / 'monitor.sh'), 'status', '-e', str(self.envfile)], env=clean_env(PATH=f'{bin_}:{os.environ["PATH"]}'))
+        dead = [ln.split()[-1] for ln in r.stdout.splitlines() if '[DEAD]' in ln]
+        self.assertEqual(dead, 'TP RDB HDB FH RTE GW IDB WDB'.split())
+
+    def test_no_file_this_batch_owns_names_the_chained_rdb(self):
+        for rel in ('core/src/rdb.q', 'core/src/u.q', 'core/utils/main.q', 'core/utils/part.q', 'core/scripts/lib/launch.sh',
+                    'core/scripts/rotate-logs.sh', 'samples/env/core.env', 'components/intraday-writedown/src/tp-ext.q',
+                    'components/intraday-writedown/src/rdb-query.q', 'components/query-scaling/src/tp-ext.q'):
+            with self.subTest(file=rel):
+                self.assertNotIn('CHAINED_RDB', (ROOT / rel).read_text())
+        self.assertFalse((ROOT / 'components/intraday-writedown/src/rdb-chained.q').exists())
+
+
+class WritedownStartOrderWithoutALog(unittest.TestCase):
+    """REALTIME_PERSIST=0: there is no TP log to replay, so the WDB must be registered before any
+    publisher starts. Live finding (2026-12-02): the feed handler was launched before the WDB, its
+    first two messages were never staged and a day with no outage closed complete=0 reason=gap."""
+
+    HOOKS = ROOT / 'components/intraday-writedown/scripts/hooks.sh'
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='launcher-wdb-order-')).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        (self.tmp / 'idb').mkdir()
+
+    def hooks(self, script, **env):
+        """Source the component's hooks with launch_q replaced by a recorder and run `script`."""
+        pre = textwrap.dedent(f'''
+            RA_HOME="{ROOT}"; IDB_DIR="{self.tmp}/idb"; PROCESS_LOG_DIR="{self.tmp}"; QUERY_TIMEOUT=30
+            TICK_PORT=1; IDB_PORT=2; WDB_PORT=3; HDB_PORT=4; HDB_DIR=h; TPLOG_DIR=t; SCHEMA_DIR=s; FLUSH_INTV_MIN=1; PERSIST_FLAG=""
+            ra_ensure_dirs() {{ :; }}
+            # the recorder: a "WDB" that writes the saver fence after SAVER_AFTER seconds (never when unset)
+            launch_q() {{
+              echo "LAUNCH $1 $*"
+              if [ "$1" = WDB ]; then
+                sh -c 'if [ -n "$1" ]; then sleep "$1"; echo "pid=$$" > "$2/.saver"; fi; sleep "${{3:-5}}"' sh "${{SAVER_AFTER:-}}" "$IDB_DIR" "${{WDB_LIVES:-5}}" >/dev/null 2>&1 &
+              fi
+            }}
+            . "{self.HOOKS}"
+            ''')
+        return sh([BASH, '-c', pre + script], env=clean_env(**env))
+
+    def test_startup_runs_post_tp_between_the_tp_and_every_other_core_process(self):
+        lines = [ln.strip() for ln in (ROOT / 'core/scripts/startup.sh').read_text().splitlines()]
+        tp, hook, rdb, fh = (lines.index(x) for x in ('core_launch TP', 'for c in $RA_COMPONENTS; do ra_call "$c" post_tp; done',
+                                                       'core_launch RDB', 'core_launch FH'))
+        self.assertTrue(tp < hook < rdb < fh, (tp, hook, rdb, fh))
+
+    def test_without_a_log_the_wdb_starts_at_post_tp_and_the_launcher_waits_for_its_registration(self):
+        t0 = time.time()
+        r = self.hooks('comp_intraday_writedown_post_tp; echo "rc=$?"; comp_intraday_writedown_start; echo DONE',
+                       REALTIME_PERSIST='0', SAVER_AFTER='0.6')
+        took = time.time() - t0
+        out = r.stdout.splitlines()
+        self.assertEqual([ln.split()[1] for ln in out if ln.startswith('LAUNCH')], ['WDB'], r.stdout + r.stderr)   # once, not again at start
+        self.assertIn('rc=0', out)
+        self.assertIn('WDB registered as the saver before the feed starts', r.stdout)
+        self.assertLess(out.index('  Started WDB          [3]'), out.index('rc=0'))
+        self.assertGreaterEqual(took, 0.6, 'the hook must not return before the saver fence carries the WDB pid')
+
+    def test_a_stale_saver_file_of_another_pid_is_not_taken_for_the_registration(self):
+        (self.tmp / 'idb/.saver').write_text('epoch=3\npid=1\n')
+        r = self.hooks('comp_intraday_writedown_post_tp; echo "rc=$?"', REALTIME_PERSIST='0', WDB_START_WAIT_S='1')
+        self.assertIn('rc=1', r.stdout)
+        self.assertIn('did not register within 1s', r.stderr)
+
+    def test_a_wdb_that_dies_before_registering_does_not_hold_the_start_up(self):
+        t0 = time.time()
+        r = self.hooks('comp_intraday_writedown_post_tp; echo "rc=$?"', REALTIME_PERSIST='0', WDB_LIVES='0.2', WDB_START_WAIT_S='20')
+        self.assertIn('rc=1', r.stdout)
+        self.assertIn('the WDB exited before it registered', r.stderr)
+        self.assertLess(time.time() - t0, 10)
+
+    def test_with_a_log_the_order_is_unchanged(self):
+        for env in ({}, {'REALTIME_PERSIST': '1'}):
+            with self.subTest(env=env):
+                r = self.hooks('comp_intraday_writedown_post_tp; echo "after post_tp"; comp_intraday_writedown_start; echo DONE', **env)
+                out = r.stdout.splitlines()
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertLess(out.index('after post_tp'), [i for i, ln in enumerate(out) if ln.startswith('LAUNCH WDB')][0])
+                self.assertNotIn('registered as the saver', r.stdout)
+
+    def test_the_idb_is_given_the_tickerplant_port(self):
+        r = self.hooks('comp_intraday_writedown_start_one IDB')
+        self.assertIn('-tpPort 1', [ln for ln in r.stdout.splitlines() if ln.startswith('LAUNCH IDB')][0])
+
+
+class RotateLogsClosureGuard(unittest.TestCase):
+    """rotate-logs.sh: once the HDB carries closure records ($HDB_DIR/closed$/<date>), a tplog older than
+    the cutoff is deleted only when its day's record says complete=1; --force restores deletion by
+    date alone; an HDB without the closed$ directory behaves as before."""
+
+    OLD = ('2020.01.01', '2020.01.02', '2020.01.03', '2020.01.04')
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='launcher-rotate-')).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.envfile = write_env(self.tmp)
+        for d in ('tplogs', 'hdb', 'proclogs'):
+            (self.tmp / d).mkdir()
+        self.today = time.strftime('%Y.%m.%d')
+        for d in self.OLD + (self.today,):
+            (self.tmp / 'tplogs' / f'tpLog{d}').write_bytes(b'x')
+        (self.tmp / 'tplogs' / 'tpLog2020.01.01.bak').write_bytes(b'x')      # not a tplog name: never touched
+        (self.tmp / 'tplogs' / 'other2020.01.01').write_bytes(b'x')          # another prefix: never touched
+
+    def records(self):
+        c = self.tmp / 'hdb' / 'closed$'
+        c.mkdir()
+        (c / '2020.01.01').write_text('date=2020.01.01\ncomplete=1\nreason=\nby=wdb\n')
+        (c / '2020.01.02').write_text('date=2020.01.02\ncomplete=0\nreason=missing-log\nby=wdb\n')
+        # 2020.01.03: no record at all (a day nobody closed)
+        (c / '2020.01.04').write_text('date=2020.01.04\ncomplete=0\nreason=was complete=1 before the repair\n')
+        (c / '.migrated').write_text('at=now\n')
+
+    def run_rotate(self, *extra):
+        return sh([BASH, str(ROOT / 'core/scripts/rotate-logs.sh'), '-e', str(self.envfile), *extra])
+
+    def left(self):
+        return sorted(p.name for p in (self.tmp / 'tplogs').iterdir())
+
+    KEPT_ALWAYS = ['other2020.01.01', 'tpLog2020.01.01.bak']
+
+    def test_without_the_closed_directory_the_date_alone_decides(self):
+        r = self.run_rotate()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('Deleted 4 tplog file(s)', r.stdout)
+        self.assertNotIn('WARN', r.stderr)
+        self.assertEqual(self.left(), sorted(self.KEPT_ALWAYS + [f'tpLog{self.today}']))
+
+    def test_with_records_only_a_complete_day_loses_its_log(self):
+        self.records()
+        r = self.run_rotate()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('Deleted 1 tplog file(s)', r.stdout)
+        self.assertEqual(self.left(), sorted(self.KEPT_ALWAYS + [f'tpLog{d}' for d in ('2020.01.02', '2020.01.03', '2020.01.04', self.today)]))
+        # the kept logs are listed with a warning: a partial day, a day never closed, and a record
+        # whose text merely contains "complete=1" (the line must BE complete=1)
+        self.assertIn('WARN: kept 3 tplog file(s)', r.stderr)
+        self.assertIn('2020.01.02 2020.01.03 2020.01.04', r.stderr)
+        self.assertIn('--force', r.stderr)
+
+    def test_force_deletes_by_date_alone(self):
+        self.records()
+        r = self.run_rotate('--force')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('Deleted 4 tplog file(s)', r.stdout)
+        self.assertNotIn('WARN', r.stderr)
+        self.assertEqual(self.left(), sorted(self.KEPT_ALWAYS + [f'tpLog{self.today}']))
+
+    def test_a_longer_keep_window_deletes_nothing_and_warns_about_nothing(self):
+        self.records()
+        r = self.run_rotate('--tp-keep-days', '3650')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('Deleted 0 tplog file(s)', r.stdout)
+        self.assertNotIn('WARN', r.stderr)
+
+    def test_help_documents_force_and_the_guard(self):
+        r = self.run_rotate('--help')
+        self.assertIn('--force', r.stdout)
+        self.assertIn('complete=1', r.stdout)
+
+
 class ScriptSyntax(unittest.TestCase):
     def test_every_lifecycle_script_parses_under_bash(self):
         scripts = sorted((ROOT / 'core/scripts').glob('*.sh')) + [LIB] + sorted((ROOT / 'components').glob('*/scripts/*.sh'))

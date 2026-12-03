@@ -70,7 +70,7 @@ embed:
 # ── intraday-writedown ───────────────────────────────────────────────────
 intradayWritedown:
   flushIntervalMin: 5
-  storage:                            # IDB_DIR: int-partitions shared by RDB (writer), IDB and CHAINED_RDB (readers)
+  storage:                            # IDB_DIR: int-partitions written by the WDB, read by the IDB and every RDB
     hostPath: /var/lib/kdbx-tick/idb
     create: true
     claimName: kdbx-tick-idb

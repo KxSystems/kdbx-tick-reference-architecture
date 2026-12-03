@@ -1,8 +1,9 @@
 // core/utils/catalog-gen.q - print a deployment catalog for a schema directory
 //
 // Places every table on every core tier, streams and partitions every table, and marks any
-// table named <X>Raw whose sibling <X> exists as a staging table. Review the output before
-// committing it as config/catalog.q.
+// table named <X>Raw whose sibling <X> exists as a staging table, and ends with a commented
+// block stating the default table ownership and an example .catalog.claim. Review the output
+// before committing it as config/catalog.q.
 //
 //   q core/utils/catalog-gen.q -schemaDir samples/schemas > config/catalog.q
 //
@@ -38,5 +39,15 @@ body:line'[staging,final; (count[staging]#enlist `symbol$()),count[final]#enlist
 out,:(-1_body),enlist (-1_last body),");";
 out,:enlist ".catalog.partitioned:",symList[final],";";
 out,:enlist ".catalog.streaming:  ",symList[final],";";
+// Ownership: nothing to write for the defaults; the block documents them and shows a claim.
+out,:("// Ownership (one owning writer role per partitioned table; see core/utils/catalog.q). Defaults:";
+      "//   the persisted tables (streaming and partitioned) belong to `rdb, the end-of-day save;";
+      "//   every other partitioned table belongs to `batch, the batch loader.";
+      "// A component that brings a writer claims its tables itself (intraday-writedown: `wdb owns the";
+      "// persisted tables). To give a table to another writer role in this deployment, claim it here;";
+      "// two different roles claiming one table is refused at start-up in every process, and so is a";
+      "// persisted table claimed for a role that does not save the stream (its rows would be lost at";
+      "// every end of day): take the table out of .catalog.streaming first, or see .catalog.addSaver:";
+      "// .catalog.claim[`batch; `",string[first final],"; `catalog];");
 -1 out;
 exit 0;

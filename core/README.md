@@ -76,7 +76,8 @@ Running without `-e` uses the shipped defaults: everything under the checkout, r
 | RDB_EOD_PRIORITY, RDB_EOD_PRIORITY_<procName> | by role | End-of-day priority the RDB announces to the TP (lower wins; `leader` 0, `follower` 100, component roles null = never elected); only an electing TP extension (query-scaling) uses it. `-eodPriority n` on the q line beats both |
 | RDB_EOD_ACK_TIMEOUT_MS | 300000 | Under a fencing TP (query-scaling): how long a held end of day waits for the leader's confirmation before the wait is reported (`rdb_eod_unconfirmed`); the rows are never dropped by it |
 | GW_RECONNECT_MS | 5000 | GW reconnect cadence while a query tier has no live connection: the same scheme, so a restarted RDB/HDB is served again within seconds rather than on the 60 s tick (floor 250) |
-| REALTIME_PERSIST | 1 | `0` = ephemeral: no tplog, no end-of-day save |
+| REALTIME_PERSIST | 1 | `0` = ephemeral: no tplog, no end-of-day save (with intraday-writedown attached: no tplog, but its WDB still flushes and merges) |
+| PART_STAGE_MAX_AGE_HOURS | 24 | Age at which an abandoned partition build under `$HDB_DIR/stage$` is swept (`core/utils/part.q`) |
 | TLS_MODE, TLS_HOST, SSL_* | 0 | TLS listener mode and peer addressing, see `core/utils/tls.q` |
 | METRICS_ENABLED | 0 | `1` serves `/metrics`, `/health`, `/ready` on every process port |
 
@@ -98,7 +99,21 @@ rides the tickerplant only:
 .catalog.streaming:  `energy`weather`weatherHeatIndex;   / must include `rdb
 ```
 
-The RDB subscribes to `streaming` and saves `streaming inter partitioned` at end of day; the
+The catalog also decides who writes each table. Every partitioned table has exactly one owning
+writer role, resolved at start-up and logged (`Table ownership: energy=rdb (core), ...`). The
+core's defaults are `rdb` for the persisted tables (`streaming inter partitioned`) and `batch`
+for every other partitioned table. A component that brings a writer, or the catalog file
+itself, overrides them:
+
+```q
+.catalog.claim[`wdb; `persisted; `$"intraday-writedown"];   / role; selector; who claims
+```
+
+A selector is `` `persisted ``, `` `rest `` (every partitioned table no other claim covers), a
+key of `.catalog.roles` or a table name. Two roles claiming one table stops every process at
+start-up with both names. `.catalog.owner[table]` and `.catalog.owned[role]` read the result.
+
+The RDB subscribes to `streaming` and saves the tables its role owns at end of day; the
 HDB presents the `date` partition column on `partitioned` tables and never shows staging
 tables; the GW accepts only catalog tiers. A catalog that disagrees with the schema files, uses
 an unregistered tier, or marks a staging table as streaming stops the process with a message
@@ -193,7 +208,7 @@ runs never double-launch, and honours the pause flag shutdown leaves behind.
 
 | Script | Purpose |
 | --- | --- |
-| `core/scripts/rotate-logs.sh -e .env [--keep-days N] [--tp-keep-days N]` | Delete old process and tickerplant logs (BSD and GNU `date`) |
+| `core/scripts/rotate-logs.sh -e .env [--keep-days N] [--tp-keep-days N] [--force]` | Delete old process and tickerplant logs (BSD and GNU `date`). A tplog past the cutoff is deleted only when `$HDB_DIR/closed$/<date>` says `complete=1`; the ones kept are listed with a warning, and `--force` deletes by date alone. On an HDB with no `closed$` directory the date alone decides |
 | `source core/scripts/fh-timer.sh; start_fh_timer / stop_fh_timer` | Pause and resume publishing without restarting the FH |
 | `core/scripts/makeCerts.sh` | Generate a CA, server and client certificate set for `TLS_MODE` |
 
@@ -241,21 +256,47 @@ are registered over IPC at runtime (`h (`.rte.addEnrichment; `myEnrich; `weather
 ### End of day
 
 At midnight (or on `.u.endofday[]`) the TP rotates its log and broadcasts `.u.end`. The leader
-RDB (`MAIN_FLAG`) runs `.rdb.eod`: it saves the catalog's persisted tables as a date partition
-under `HDB_DIR`, clears memory, and tells the HDB (and every HDB peer passed in `-hdbPort` or
-added with `.rdb.addHdb`) to reload; every other RDB runs `.rdb.eodClear`. With the core TP
-alone the RDB's own role decides the flag (the registry records what it asked for); a TP
-extension that elects (query-scaling) sends `.u.endAs[date;isLeader]` instead, and the RDB
-then holds the closing day until the leader confirms (see the component). A table that is
-empty at end of day is written only if its partition does not already
-exist, so a partition written by another loader is never truncated. Before the reload signal
-the RDB runs `.rdb.fillPartitions[HDB_DIR]`: every date partition gets an empty splay for each
-catalog-partitioned table it lacks (schema from the latest partition that holds the table, sym
-file untouched, existing table dirs never touched), so a partition another writer created with
-only some of the tables cannot make `hdb` queries fail with `No such file` once the HDB takes
-its table list from the latest date. A failed save is logged as `END OF DAY SAVE FAILED`, keeps
-the rows in memory and sets `.rdb.eodFailed` (metric `rdb_eod_failed`). With
-`REALTIME_PERSIST=0` nothing is written.
+RDB (`MAIN_FLAG`) runs `.rdb.eod`: it saves the tables the catalog gives the role `rdb` as a
+date partition under `HDB_DIR`, clears memory, and tells the HDB (and every HDB peer passed in
+`-hdbPort` or added with `.rdb.addHdb`) to reload; every other RDB runs `.rdb.eodClear`. With
+the core TP alone the RDB's own role decides the flag (the registry records what it asked
+for); a TP extension that elects (query-scaling) sends `.u.endAs[date;isLeader]` instead, and
+the RDB then holds the closing day until the leader confirms (see the component). When a
+component's saver owns the persisted tables (intraday-writedown's WDB; `.u.eodOwner` is then
+`` `saver ``), the role `rdb` owns nothing, the RDB runs as `-role query` and `.rdb.eod`
+refuses.
+
+The save never writes in place (`core/utils/part.q`):
+
+1. The tables with rows are built aside under `<HDB_DIR>/stage$/<op>/<date>/`, enumerated,
+   sorted and `` `p# `` on `sym` (the layout `.Q.dpft` gives).
+2. `.part.end` commits them by rename and writes an `.owner` marker into each table. A new
+   date is exposed in one rename, together with empty stubs of the other partitioned tables.
+   A table of an existing date is replaced by two renames, except a directory a batch loader
+   rewrote as a delegate, which is left alone and reported.
+3. A table that is empty at end of day gets an empty stub, and only where no directory
+   exists, so a partition written by another loader is never truncated.
+4. `.rdb.fillPartitions[HDB_DIR]` gives every date partition an empty stub of each
+   catalog-partitioned table it lacks (schema from the latest partition that holds the table;
+   existing table directories are never touched), so `hdb` queries cannot fail with
+   `No such file` once the HDB takes its table list from the latest date.
+5. The closure record `<HDB_DIR>/closed$/<date>` is written last (`complete=1`, `by=rdb`,
+   the row counts). It is what "this day is saved" means to `rotate-logs.sh` and to a batch
+   loader acting as a delegate.
+6. The live tables are emptied only after the commit, so a failed save keeps every row in
+   memory. It is logged as `END OF DAY SAVE FAILED` and sets `.rdb.eodFailed` (metric
+   `rdb_eod_failed`).
+
+With `REALTIME_PERSIST=0` nothing is written. A segmented root (`par.txt`) keeps the in-place
+`.Q.dpft` with a warning: no build aside, no markers, no closure record. On its first connect
+a saving RDB also writes a `complete=1 reason=migration` record for every date an older stack
+left in the HDB (`.part.migrate`, once per root). What an operator needs to know about
+ownership, the markers, the closure record and the sym file is in
+[OPERATIONS.md](../OPERATIONS.md#storage-who-writes-what-and-when-a-day-is-saved).
+
+A day the RDB was down for at midnight is still not saved by the core alone: it gets no
+closure record, so its TP log is kept by the rotation. The intraday-writedown component
+rebuilds such a day from its log.
 
 The day the TP is on is durable state, not the wall clock. On boot the TP takes its date from
 the newest `<TPLOG_NAME><yyyy.mm.dd>` log in `TPLOG_DIR` when that log is dated today or later,
@@ -335,17 +376,18 @@ Components attach only through these; none of them requires editing a core file.
 | Process | Hook | Purpose |
 | --- | --- | --- |
 | all | `-ext f [f…]` / `RA_EXT_<PROCNAME>` | Extension files loaded at the process's extension point (after its definitions, before its first connect/boot and before its timer) |
-| all | `-extAll f` / `RA_EXT_ALL` | Early extensions loaded in every process right after the catalog, before validation (for `.catalog.addTier`, validators) |
+| all | `-extAll f` / `RA_EXT_ALL` | Early extensions loaded in every process right after the catalog, before validation (for `.catalog.addTier`, validators, `.catalog.claim`) |
 | all | `.timer.funcs[`name]` | Timer functions, each protected |
 | all | `.hooks.pc[`name]:{[h] …}` | Named `.z.pc` chain |
 | all | `.metrics.collectors[`name]` | Prometheus collectors |
 | all | `.sub.add[name;opts]`, `.sub.extend[name;table;syms]`, `.sub.remove[name]`, `.sub.status[]`, `.sub.h[name]`, `.sub.connect[name]` / `.sub.reconnect[name]` (`core/utils/sub.q`, core 1.4.0) | The shared TP subscriber: connect with retries, `.u.sub` semantics, replay of the day's TP log without gap or duplicate (`replay` `log` default, `none`, `custom`; skipped with a reason on a `-noPersist` TP or an unreachable log), one reconnect timer entry at the `TP_RECONNECT_MS` cadence, the root `upd` routed by subscription, `.u.end` chained to `onEnd`, the `sub_*` metrics. The RTE runs on it; the RDB roles do not yet |
-| TP | `.u.hooks.sub`, `.u.broadcast[fn;args;handles]`, `.u.RDB_CONNECTIONS` / `.u.regRDB[pn;spec]` / `.u.rdbReady[pn]` / `.u.eodAck[pn;date;ok]` | Post-subscription hooks, generic relay, the RDB registry (role, end-of-day priority, readiness, leader flag; `spec` is the legacy boolean or a `role`priority(`leader) dictionary), the readiness mark an RDB sends after its replay, and the leader's end-of-day confirmation (a no-op on the core TP). A TP extension wraps `.u.regRDB` / `.u.rdbReady` to elect and replaces `.u.end` / `.u.eodAck` to fence end of day (query-scaling's does); the RDB adopts the flag the TP records. Every RDB also announces its HDB reload list with `.u.rdbHdbs[pn;hosts;ports]` when a TP extension defines it |
-| RDB | `-role`, `-eodPriority` / `.rdb.eodPriority`, `.rdb.eod`, `.rdb.eodClear`, `.rdb.eodPast`, `.rdb.hooks.eod`, `.rdb.hooks.afterReplay`, `.rdb.addHdb` (any role), `.rdb.fillPartitions[root]`, `.rdb.eodFailed`, `.rdb.replayOk`, `.rdb.tpDate`, `.rdb.held` / `.rdb.eodConfirmed[date]`, `.u.endAs[date;isLeader]` | Role flag and the end-of-day priority it announces (null = never elected); the LEADER's end-of-day action (replaceable; called only when this RDB owns the save), the follower action, the save of a day that closed before this RDB connected (default refuses); hooks; runtime HDB peers (announced to the TP); partition fill for a replacement EOD (call it after writing and before the reload signals; core 1.2.0); the date of the last failed save (null when none); whether the current connection's replay succeeded; the TP's day; the days held for a fencing TP and their release; the fenced entry point (core 1.3.0) |
+| TP | `.u.hooks.sub`, `.u.broadcast[fn;args;handles]`, `.u.RDB_CONNECTIONS` / `.u.regRDB[pn;spec]` / `.u.rdbReady[pn]` / `.u.eodAck[pn;date;ok]`, `.u.eodOwner` and `.u.subInfo[pn;spec]` (core 1.5: who owns the end-of-day save, `` `rdb `` by default or `` `saver `` when a component's saver process does; and a function a TP extension may define, whose result every RDB's connect handshake returns as `.rdb.tpInfo`) | Post-subscription hooks, generic relay, the RDB registry (role, end-of-day priority, readiness, leader flag; `spec` is the legacy boolean or a `role`priority(`leader) dictionary), the readiness mark an RDB sends after its replay, and the leader's end-of-day confirmation (a no-op on the core TP). A TP extension wraps `.u.regRDB` / `.u.rdbReady` to elect and replaces `.u.end` / `.u.eodAck` to fence end of day (query-scaling's does); the RDB adopts the flag the TP records. Every RDB also announces its HDB reload list with `.u.rdbHdbs[pn;hosts;ports]` when a TP extension defines it |
+| RDB | `-role`, `-eodPriority` / `.rdb.eodPriority`, `.rdb.eod`, `.rdb.eodClear`, `.rdb.eodPast`, `.rdb.hooks.eod`, `.rdb.hooks.afterReplay`, `.rdb.addHdb` (any role), `.rdb.fillPartitions[root]`, `.rdb.eodFailed`, `.rdb.replayOk`, `.rdb.tpDate`, `.rdb.held` / `.rdb.eodConfirmed[date]`, `.u.endAs[date;isLeader]`; core 1.5: the role `query` (a query-only RDB under a standalone saver: never saves, never elected), `.rdb.tpInfo`, and `.u.rep` and `.rdb.eodHold` as functions an extension may wrap | Role flag and the end-of-day priority it announces (null = never elected); the LEADER's end-of-day action (replaceable; called only when this RDB owns the save), the follower action, the save of a day that closed before this RDB connected (default refuses); hooks; runtime HDB peers (announced to the TP); partition fill for a replacement EOD (call it after writing and before the reload signals; core 1.2.0); the date of the last failed save (null when none); whether the current connection's replay succeeded; the TP's day; the days held for a fencing TP and their release; the fenced entry point (core 1.3.0) |
 | HDB | `.hdb.reload` / `.hdb.refresh`, `.hdb.hooks.afterLoad`, `.hdb.capabilities`, `.hdb.indexList`, `.hdb.tmo.disarm/restore` | Reload hooks, capability flags, index advertisement, long-operation timeout handling |
 | GW | `.kxgw.addTier`, `.kxgw.addTarget` (GW-local target), `.kxgw.addRoutedTarget` (routed target), `.kxgw.dispatch`, `.kxgw.queryThen[target;query;cb]` / `.kxgw.dispatchThen`, `.kxgw.deferred` / `.kxgw.isDeferred`, `.kxgw.addEntryPoint[name]` / `.kxgw.entryPoints`, `.kxgw.targets`, `-noRest` | Tiers; extra targets whose handler runs in the GW under every dispatch strategy (local) or is sent to a dispatch-replacing component's workers (routed: the handler is then only the synchronous fallback and the workers need an executor); replaceable dispatch strategy; the continuation form of a query (core 1.2.0: `cb[result]` is the reply, chains allowed, synchronous in the core and suspended under query-scaling) with its replaceable strategy and the marker a deferring strategy returns; the registry of functions whose return value is the `.kxgw.query` result they end in (only a direct call of one of these is suspended by a deferring strategy); REST off-switch |
-| catalog | `.catalog.addTier`, `.catalog.roles`, `.catalog.validators` | Tier and role registration, component rules |
-| scripts | `comp_<name>_*` functions in `components/<name>/scripts/hooks.sh` | Launch variables, extra args (`core_args`), per-process environment (`core_env`), own processes, restart, verify, stop |
+| catalog | `.catalog.addTier`, `.catalog.roles`, `.catalog.validators`, `.catalog.claim[role;selector;by]` / `.catalog.owner` / `.catalog.owned` (core 1.5) | Tier and role registration, component rules, the owning writer role of each partitioned table |
+| writers | `core/utils/part.q` (core 1.5): `.part.setRole`, `.part.check`, `.part.begin` / `.part.touch` / `.part.end` / `.part.abort` / `.part.write`, `.part.stub` / `.part.fill` / `.part.sweep`, `.part.close` / `.part.closure` / `.part.closed` / `.part.complete` / `.part.closedDates`, `.part.isOpen`, `.part.owner` / `.part.isStub`, `.part.ensureSym`, `.part.migrate` | The one write path to an HDB root for the RDB and every component writer: the role and the ownership check, build aside and commit by rename, stubs, the closure record, the sym file, the one-off migration. Loaded in every process by `main.q` |
+| scripts | `comp_<name>_*` functions in `components/<name>/scripts/hooks.sh` | Launch variables (`env`), processes started before the core (`pre_core`), a subscriber started right after the TP and before every other core process (`post_tp`, `startup.sh` only: for a subscriber that must be registered before any publisher starts, such as the WDB when there is no TP log; restart and docker start through `start_one`), extra args (`core_args`), per-process environment (`core_env`), own processes, restart, verify, stop |
 
 ## Logging
 
@@ -415,7 +457,7 @@ core/
 │   ├── api-test.q  rest-test.q  e2e-test.q  run_e2e.py
 │   ├── fixtures/gw-local-target.q  gw-local-target-test.q   (GW target routing, run by components/query-scaling/tests/run_routing_e2e.py)
 └── utils/
-    ├── main.q  catalog.q  catalog-gen.q  hooks.q  logging.q  metrics.q  rest.q  sub.q  timer.q  tls.q
+    ├── main.q  catalog.q  catalog-gen.q  hooks.q  logging.q  metrics.q  part.q  rest.q  sub.q  timer.q  tls.q
 ```
 
 ### Runtime tree
@@ -426,8 +468,10 @@ app/
 │   ├── 2026.05.06/
 │   │   ├── energy/           sym time timeWindow consumption
 │   │   ├── weather/          sym time dateTime temp humidity precipitation windSpeed
-│   │   └── weatherHeatIndex/ sym time dateTime heatIndex
-│   └── sym
+│   │   └── weatherHeatIndex/ sym time dateTime heatIndex   (each table also holds .d and an .owner or .stub marker)
+│   ├── closed$/2026.05.06    the day's closure record (text)
+│   ├── stage$/               builds in progress; skipped by an HDB load
+│   └── sym                   created by the launcher before any process starts
 ├── proclogs/
 │   ├── GW_<datetime>.log  RDB_<datetime>.log  ...  startup.log  .topology
 └── tplogs/

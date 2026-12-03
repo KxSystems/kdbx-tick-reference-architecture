@@ -13,6 +13,11 @@
 //                       RDB asks for and sends every subscriber a plain `.u.end`.
 //   .u.eodAck           the leader RDB's end-of-day confirmation; a no-op here (nothing is
 //                       held back on a core TP), the fenced EOD of tp-ext.q replaces it
+//   .u.eodOwner         who owns the end-of-day save: `rdb (the leader RDB, the default) or
+//                       `saver (a standalone saver process registered with the TP, set by
+//                       intraday-writedown's tp-ext.q: no RDB is then elected, promoted or told
+//                       to save). Read everywhere as @[value;`.u.eodOwner;`rdb], so a core
+//                       without it behaves as `rdb
 //   .hooks.pc           the process-wide close chain (core/utils/hooks.q)
 
 \d .u
@@ -28,6 +33,10 @@ del:{w[x]_:w[x;;0]?y};
 
 // @desc Post-subscription hooks: name -> {[(table;syms;handle)] ...}
 hooks.sub:()!();
+
+// @desc Owner of the end-of-day save: `rdb (an RDB, by the leader flag) or `saver (a component's
+// saver process; no RDB saves). A component's TP extension reassigns it.
+eodOwner:`rdb;
 
 // @desc RDB registry — one row per connected RDB: its role, its end-of-day priority (long;
 // null = never eligible to lead), whether it has finished replaying (`ready`, set by

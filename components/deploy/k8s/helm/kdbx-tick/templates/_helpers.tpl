@@ -117,7 +117,7 @@ gw: 5013
 fh: 5014
 idb: 5015
 rte: 5016
-chained-rdb: 5017
+wdb: 5017
 qr: 5018
 rest-gw: 5019
 ingest: 5020
@@ -190,9 +190,9 @@ Call with (dict "root" . "role" "hdb").
   {{- if $c.intradayWritedown.enabled }}{{ $f = append $f "components/intraday-writedown/src/tp-ext.q" }}{{ end -}}
   {{- if $c.queryScaling.enabled }}{{ $f = append $f "components/query-scaling/src/tp-ext.q" }}{{ end -}}
 {{- else if eq .role "rdb" -}}
-  {{- if $c.intradayWritedown.enabled }}{{ $f = append $f "components/intraday-writedown/src/rdb-writedown.q" }}{{ end -}}
-{{- else if eq .role "chained-rdb" -}}
-  {{- $f = append $f "components/intraday-writedown/src/rdb-chained.q" -}}
+  {{- if $c.intradayWritedown.enabled }}{{ $f = append $f "components/intraday-writedown/src/rdb-query.q" }}{{ end -}}
+{{- else if eq .role "rdb-replica" -}}
+  {{- if $c.intradayWritedown.enabled }}{{ $f = append $f "components/intraday-writedown/src/rdb-query.q" }}{{ end -}}
 {{- else if or (eq .role "hdb") (eq .role "hdb-replica") -}}
   {{- if $c.dualMode.enabled }}{{ $f = append $f "components/dual-mode/src/hdb-ext.q" }}{{ end -}}
   {{- if $c.gpu.enabled }}{{ $f = append $f "components/gpu/src/hdb-gpu-ext.q" }}{{ end -}}
@@ -218,6 +218,7 @@ Call with (dict "root" . "role" "hdb").
 {{- $f := list -}}
 {{- if $c.intradayWritedown.enabled }}{{ $f = append $f "components/intraday-writedown/src/catalog-ext.q" }}{{ end -}}
 {{- if $c.dualMode.enabled }}{{ $f = append $f "components/dual-mode/src/catalog-ext.q" }}{{ end -}}
+{{- if $c.docIngest.enabled }}{{ $f = append $f "components/doc-ingest/src/catalog-ext.q" }}{{ end -}}
 - { name: RA_HOME, value: /opt/ra }
 - { name: RA_EXT_ALL, value: {{ join " " $f | quote }} }
 {{- end -}}

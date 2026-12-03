@@ -23,7 +23,15 @@ GW_HOST:"localhost"; GW_PORT:"45499";                       / never dialled: .in
 CLI_ARGS:(enlist `procName)!enlist enlist "INGEST_UT";
 system"l ",.ut.home,"/components/dual-mode/schemas/dual-mode-schemas.q";     / the content / vectors role tables
 .ingest.content:`content; .ingest.vectors:`vectors;
-system"l ",.ut.home,"/components/batch-ingest/utils/hdbwrite.q";             / the real splay writer
+// table ownership as the INGEST process sees it with src/catalog-ext.q loaded: the two role
+// tables belong to the writer role `ingest, which this process states (ingest.q does at start)
+.catalog.partitioned:`content`vectors;
+OWNER:`content`vectors!`ingest`ingest;
+.catalog.owner:{[t] $[t in key OWNER; OWNER t; `]};
+.catalog.owned:{[r] where OWNER=r};
+.catalog.persisted:{[] `symbol$()};
+system"l ",.ut.home,"/components/batch-ingest/utils/hdbwrite.q";             / the real splay writer (and core/utils/part.q)
+.part.setRole `ingest;
 setenv[`TLS_MODE; ""]; setenv[`TLS_HOST; ""]; system"l ",.ut.home,"/core/utils/tls.q";   / .tls.dial, .cli.host, .cli.hostList
 .ut.loadDefs["components/doc-ingest/src/ingest.q";
     `.ingest.tok.enabled`.ingest.tok.f`.ingest.tokenize,
@@ -66,6 +74,14 @@ C:get part `content; W:get part `vectors;
 .ut.match["the HDBs were refreshed once for the batch"; {REFRESHED}; 1];
 .ut.true["logged"; {logged "*ingest: wrote %d chunks to content/vectors partition %s (collection %s)*2*docs*"}];
 
+.ut.feature ".rag.insert: the first write of a date is a rename, later writes append in place";
+mk:{[t] .part.owner[HDB_DIR;dt;t]};
+builds:{[] count (),@[key; ` sv HDB_DIR,.part.wip; {()}]};
+.ut.match["the first batch was built aside and renamed in: both tables carry the .owner marker of the ingest role"; {{`role`writer`delegate#mk x} each `content`vectors}; 2#enlist `role`writer`delegate!("ingest";"ingest";enlist "0")];
+.ut.false["neither is a stub"; {any .part.isStub[HDB_DIR;dt] each `content`vectors}];
+.ut.match["no build is left under stage$"; {builds[]}; 0];
+MK0:mk each `content`vectors;
+
 .ut.feature ".rag.insert: payload shapes";
 .ut.match["symbols for ids and docs, a single metadata dict for one record, float vectors"; {r:.rag.insert[`docs; enlist `c3; enlist 0 0 1f; enlist `third; M["s2";"b.pdf";7;"para"]]; (r; rows `content; (get part `content)[2;`recordID]; (get part `vectors)[2;`denseVector])}; (1; 3; "c3"; 0 0 1e)];
 .ut.match["a general-list vector (JSON numbers) is cast through float to real"; {.rag.insert["docs"; enlist "c4"; enlist (1;1;0); enlist "mixed"; enlist M["s2";"b.pdf";8;"para"]]; (get part `vectors)[3;`denseVector]}; 1 1 0e];
@@ -74,6 +90,7 @@ C:get part `content; W:get part `vectors;
 .ut.match["an empty batch writes nothing, refreshes nothing, returns 0"; {b:REFRESHED; r:.rag.insert["docs"; (); (); (); ()]; (r; rows `content; REFRESHED-b)}; (0; 7; 0)];
 .ut.match["the same id in a later batch is appended again (dedupe is per batch; the index dedupes on vectorID)"; {.rag.insert["docs"; enlist "c1"; enlist 1 0 0e; enlist "resent"; enlist metas 0]; (rows `content; rows `vectors; count where (get part `vectors)[`vectorID]~\:"c1")}; (8; 8; 2)];
 .ut.match["refreshed once per committed batch"; {REFRESHED}; 6];
+.ut.true["every later batch was appended in place: the markers of the first commit are unchanged, and no build was made"; {(MK0~mk each `content`vectors) and 0=builds[]}];
 
 .ut.feature ".rag.insert: rejections leave the partitions untouched";
 nC:rows `content; nV:rows `vectors; b:REFRESHED;
@@ -95,6 +112,17 @@ SP:.hdbw.savePart;
 .ut.match["...the content rows ARE committed (unsearchable), vectors are not, no refresh"; {(rows[`content]-nC; rows[`vectors]-nV; REFRESHED-b)}; 2 0 0];
 .ut.true["...the error names the partition, the count and the id range once (M1)"; {logged "ingest: vectors write FAILED after content was committed — partition %s now has content rows whose vectors are MISSING*%d recordID(s) %s..%s need re-ingesting. Error: %s ",string[dt]," 2 z1 z2 boom"}];
 .hdbw.savePart:SP;
+
+.ut.feature ".rag.insert: the ownership guard at the write";
+// the catalog now names another role the owner of content (as if doc-ingest's claim were not
+// loaded and the core default applied): the listener's write is refused, nothing is written
+nC:rows `content; nV:rows `vectors; b:REFRESHED;
+.ut.err["content owned by another role -> insert_content_write_failed"; {OWNER[`content]:`batch; r:.[.rag.insert; ("docs"; enlist "o1"; enlist 1 0 0e; enlist "da"; enlist metas 0); {[e] OWNER[`content]:`ingest; 'e}]; OWNER[`content]:`ingest; r}; "insert_content_write_failed"];
+.ut.true["...the log carries the ownership refusal"; {logged "ingest: content write FAILED*ownership: ingest may not write content for *: owned by batch"}];
+.ut.match["...nothing committed, no refresh, no build"; {(rows[`content]-nC; rows[`vectors]-nV; REFRESHED-b; builds[])}; 0 0 0 0];
+.ut.err["vectors owned by another role -> insert_vector_write_failed (content was committed first)"; {OWNER[`vectors]:`batch; r:.[.rag.insert; ("docs"; enlist "o2"; enlist 1 0 0e; enlist "da"; enlist metas 0); {[e] OWNER[`vectors]:`ingest; 'e}]; OWNER[`vectors]:`ingest; r}; "insert_vector_write_failed"];
+.ut.match["...content grew, vectors did not"; {(rows[`content]-nC; rows[`vectors]-nV)}; 1 0];
+.ut.match["a write over a stub is a rename too: a date whose content is a stub gets the real table, not an append into the stub"; {.part.stub[HDB_DIR;dt-1;`content;.Q.en[HDB_DIR] 0#content]; s:.part.isStub[HDB_DIR;dt-1;`content]; .hdbw.savePart[HDB_DIR;dt-1;`content;(cols content) xcols 1#get part `content;cols content]; (s; .part.isStub[HDB_DIR;dt-1;`content]; (.part.owner[HDB_DIR;dt-1;`content])`writer; count get hsym `$tmp,"/hdb/",string[dt-1],"/content/")}; (1b; 0b; "ingest"; 1)];
 
 // ── .rag.search over a stubbed gateway handle ──────────────────────────────────────────────
 // A lambda stands in for the GW handle: .rag.search applies it to (`.api.searchVec; params)

@@ -10,9 +10,11 @@
 //   7. metrics.q    — opt-in /metrics /health /ready on the process port (METRICS_ENABLED=1)
 //   8. sub.q        — the shared tickerplant subscriber (.sub.add ...); inert until used
 //   9. catalog.q    — the mandatory deployment catalog (loaded, not yet validated)
-//  10. early extensions (RA_EXT_ALL / -extAll) — component files every process needs, e.g.
+//  10. part.q       — the partition primitives every writer shares (stubs, build-aside commits,
+//      per-table ownership checks, closure records); inert until a writer calls it
+//  11. early extensions (RA_EXT_ALL / -extAll) — component files every process needs, e.g.
 //      a component that adds a query tier appends it to .catalog.tiers here
-//  11. .catalog.validate[] — internal consistency of the catalog, fail-loud
+//  12. .catalog.validate[] — internal consistency of the catalog, fail-loud
 //
 // Each process then defines itself and, at its documented extension point, calls
 // .ra.extend[] to load its per-process extensions (-ext and RA_EXT_<PROCNAME>). The
@@ -135,6 +137,7 @@ CLI_ARGS:.Q.opt .z.x;
  };
 
 .ra.load .ra.corePath"utils/catalog.q";
+.ra.load .ra.corePath"utils/part.q";
 .ra.loadExtensions .ra.i.extFiles[`extAll; `RA_EXT_ALL];
 .catalog.validate[];
 

@@ -11,9 +11,12 @@
 //             (MAIN_FLAG=1b); end-of-day priority 0
 //   follower  registers as non-leader (priority 100); clears memory at EOD, or holds the day
 //             until the leader confirms the save when the TP fences end of day (below)
-//   <other>   component-defined (e.g. writedown, chained) — the component's -ext file
-//             reassigns .rdb.eod and registers its hooks; priority null (never elected) unless
-//             the extension or the operator sets one
+//   query     a query-only RDB under a standalone saver (intraday-writedown's WDB): serves the
+//             rdb tier, never saves, never elected (priority null); the component's -ext file
+//             (rdb-query.q) sheds rows by the saver's cuts and caps the end-of-day hold
+//   <other>   component-defined — the component's -ext file reassigns .rdb.eod and registers
+//             its hooks; priority null (never elected) unless the extension or the operator
+//             sets one
 //
 // Leadership. The TP's registry (.u.RDB_CONNECTIONS) is authoritative. The connect handshake
 // sends the role and the end-of-day priority (-eodPriority n, else RDB_EOD_PRIORITY_<procName>,
@@ -37,6 +40,16 @@
 // rdb_eod_unconfirmed metric); `.rdb.eodConfirmed[date]` by hand clears a hold the operator has
 // verified on disk, `.u.endAs[date;1b]` by hand saves it.
 //
+// The save. The RDB writes as the writer role `rdb (.part.setRole) and saves only the tables
+// the catalog gives that role (.catalog.owned; none when a component's saver owns the persisted
+// tables: .rdb.eod then refuses). The day's tables are built aside under <HDB_DIR>/stage$ and
+// committed by rename (core/utils/part.q: .part.begin / .part.end, each table marked with an
+// `.owner` file), the other partitioned tables get empty stubs, and the date's closure record
+// (<HDB_DIR>/closed$/<date>, .part.close) is written last: it is what "this day is saved" means
+// to the log rotation and to a batch loader acting as a delegate. A segmented root (par.txt)
+// keeps the in-place .Q.dpft, with a warning. On its first connect a saving RDB also closes
+// the dates an older stack left on disk (.part.migrate).
+//
 // q core/src/rdb.q -p $RDB_PORT -tpPort $TICK_PORT -hdbPort $HDB_PORT [$HDB_N_PORT ...] \
 //                  -tplogDir $TPLOG_DIR -hdbDir $HDB_DIR [-role leader] [-eodPriority n] \
 //                  [-noPersist 1] -procName RDB
@@ -54,6 +67,11 @@
 //   .rdb.eodPriority         the end-of-day priority this RDB announces (long, 0N ineligible);
 //                            an extension may set it when .rdb.i.priorityPinned is 0b
 //   .rdb.tpDate              the TP's current date (from the handshake, advanced at end of day)
+//   .rdb.tpInfo              what the TP's extension said about this subscription in the connect
+//                            handshake (`.u.subInfo[procName;spec]`, the handshake's sixth
+//                            element); () from a TP without one. Set before .u.rep runs, so an
+//                            extension that wraps .u.rep reads it during the replay
+//   .u.rep                   the replay; an extension may wrap it (keep the core one and call it)
 //   .ra.extend[]             called after the definitions below, before the first TP connect
 //
 // TP_RECONNECT_MS (env, default 2000): reconnect cadence while the TP is unreachable — the
@@ -127,11 +145,13 @@ upd:{[t;x]
     0<count @[key; p; {()}]
  };
 
-// @desc Which tables the EOD writedown may touch: catalog persisted tables (streaming AND
+// @desc Which tables the EOD writedown handles: catalog persisted tables (streaming AND
 // partitioned) that hold rows, or whose partition does not exist yet. An empty table is
 // never written over a partition another writer (batch, document ingest) already created —
 // that silently truncated it. Genuinely-empty realtime partitions are still created, as
-// kdb-tick expects, so queries don't hit a missing table dir.
+// kdb-tick expects, so queries don't hit a missing table dir: .rdb.i.hdpf makes those as stubs
+// (.part.stub, build aside and rename), never as a write in place, because another writer may
+// create the same <date>/<table> between this check and the write.
 .rdb.i.eodTables:{[dt]
     cand:.catalog.persisted[] inter tables`.;
     keep:cand where {[dt;t] (0<count value t) or not .rdb.i.partExists[dt;t]}[dt] each cand;
@@ -142,49 +162,123 @@ upd:{[t;x]
     keep
  };
 
-// @desc Give every date partition under `root` every catalog-partitioned table that any
-// partition already holds, writing an empty splay where one is missing — the catalog-aware form
-// of .Q.chk. The HDB takes its table list from the LAST partition, so a date written by one
-// writer only (a batch load of one table, a document-ingest date, an EOD that skipped an empty
-// table) breaks every query on the missing tables with "./<date>/<table>. OS reports: No such
-// file" as soon as another partition carries them. Existing table dirs are never touched (the
-// intent of .rdb.i.eodTables: never truncate another writer's partition); a stub's schema is
-// the latest partition's copy of that table. Table dirs the catalog does not list are left
-// alone and reported. The sym file is not touched (stubs are empty, already-enumerated columns).
-// Called by every EOD path after its own writes and before the HDBs are told to reload; one
-// `key` per partition, so it is cheap at any partition count. Returns the (part; tab) pairs
-// written. A segmented root (par.txt) is delegated to .Q.chk.
+// The partition primitives (.part.stub / .part.scan / .part.fillFrom / .part.begin / .part.end
+// / .part.close) are core/utils/part.q, loaded by main.q; the guard covers a core whose main.q
+// predates that. .rdb.fillPartitions repeats the load when it finds them missing, for a process
+// that took the function without running this file top to bottom (the unit suites extract
+// definitions); it resolves the core the way this file's first lines do.
+if[not `stub in key `.part; .ra.load .ra.corePath"utils/part.q"];
+
+// This process writes HDB partitions as the role `rdb.
+.part.setRole`rdb;
+
+// @desc The tables this RDB may save: what the catalog gives the role `rdb (the persisted
+// tables by default; none when a component's saver claims them).
+.rdb.i.owned:{[] .part.i.owned`rdb};
+
+// @desc Create the HDB sym file when this RDB is a writer of the root: it persists and its role
+// owns at least one table (the launcher's ra_ensure_sym did it already on every launch path;
+// this covers a start by hand). An RDB that never writes the HDB (-noPersist, or a query RDB
+// under a component's saver, whose role owns nothing) does not touch the root: it may have it
+// mounted read-only, or not at all, and must not leave a stray sym in whatever directory
+// -hdbDir names there. Returns `created | `exists | `skipped | `failed.
+.rdb.i.ensureSym:{[]
+    if[NO_PERSIST or 0=count .rdb.i.owned[]; :`skipped];
+    @[.part.ensureSym; .rdb.hdbDir; {.log.error["HDB sym file: ",x]; `failed}]
+ };
+.rdb.i.ensureSym[];
+
+// @desc Give every partition under `root` every catalog-partitioned table that any partition
+// already holds, as an empty splay where one is missing — the catalog-aware form of .Q.chk. The
+// HDB takes its table list from the LAST partition, so a date written by one writer only (a
+// batch load of one table, a document-ingest date, an EOD that skipped an empty table) breaks
+// every query on the missing tables with "./<date>/<table>. OS reports: No such file" as soon as
+// another partition carries them. A stub is built aside and renamed into place only where
+// nothing exists (core/utils/part.q): an existing table dir is never modified and its .d never
+// rewritten, so a writer's first write of the same date cannot be damaged, and losing that race
+// is not an error. A stub's schema is the latest partition's readable copy of that table. Table
+// dirs the catalog does not list are left alone and reported. The sym file is not touched
+// (stubs are empty, already-enumerated columns). Called by every EOD path after its own writes
+// and before the HDBs are told to reload; one `key` per partition, so it is cheap at any
+// partition count. Returns the (part; tab) pairs created. A segmented root (par.txt) is filled
+// segment by segment.
 //
 // @param root    {symbol|string}  HDB root (hsym or path)
 .rdb.fillPartitions:{[root]
-    root:$[-11h=type root; root; hsym `$root];
+    if[not `stub in key `.part;
+        system"l ",$[count c:getenv`RA_CORE; c; $[count h:getenv`RA_HOME; h; first system"pwd"],"/core"],"/utils/part.q"];
     none:([] part:`symbol$(); tab:`symbol$());
-    ents:(),@[key; root; {`symbol$()}];
-    if[`par.txt in ents; .log.warn["fillPartitions: segmented root (par.txt), delegating to .Q.chk"]; .Q.chk root; :none];
-    dates:ents where not null "D"$string ents;
-    dates:dates where 11h=type each key each ` sv/: root,/:dates;        / directories only
-    if[0=count dates; :none];
-    have:dates!{[root;d] (),key ` sv root,d}[root] each dates;
-    seen:distinct raze value have;
+    sc:.part.scan root;
+    if[0=count sc; :none];
+    seen:distinct raze sc`tabs;
     if[count stray:seen except .catalog.partitioned;
         .log.warn[("fillPartitions: %d non-catalog table dir(s) in partitions, not propagated: %s"; count stray; "," sv string stray)]];
-    want:.catalog.partitioned inter seen;
-    pairs:raze {[have;want;d] m:want except have d; flip `part`tab!(count[m]#d; m)}[have;want] each dates;
+    @[.part.sweep[;.part.staleMin]; root; {}];
+    pairs:.part.fillFrom[sc; .catalog.partitioned];
     if[0=count pairs; .log.debug["fillPartitions: every partition carries every partitioned table"]; :none];
-    latest:desc dates;
-    src:want!{[root;have;latest;t] d:first latest where t in/: have latest; 0!select from 0#get ` sv root,d,t,`}[root;have;latest] each want;
-    {[root;src;p] (` sv root,p[`part],p[`tab],`) set src p`tab}[root;src] each pairs;
     .log.info[("fillPartitions: wrote %d empty table dir(s) across %d partition(s): %s"; count pairs;
         count distinct pairs`part; ", " sv {string[x`part],"/",string x`tab} each pairs)];
     pairs
  };
 
-// @desc .Q.hdpf restricted to an explicit table list (largest first, dpft then clear, then fill
-// the partitions the HDB will see, then tell the paired HDB to reload).
+// @desc The empty partition of an in-memory table with no rows today, as a stub with the
+// layout .Q.dpft gives it (the parted field first and `p#, every symbol column enumerated;
+// nothing is appended to the sym file for zero rows), built aside and renamed in only if
+// <dir>/<pt>/<t> does not exist. Returns `created or `exists.
+.rdb.i.eodStub:{[dir;pt;fld;t]
+    e:fld xcols flip {`#x} each flip 0#value t;
+    .part.stub[dir; pt; t; @[.Q.en[dir] e; fld; `p#]]
+ };
+
+// @desc Tell the paired HDB to reload (skipped when it is not listening).
+.rdb.i.reloadHdb:{[h] if[h:@[hopen;h;0]; h"\\l ."; hclose h];};
+
+// @desc The end-of-day save of `tabs` under partition `pt`, built aside and committed by rename
+// (core/utils/part.q). Tables with rows are written under a .part.begin build (enumerated, the
+// parted field first, sorted and `p#: the layout .Q.dpft gives) and go live through .part.end,
+// which marks each with `.owner` and, on a new date, exposes the whole date in one rename; the
+// live tables are emptied only after that commit, so a failed save keeps every row in memory.
+// Tables with no rows get an empty partition as a stub; the partitions the HDB will see are
+// filled; the closure record is written last (a record that is already complete is left as it
+// is). A table whose directory a batch delegate rewrote is not replaced: it is reported and
+// listed in the record's `skipped`. Returns .part.end's `committed`skipped dictionary.
+.rdb.i.save:{[dir;pt;fld;tabs]
+    n:count each value each tabs;
+    full:(tabs where n>0) idesc n where n>0;
+    res:`committed`skipped!(`symbol$(); `symbol$());
+    if[count full;
+        staged:.part.begin[dir;pt];
+        r:.[{[dir;staged;fld;full]
+                {[dir;staged;fld;t] (` sv staged,t,`) set @[fld xasc fld xcols .Q.en[dir] 0!value t; fld; `p#]; .part.touch staged}[dir;staged;fld] each full; 1b};
+            (dir;staged;fld;full); {x}];
+        if[not r~1b; .part.abort staged; 'r];
+        res:.part.end[dir;pt;staged;()!()];
+        if[count res`skipped;
+            .log.warn[("EOD: %d table(s) of %s were rewritten by a batch delegate and were not replaced: %s"; count res`skipped; string pt; "," sv string res`skipped)]];
+        @[`.;;0#] each full];
+    {[dir;pt;fld;t] .[.rdb.i.eodStub; (dir;pt;fld;t);
+        {[t;e] .log.error[("EOD: empty partition for [%s] not created (HDB queries on this date may error): %s"; string t; e)]}[t]]}[dir;pt;fld] each tabs where n=0;
+    @[{.rdb.fillPartitions x}; dir; {.log.error["EOD: partition fill failed (HDB queries on this date may error until the next fill): ",x]}];
+    $[.part.complete[dir;pt];
+        .log.info[("EOD: %s already has a complete closure record; left as it is"; string pt)];
+        .[.part.close; (dir; pt; `rows`skipped!(tabs!n; res`skipped));
+            {[pt;e] .log.error[("EOD: the tables of %s are on disk but its closure record was not written (the log rotation keeps that day's tplog and a batch delegate is refused until it is): %s"; string pt; e)]}[pt]]];
+    res
+ };
+
+// @desc .Q.hdpf restricted to an explicit table list, in place: tables with rows are saved
+// largest first (dpft then clear); tables with no rows get an empty partition as a stub; then
+// the partitions the HDB will see are filled and the paired HDB is told to reload. Kept for a
+// segmented root (par.txt), where a build aside could sit on another filesystem than the
+// partition; every other root saves through .rdb.i.save.
 .rdb.i.hdpf:{[h;dir;pt;fld;tabs]
-    tabs:tabs idesc count each value each tabs;
-    {[dir;pt;fld;t] .Q.dpft[dir;pt;fld;t]; @[`.;t;0#]}[dir;pt;fld] each tabs;
-    @[{.rdb.fillPartitions x}; dir; {.log.error["EOD: partition fill failed (HDB queries on this date may error until .Q.chk runs): ",x]}];
+    n:count each value each tabs;
+    full:(tabs where n>0) idesc n where n>0;
+    / a legacy stub the rows were written over in place keeps its marker: remove it, the directory holds data now
+    {[dir;pt;fld;t] .Q.dpft[dir;pt;fld;t]; @[hdel; ` sv .Q.par[dir;pt;t],`.stub; {}]; @[`.;t;0#]}[dir;pt;fld] each full;
+    {[dir;pt;fld;t] .[.rdb.i.eodStub; (dir;pt;fld;t);
+        {[t;e] .log.error[("EOD: empty partition for [%s] not created (HDB queries on this date may error): %s"; string t; e)]}[t]]}[dir;pt;fld] each tabs where n=0;
+    @[{.rdb.fillPartitions x}; dir; {.log.error["EOD: partition fill failed (HDB queries on this date may error until the next fill): ",x]}];
     if[h:@[hopen;h;0]; h"\\l ."; hclose h];
  };
 
@@ -226,16 +320,45 @@ upd:{[t;x]
 // @desc The root tables that carry `g#sym (the ones the RDB ingests into)
 .rdb.i.gTables:{[] t:tables`.; t where `g=attr each t@\:`sym};
 
-// @desc The LEADER's end-of-day action. Default: save `.rdb.i.eodTables` under the date
-// partition, re-apply `g#sym`, and reload every HDB peer. Called only when this RDB owns the
-// save (MAIN_FLAG, not -noPersist); followers run .rdb.eodClear instead. Components reassign
-// this (intraday writedown flushes and merges) — a replacement must leave the tables empty.
+// @desc Is persisted table `t`, which this RDB's role does not own, saved by its owner? 1b when
+// the catalog says its owning role is a saver (.catalog.saver: a role that receives the stream
+// and writes the day down, as intraday-writedown's `wdb does). .catalog.validate refuses any
+// other owner of a persisted table at start-up, so 0b is seen only with a catalog that was not
+// validated or predates the rule; the rows are then kept, never dropped.
+.rdb.i.ownerSaves:{[t] $[`saver in key `.catalog; 1b~.catalog.saver .part.i.owner t; 0b]};
+
+// @desc The LEADER's end-of-day action. Default: save the tables of `.rdb.i.eodTables` that the
+// role `rdb owns under the date partition (.rdb.i.save: built aside, committed by rename, closure
+// record last), re-apply `g#sym`, and reload every HDB peer. Called only when this RDB owns the
+// save (MAIN_FLAG, not -noPersist); followers run .rdb.eodClear instead. An RDB whose role owns
+// no table refuses (a signal: the rows stay in memory and the save is reported as failed) —
+// with a component's saver attached no RDB ever saves. A persisted table another role owns is
+// emptied without being saved only when that role is a saver (.rdb.i.ownerSaves: it has the rows
+// from the stream); otherwise its rows are kept in memory and reported as an error at every end
+// of day, because emptying them would lose the only copy. Components may reassign this — a
+// replacement must leave the tables empty.
 //
 // @param x       {date}      Partition date to write under
 .rdb.eod:{[x]
     t:.rdb.i.gTables[];
+    own:.rdb.i.owned[];
+    if[0=count own;
+        '"ownership: the role rdb owns no table in the catalog (another role saves the persisted tables), so this RDB does not save ",string x];
     .log.info["Running EOD save"];
-    .rdb.i.hdpf[.tls.dial[first .rdb.hdbHosts; .u.x 1]; `:.; x; `sym; .rdb.i.eodTables x];
+    tabs:.rdb.i.eodTables[x] inter own;
+    $[`par.txt in key `:.;
+        [.log.warn["EOD: segmented HDB root (par.txt): saving in place with .Q.dpft (no build aside, no .owner markers, no closure record)"];
+         .rdb.i.hdpf[.tls.dial[first .rdb.hdbHosts; .u.x 1]; `:.; x; `sym; tabs]];
+        [.rdb.i.save[`:.; x; `sym; tabs];
+         .rdb.i.reloadHdb .tls.dial[first .rdb.hdbHosts; .u.x 1]]];
+    / persisted tables another role owns are not this RDB's to save. They are emptied only when
+    / that owner is a saver, which has the same rows from the stream; any other owner has nothing
+    other:(.catalog.persisted[] inter tables`.) except own;
+    sav:other where .rdb.i.ownerSaves each other;
+    @[`.;;0#] each sav;
+    if[count lost:(other except sav) where 0<count each value each other except sav;
+        .log.error[("EOD: %d row(s) of %s NOT saved and NOT cleared: table(s) [%s] are persisted but owned by role(s) [%s], which do not save the stream. This RDB saves only what the role rdb owns. The rows stay in memory (they are the only copy); fix the ownership in the catalog (core/utils/catalog.q, Savers)";
+            sum count each value each lost; string x; "," sv string lost; "," sv string distinct .part.i.owner each lost)]];
     @[;`sym;`g#] each t;
     @[;"system \"l .\"";{[e] .log.warn["HDB peer reload failed: ",e]}] each .rdb.hdbPeers[];
  };
@@ -244,6 +367,21 @@ upd:{[t;x]
 .rdb.eodClear:{[] t:.rdb.i.gTables[]; @[`.;t;@[;`sym;`g#]0#];};
 .rdb.hooks.eod:()!();
 .rdb.hooks.afterReplay:()!();
+
+// @desc What the TP's extension returned for this subscription in the connect handshake
+// (`.u.subInfo[procName;spec]`); () from a TP that has none. Set before the replay.
+.rdb.tpInfo:();
+
+// @desc Once per process, after the first successful handshake of an RDB that saves: close the
+// dates an older stack left in the HDB (core/utils/part.q .part.migrate; a no-op once the root
+// carries its marker). Keyed on the TP's date, never the calendar.
+.rdb.i.migrated:0b;
+.rdb.i.migrate:{[]
+    if[.rdb.i.migrated or NO_PERSIST or (null .rdb.tpDate) or 0=count .rdb.i.owned[]; :()];
+    r:@[{.part.migrate[hsym `$.rdb.hdbDir; `; x]}; .rdb.tpDate;
+        {.log.error["HDB migration (closure records for the dates already on disk) failed, retried at the next connect: ",x]; `failed}];
+    if[not r~`failed; .rdb.i.migrated::1b];
+ };
 
 // @desc Days held in memory under a fencing TP: date -> (table -> rows), the closing day's
 // snapshot a follower keeps until the leader confirms the save (.rdb.eodConfirmed) or this RDB
@@ -262,7 +400,15 @@ upd:{[t;x]
         .log.error[("EOD for %s: a previous end of day (%s) is still unconfirmed by the TP; a second day is now held in memory — check the leader RDB and the HDB, then .rdb.eodConfirmed[date] or .u.endAs[date;1b] on this RDB";
             string x; "," sv string key .rdb.held)]];
     t:.rdb.i.gTables[]; t@:where 0<count each value each t;
-    .rdb.held[x]:t!value each t;
+    / Rebuilt item by item, never `.rdb.held[x]:...`: q stores same-keyed dictionaries as a table,
+    / so after one held day the values are a table with that day's tables as its columns (and stay
+    / one, empty, once the day is released). An indexed assign of a day with MORE tables then
+    / signals 'mismatch (the end of day aborts before .rdb.tpDate advances) and one with FEWER is
+    / padded with a null entry.
+    k:key .rdb.held; v:(1+count k)#enlist(::); i:0;
+    while[i<count k; v[i]:.rdb.held k i; i+:1];
+    v[count k]:t!value each t;
+    .rdb.held::(k,x)!v;
     .rdb.heldSince[x]:.z.p;
     .rdb.eodClear[];
     .log.warn[("EOD for %s: %d row(s) in %d table(s) held in memory until the leader confirms the save"; string x; sum count each value .rdb.held x; count t)];
@@ -324,7 +470,7 @@ upd:{[t;x]
 // next day's log), yet the TP asks it to save the day because nobody else can. The live tables
 // belong to the new day and must not be written under `x`. The default has nothing of that
 // day and refuses (0b -> a failed ack); a component whose role keeps that day on disk
-// overrides it (intraday-writedown merges the day's staged int-partitions). Returns 1b on
+// may override it. Returns 1b on
 // success.
 //
 // @param x       {date}      The closed day to save
@@ -393,28 +539,39 @@ upd:{[t;x]
 // @desc Tickerplant handle — null until `.rdb.connectTP[]` succeeds; cleared on disconnect
 TP_H:0N;
 
-// @desc Connect to TP, register (role, end-of-day priority, the leader flag asked for),
-// subscribe to the streaming tables, replay the log, announce readiness to a TP that elects,
-// then run .rdb.hooks.afterReplay.
-//
-// @return        {boolean}   1b on success, 0b if the TP was unreachable
-.rdb.connectTP:{[]
-    h:@[hopen; .tls.dial[.rdb.tpHost; .u.x 0]; {.log.warn["Failed to connect to TP: ",x]; 0N}];
-    if[null h; :0b];
-    TP_H::h;
-    / the TP's registry is authoritative for the leader flag: register with the role and
-    / priority, take back the flag the TP recorded (an electing TP hands out the flag itself,
-    / after this RDB has announced readiness), the TP's date and what this TP can consume
-    r:h ({[pn;spec]
-        .u.regRDB[pn;spec];
-        ((.u.sub[;`] each .u.t inter .catalog.streaming); `.u `i`L; .u.RDB_CONNECTIONS[.z.w;`leader]; .u.d; key[`.u] inter `rdbHdbs`rdbReady`eodAck)};
-        .ra.procName; `role`priority`leader!(.rdb.role; .rdb.eodPriority; MAIN_FLAG));
+// @desc The connect handshake, evaluated ON THE TP in one synchronous call: register (role,
+// end-of-day priority, the leader flag asked for), subscribe to the streaming tables, and
+// return six things taken at the same instant —
+//   0  the .u.sub results (schemas)
+//   1  (.u.i; .u.L): the log's message count and file, for the replay
+//   2  the leader flag the TP recorded (its registry is authoritative: an electing TP hands
+//      the flag out itself, after this RDB has announced readiness)
+//   3  the TP's date
+//   4  what this TP can consume (`rdbHdbs`rdbReady`eodAck inter key `.u)
+//   5  what the TP's extension says about this subscription: `.u.subInfo[procName;spec]` when
+//      it defines one (intraday-writedown's: the flush point, the pending cuts, the closed
+//      dates), else ()
+// It references only the TP's names, never this process's.
+.rdb.i.handshake:{[pn;spec]
+    .u.regRDB[pn;spec];
+    ((.u.sub[;`] each .u.t inter .catalog.streaming); `.u `i`L; .u.RDB_CONNECTIONS[.z.w;`leader]; .u.d; key[`.u] inter `rdbHdbs`rdbReady`eodAck;
+     $[`subInfo in key `.u; .u.subInfo[pn;spec]; ()])
+ };
+
+// @desc Apply a handshake result: take the leader flag, the TP's date, its capabilities and
+// the extension's view (.rdb.tpInfo, set BEFORE the replay so an extension that wraps .u.rep
+// reads it there; () from a TP that returned five elements), close the dates an older stack
+// left on disk when this RDB saves (.rdb.i.migrate), replay the log, announce readiness to a TP
+// that elects, then run .rdb.hooks.afterReplay.
+.rdb.i.onHandshake:{[r]
     if[not MAIN_FLAG~r 2;
         .log.warn[("TP registered this RDB as %s (asked for %s): %s"; $[r 2;"leader";"follower"]; $[MAIN_FLAG;"leader";"follower"];
             $[`rdbReady in r 4; "the TP elects the leader once the RDBs announce readiness"; "another RDB already holds the leader role"])];
         MAIN_FLAG::r 2];
     .rdb.tpDate::r 3;
     .rdb.i.tpCaps::(),r 4;
+    .rdb.tpInfo::$[5<count r; r 5; ()];
+    .rdb.i.migrate[];
     .u.rep . 2#r;
     $[.rdb.replayOk;
         if[`rdbReady in .rdb.i.tpCaps; .rdb.i.tpSend (`.u.rdbReady; .ra.procName)];
@@ -422,6 +579,18 @@ TP_H:0N;
     .rdb.i.announceHdbs[];
     .rdb.i.resendAck[];
     .hooks.run[`rdb.afterReplay; .rdb.hooks.afterReplay; ::];
+ };
+
+// @desc Connect to the TP, perform the handshake (.rdb.i.handshake) and apply it
+// (.rdb.i.onHandshake).
+//
+// @return        {boolean}   1b on success, 0b if the TP was unreachable
+.rdb.connectTP:{[]
+    h:@[hopen; .tls.dial[.rdb.tpHost; .u.x 0]; {.log.warn["Failed to connect to TP: ",x]; 0N}];
+    if[null h; :0b];
+    TP_H::h;
+    r:h (.rdb.i.handshake; .ra.procName; `role`priority`leader!(.rdb.role; .rdb.eodPriority; MAIN_FLAG));
+    .rdb.i.onHandshake r;
     .log.info[("Connected to TP at port [%s]"; .u.x 0)];
     1b
     };

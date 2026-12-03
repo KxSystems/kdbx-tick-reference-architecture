@@ -27,6 +27,7 @@ The two original stacked variants remain runnable until the component set replac
 ### [tick-x](./tick-x/README.md)
 
 - An extension of base Tick that introduces an intraday database and writedown only RDB process. The main RDB is dedicated to receiving TP data and periodically flushing int-partitions to disk; a chained RDB subscribes to the TP in parallel and serves all `rdb` queries (so the writedown RDB never blocks); an IDB process loads the flushed int-partitions and serves them as the `idb` tier through the gateway
+- This is the original stacked variant and is kept as it is. Its chained RDB is not part of the component design: the [intraday-writedown](./components/intraday-writedown/README.md) component replaces the writedown-only RDB and the chained RDB with a standalone writedown database (WDB), which is the only process that writes the persisted tables. The core RDB keeps serving the `rdb` tier (it drops the rows the WDB has flushed and holds a closed day, capped, until the WDB confirms it), and the IDB serves the current day's flushed rows as the `idb` tier. `CHAINED_RDB_PORT` does not exist in the component stack
 
 ## Repository Structure
 

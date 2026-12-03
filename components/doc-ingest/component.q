@@ -13,6 +13,8 @@
 .comp.extends:`symbol$();
 .comp.env:`INGEST_PORT`INGEST_TOKENIZE`INGEST_PYTHON`PYKX_Q;
 .comp.tiers:`symbol$();
-.comp.version:"0.1.0";
-.comp.core:"1.0.0";
+.comp.version:"0.2.0";
+.comp.core:"1.5.0";
 .comp.modules:`symbol$();
+.comp.writers:enlist `ingest;
+.comp.owns:`ingest.content`ingest.vectors;

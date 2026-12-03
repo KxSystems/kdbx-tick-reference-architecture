@@ -69,8 +69,8 @@ Every component: the gates are the composition. `components.dualMode` appends th
 schemas to `SCHEMA_DIR`, flags the index writer, and enables `enrichJob`/`ingestCron.enrich`;
 `components.queryScaling` renders the triplets, the router and the REST adapters and moves the
 index writer to `hdb-replica-0`; `components.gpu` swaps the designated HDB's image and reserves
-the device; `components.intradayWritedown` adds the IDB/CHAINED_RDB StatefulSets, the shared
-`IDB_DIR` volume and switches the core RDB to `-role writedown`.
+the device; `components.intradayWritedown` adds the IDB and WDB StatefulSets, the shared
+`IDB_DIR` volume and switches the core RDB to `-role query` (the WDB is the only saver).
 
 ## Trade-offs
 

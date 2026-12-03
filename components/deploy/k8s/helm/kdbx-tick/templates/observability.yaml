@@ -7,7 +7,7 @@ and trains people to ignore the alert.
 */}}
 {{- $roles := list "tp" "rdb" "hdb" "rte" "fh" "gw" -}}
 {{- if .Values.components.queryScaling.enabled }}{{- $roles = concat $roles (list "qr" "qp" "hdb-replica" "rdb-replica") -}}{{- end }}
-{{- if .Values.components.intradayWritedown.enabled }}{{- $roles = concat $roles (list "idb" "chained-rdb") -}}{{- end }}
+{{- if .Values.components.intradayWritedown.enabled }}{{- $roles = concat $roles (list "idb" "wdb") -}}{{- end }}
 {{- if (and .Values.components.queryScaling.enabled .Values.restGw.enabled) }}{{- $roles = concat $roles (list "rest-gw") -}}{{- end }}
 {{- if (and .Values.components.docIngest.enabled .Values.ingest.enabled) }}{{- $roles = concat $roles (list "ingest") -}}{{- end }}
 {{- if and $obs.metrics.enabled $obs.podMonitors.enabled }}

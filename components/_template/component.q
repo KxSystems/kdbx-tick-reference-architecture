@@ -20,6 +20,19 @@
 //               KX-shipped `kx.*` names are allowed (kx.ai, kx.rest, kx.gpu, kx.cuvs, ...), the
 //               launcher checks each is installed under $QHOME/mod/kx (RA_SKIP_MODULE_CHECK=1
 //               skips that), tests/test_components.py cross-checks them against the sources
+//   writers     writer roles the component brings: the roles of its processes that write HDB
+//               partitions (`wdb, `ingest, `batch); `symbol$() for none
+//   owns        the tables those roles own, as <role>.<selector> symbols; `symbol$() for none.
+//               A selector is persisted (the streamed and partitioned tables), rest (every
+//               partitioned table no other claim covers), a key of .catalog.roles (that role's
+//               table) or a table name. Every role here is listed in writers. persisted and rest
+//               restate the core defaults' selectors; any other claim (and persisted for a role
+//               other than rdb) is made at run time by src/catalog-ext.q, an early extension
+//               (ra_add_ext ALL in scripts/hooks.sh) holding one
+//               .catalog.claim[`<role>; `<selector>; `$"<name>"]; per entry. Each partitioned table
+//               has exactly one owning role: two roles claiming one table stops every process at
+//               start-up (core/utils/catalog.q), and a role never writes a table it does not own
+//               (core/utils/part.q)
 .comp.name:`template;
 .comp.requires:`symbol$();
 .comp.processes:`symbol$();
@@ -30,3 +43,5 @@
 .comp.version:"0.1.0";
 .comp.core:"1.0.0";
 .comp.modules:`symbol$();
+.comp.writers:`symbol$();
+.comp.owns:`symbol$();

@@ -206,11 +206,11 @@ kdbx-tick-reference-architecture/
 ├── core/                        # the hardened basic tick architecture (today's tick/)
 │   ├── README.md
 │   ├── src/        tick.q u.q rdb.q hdb.q fh.q rte.q gw.q client.q
-│   ├── utils/      main.q catalog.q catalog-gen.q logging.q timer.q metrics.q tls.q hooks.q sub.q
+│   ├── utils/      main.q catalog.q catalog-gen.q part.q logging.q timer.q metrics.q tls.q hooks.q sub.q
 │   ├── scripts/    startup.sh shutdown.sh restart.sh monitor.sh rotate-logs.sh fh-timer.sh lib/
 │   └── tests/      api-test.q rest-test.q e2e-test.q
 └── components/
-    ├── intraday-writedown/      # tick-x: writedown RDB role, CHAINED_RDB, IDB, idb tier
+    ├── intraday-writedown/      # WDB (the standalone saver), IDB, idb tier, query-role RDB
     ├── query-scaling/           # QR, QP, deferred-sync GW, read replicas, REST_GW pool
     ├── query-api/               # .api.* structured/qsql API + deployment catalog
     ├── batch-ingest/            # batch.q, hdbwrite.q, loaders, reload-hdb
@@ -236,26 +236,38 @@ A component is attachable when it satisfies all of the following.
 
 ```q
 .comp.name:`intraday-writedown;
-.comp.requires:`$();                              / other components it needs (tree, rooted at core)
-.comp.processes:`IDB`CHAINED_RDB;                  / processes it launches
-.comp.overrides:`RDB;                              / core processes whose script it replaces
-.comp.extends:`TP`GW;                              / core processes it adds code to (via hooks)
-.comp.env:`IDB_DIR`IDB_PORT`CHAINED_RDB_PORT`FLUSH_INTV_MIN;
+.comp.requires:`symbol$();                         / other components it needs (tree, rooted at core)
+.comp.processes:`IDB`WDB;                          / processes it launches
+.comp.overrides:`symbol$();                        / core processes whose script it replaces
+.comp.extends:`TP`RDB`GW;                          / core processes it adds code to (via hooks)
+.comp.env:`IDB_DIR`IDB_PORT`WDB_PORT`FLUSH_INTV_MIN`RDB_EOD_HOLD_MAX_MB`WDB_SAVER_TIMEOUT_MS`WDB_SAVER_BUSY_TIMEOUT_MS`WDB_REPLAY_CHUNK_ROWS;
 .comp.tiers:enlist `idb;                           / GW query tiers it registers
-.comp.version:"0.1.0";                             / the component's own semver
-.comp.core:"1.0.0";                                / minimum core/VERSION; MAJOR must match
+.comp.version:"0.4.0";                             / the component's own semver
+.comp.core:"1.5.0";                                / minimum core/VERSION; MAJOR must match
 .comp.modules:`symbol$();                          / KDB-X modules it loads beyond the core's
+.comp.writers:enlist `wdb;                         / writer roles it brings (core 1.5)
+.comp.owns:enlist `wdb.persisted;                  / the tables those roles own, <role>.<selector>
 ```
+
+Twelve fields in all. The last two (core 1.5) declare storage ownership: `writers` lists the
+roles of the component's processes that write HDB partitions, and `owns` lists what each role
+owns as `<role>.<selector>`, where a selector is `persisted` (the streamed and partitioned
+tables), `rest` (every partitioned table no other claim covers), a key of `.catalog.roles` or
+a table name. Both are `` `symbol$() `` for a component that brings no writer. They are
+declarations for readers and tests: the claim that takes effect is the matching
+`.catalog.claim[role;selector;by]` line in the component's `src/catalog-ext.q`, loaded early in
+every process (`ra_add_ext ALL`), and `tests/unit/manifests-test.q` asserts the two agree. See
+§9.6.
 
 The manifest is data, not a q script: a hyphenated name (`` `batch-ingest ``) is a bare symbol literal
 that q would parse as a subtraction, so it is never loaded with `\l`. It is read line by line by the
-launcher (`ra_manifest_field`, sed), by `tests/test_components.py` and by `tests/unit/manifests-test.q`
-(which rewrites `` `a-b `` to `` `$"a-b" `` before evaluating a value). Decision of 2026-11-17: keep this form.
+launcher (`ra_manifest_field`, sed; it reads only `core`, `requires` and `modules`), by
+`tests/test_components.py` and by `tests/unit/manifests-test.q` (which rewrites `` `a-b `` to `` `$"a-b" `` before evaluating a value). Decision of 2026-11-17: keep this form.
 
 The manifest is read by the core launcher to order startup, by the core GW to register
 tiers, and by the docs/test tooling to check that nothing undeclared is touched.
 
-The last three fields version the contract. `core/VERSION` (semver, exposed to every process
+`version`, `core` and `modules` version the contract. `core/VERSION` (semver, exposed to every process
 as `.ra.coreVersion`) is bumped on a MAJOR when a hook, manifest field or launcher function
 in §5.2 changes incompatibly, on a MINOR when one is added. `.comp.core` is the minimum core a
 component was built against: the launcher (`ra_add_component`) refuses to attach a component
@@ -282,11 +294,12 @@ them; it never edits a core file.
 | All | `.hooks.pc[`name]:{[h] ...}` chain so `.z.pc` can be extended without being replaced | TP shed subscribers, TP RDB election on close, HDB `-T` restore |
 | All | `.metrics.collectors[`name]` (exists in dual-mode) | every component |
 | All (`sub.q`) | the shared TP subscriber (core 1.4.0): `.sub.add[name;opts]` (tables, syms, handler, replay `log`/`none`/`custom`, reset, onEnd, onConnect/onDisconnect, required, maxRetries, connect), `.sub.extend[name;table;syms]`, `.sub.remove[name]`, `.sub.status[]`, `.sub.h[name]`, `.sub.connect` / `.sub.reconnect`; one `.hooks.pc` and one `.timer.funcs` entry for every subscription, the root `upd` routed by subscription, `.u.end` chained to each `onEnd`, the `sub_*` metrics | RTE (replay `none`); a component's stateful process (`core/tests/fixtures/sub-fixture.q` is the model). The RDB roles keep their own connect and `.u.rep` for now |
-| TP (`u.q`) | `.u.hooks.sub`, `.u.hooks.pc`, generic `.u.broadcast[fn;args;handles]` | intraday-writedown (`regShed/broadcastWatermark`), query-scaling (`RDB_CONNECTIONS`) |
-| RDB | role flag `-role leader|follower|writedown|chained`; end-of-day priority `-eodPriority` / `.rdb.eodPriority` (core 1.3.0); `.rdb.eod` (the leader action, replaceable), `.rdb.eodClear` (the follower action), `.rdb.eodPast` (a closed day this RDB never held), `.rdb.hooks.afterReplay`, `.rdb.hooks.eod`, `.rdb.addHdb` (any role, announced to the TP), `.rdb.fillPartitions[root]` (core 1.2.0: a replacement EOD completes every partition before the reload signals), `.rdb.eodFailed`, `.rdb.tpDate`, `.rdb.held` / `.rdb.eodConfirmed`, `.u.endAs` | intraday-writedown (flush/merge EOD, priority 0, staging stamped by day, fill), query-scaling (follower at 100, the election and the fenced end of day on the TP, HDB-list union on promotion) |
+| TP (`u.q`) | `.u.hooks.sub`, `.u.hooks.pc`, generic `.u.broadcast[fn;args;handles]`; `.u.eodOwner` (core 1.5: `` `rdb `` by default, `` `saver `` when a component's saver process owns the end-of-day save, read as ``@[value;`.u.eodOwner;`rdb]``); `.u.subInfo[procName;spec]`, which a TP extension may define to answer inside every RDB's connect handshake | intraday-writedown (sets `` `saver ``; the saver registry `.u.wdb.*`, the cut relay, `.u.subInfo`), query-scaling (`RDB_CONNECTIONS`; elects nobody in saver mode) |
+| RDB | role flag `-role leader|follower|query|<component-defined>` (`query`, core 1.5: a query-only RDB under a standalone saver, never elected); end-of-day priority `-eodPriority` / `.rdb.eodPriority` (core 1.3.0); `.rdb.eod` (the leader action, replaceable), `.rdb.eodClear` (the follower action), `.rdb.eodHold` (the hold under a fencing TP, wrappable), `.rdb.eodPast` (a closed day this RDB never held), `.rdb.hooks.afterReplay`, `.rdb.hooks.eod`, `.rdb.addHdb` (any role, announced to the TP), `.rdb.fillPartitions[root]` (core 1.2.0: a replacement EOD completes every partition before the reload signals), `.rdb.eodFailed`, `.rdb.tpDate`, `.rdb.held` / `.rdb.eodConfirmed`, `.u.endAs`; `.rdb.tpInfo` (core 1.5: the handshake's sixth element, what the TP's `.u.subInfo` returned, set before the replay) and a wrappable `.u.rep` | intraday-writedown (`rdb-query.q`: counting replay, shed on the saver's cuts, capped hold, refusing `.rdb.eod`), query-scaling (follower at 100, the election and the fenced end of day on the TP, HDB-list union on promotion) |
 | HDB | `.hdb.reload[]`/`.hdb.refresh[]` (exist), `.hdb.hooks.afterLoad`, `.hdb.capabilities` dictionary (`vectorCapable`, `cuvsCapable`, ...), `.hdb.indexList` default empty | dual-mode, gpu, batch-ingest |
 | GW | **tier registry** `.kxgw.tiers` (`` `rdb`hdb `` by default; a component adds `` `idb ``), `` `all `` fan-out over every registered tier (see §9.3), **target registry** `.kxgw.addTarget[target;handler]` (GW-local: the handler runs in the GW under every dispatch strategy) and `.kxgw.addRoutedTarget[target;handler]` (routed: the synchronous strategy runs the handler; a dispatch-replacing component sends the target to its workers, which must hold an executor — query-scaling's `.qp.handlers`), **dispatch strategy** `.kxgw.dispatch` (sync default; query-scaling replaces it with the deferred-sync/QR path and keeps GW-local handlers running in the GW), **continuation** `.kxgw.queryThen[target;query;cb]` with its strategy `.kxgw.dispatchThen` and marker `.kxgw.deferred` / `.kxgw.isDeferred` (core 1.2.0: a GW-local handler composes on a tier result without blocking a deferring GW), **entry-point registry** `.kxgw.addEntryPoint[name]` / `.kxgw.entryPoints` (a deferring strategy suspends a client's sync message only when it is a direct call of a registered entry point; everything else runs synchronously so it keeps its own value), `.kxgw.targets` allowlist | intraday-writedown, query-scaling, query-api, dual-mode, gpu, mcp (direct entry-point calls) |
-| Catalog | `config/catalog.q` (mandatory, see §9.4): `.catalog.tiers` appended by tier-adding components, `.catalog.validators` for component rules, `.catalog.roles` for component table roles | intraday-writedown, dual-mode |
+| Catalog | `config/catalog.q` (mandatory, see §9.4): `.catalog.tiers` appended by tier-adding components, `.catalog.validators` for component rules, `.catalog.roles` for component table roles; `.catalog.claim[role;selector;by]`, `.catalog.owner[table]`, `.catalog.owned[role]`, `.catalog.owners` (core 1.5: one owning writer role per partitioned table, §9.6) | intraday-writedown, dual-mode, doc-ingest |
+| Writers (`part.q`) | the partition primitives every writer shares (core 1.5, loaded in every process): `.part.setRole`, `.part.check`, `.part.begin` / `.part.touch` / `.part.end` / `.part.abort` / `.part.write` (build aside, commit by rename), `.part.stub` / `.part.fill` / `.part.sweep`, `.part.close` / `.part.closure` / `.part.closed` / `.part.complete` / `.part.closedDates` (the closure record), `.part.isOpen`, `.part.owner` / `.part.isStub` (the markers), `.part.ensureSym`, `.part.migrate` | the core RDB, intraday-writedown (WDB), batch-ingest (`hdbwrite.q`, and through it doc-ingest and dual-mode's loader) |
 | FH | `.fh.upsert.*` namespace loaded from `FH_ANALYTIC_DIR` | samples only |
 | RTE | registration API (`.rte.addEnrichment/.rte.addSubscription/.rte.pub`) and the `<X>Raw` → `.rte.enrich.<X>` convention, both supported | samples only |
 | Scripts | `core/scripts/lib/launch.sh` functions (`launch_q`, `ra_add_ext`, `ra_proc_pids`, `ra_kill`, `ra_wait_port`, `ra_read_topology`), component `scripts/hooks.sh` providing `comp_<name>_env`, `pre_core`, `core_args`, `core_env`, `start`, `processes`, `port`, `owns`, `restart`, `verify`, `stop`, `scales`, `topology` (CONTRIBUTING.md §2.6) | every component |
@@ -309,6 +322,10 @@ them; it never edits a core file.
 - A component that adds a query tier appends it to `.catalog.tiers`; a component that
   needs named table roles declares the required keys of `.catalog.roles` and registers a
   validator in `.catalog.validators` (see §9.4).
+- A component whose process writes HDB partitions states a writer role (`.part.setRole`),
+  claims the tables that role owns (`.catalog.claim` in `src/catalog-ext.q`, mirrored in the
+  manifest's `writers` and `owns`) and writes only through `core/utils/part.q`: built aside,
+  committed by rename, never a table directory created at a live path (see §9.6).
 
 ### 5.4 Composition
 
@@ -351,6 +368,11 @@ dual-mode proved out and that belongs to every deployment regardless of componen
   watchdog with lock and pause file, log rotation, restart by process name, and
   **macOS and Linux portability** (`ps -o comm=`, `grep -E`, no `/proc`).
 - **Persistence**: `-noPersist` for ephemeral demos.
+- **Storage** (core 1.5, `core/utils/part.q`, §9.6): one owning writer role per partitioned
+  table; every write built aside under `<HDB_DIR>/stage$` and committed by rename; a per-date
+  closure record (`<HDB_DIR>/closed$/<date>`, with a `complete` flag) as the commit point of
+  "this day is saved", read by log rotation and by the batch delegate rule; `<HDB_DIR>/sym`
+  created once, atomically, before any writer starts (`ra_ensure_sym`).
 - **RDB registration** in the TP (`.u.RDB_CONNECTIONS`: role, end-of-day priority,
   readiness, leader flag, plus the `.u.rdbReady` / `.u.eodAck` messages): the data structure
   and the protocol are cheap and generic; the election and the fenced end of day stay with
@@ -372,34 +394,67 @@ error contract, reconnection and fallback table, runbook, capacity method.
 
 ### 6.2 Component: intraday-writedown (from `tick-x/`)
 
-Purpose: bound the data-loss window and the RDB memory footprint, and keep queries off
-the writedown path.
+Purpose: bound the RDB memory footprint, keep the save off the query path, and make the save
+recoverable: a day the saver was down for is rebuilt from its TP log.
 
-Processes added: `IDB`, `CHAINED_RDB`. Core process overridden: `RDB` (writedown role).
-Core processes extended: `TP` (shed-subscriber registry and watermark relay), `GW`
-(`` `idb `` tier).
+Processes added: `IDB`, `WDB`. Core process overridden: none. Core processes extended: `TP`
+(saver registry, cut relay, confirmation relay), `RDB` (the `query` role with `rdb-query.q`),
+`GW` (`` `idb `` tier).
 
-Mechanics (unchanged from tick-x): periodic flush to `<IDB_DIR>/today/<i>/`, atomic
-watermark file, watermark relayed through the TP so shedding is ordered after data
-delivery, periodic backstop, EOD merge into a sorted `p#sym` date partition, replay
-safety through `.rdb.applyWatermark`. One change from tick-x: the cutoff and watermark are on
-the TP's local clock (`.z.P` time of day, floored at `0D00:00`), not UTC (`.z.p`), and the sample
-feeds stamp `time` with `.z.N`; see `components/intraday-writedown/README.md`.
+| Process | File | Role |
+| --- | --- | --- |
+| TP | `core/src/tick.q` + `src/tp-ext.q` | saver registry, cut relay, confirmation relay |
+| RDB | `core/src/rdb.q -role query` + `src/rdb-query.q` | serves `rdb`; holds only un-flushed rows; never saves |
+| WDB | `src/wdb.q`, `WDB_PORT` 5017 | the only saver: flushes, merges, recovers; serves no queries |
+| IDB | `src/idb.q`, `IDB_PORT` 5015 | serves the current day's flushed rows on `idb` |
 
-Attachment: `-ext components/intraday-writedown/src/tp-ext.q` on the TP adds
-`shedSubs/regShed/broadcastWatermark` through `.u.hooks`; `-ext .../gw-ext.q` registers
-tier `` `idb `` with `IDB_PORT`; the launcher starts IDB before the RDB, launches
-`CHAINED_RDB`, and points the GW's `` `rdb `` tier at `CHAINED_RDB_PORT`.
+This replaces the tick-x design (a writedown role on the core RDB plus a chained query RDB)
+as of core 1.5; §2 still describes tick-x as it was. The WDB is a standalone process inside
+the component, resurfaced from the former `rdb-writedown.q`. It is not an RDB role and takes
+no part in the RDB election; it keeps its own TP connection.
+
+Mechanics:
+
+- **Cuts by message index.** Every `FLUSH_INTV_MIN` minutes the WDB asks the TP for a cut.
+  The TP stamps it with the index its publish stream has reached and sends it in-stream to
+  every query RDB and then to the WDB, so each has received exactly the messages below it.
+  The WDB writes what it holds as one int-partition, the IDB loads it, and only then are the
+  RDBs told to drop those rows. A row is on `rdb` or on `idb`, never on neither. The tick-x
+  time watermark (and its out-of-order row loss) is gone.
+- **State in names.** An int-partition is `<IDB_DIR>/stage/<date>/<seq>_<lo>_<hi>[_end]`,
+  built aside and renamed in. The watermark of a date is the largest `hi`; the day is sealed
+  when an `_end` partition exists. There is no watermark file.
+- **End of day.** The TP tells the RDBs to hold their un-flushed tail and gives the WDB the
+  day's message count. The WDB seals the day, merges the int-partitions into the HDB date
+  partition (sorted, `` `p#sym ``, built aside, one rename for a new date), writes the closure
+  record, reloads the HDBs and acknowledges; the TP relays the confirmation and the RDBs
+  release the hold. The hold is capped (`RDB_EOD_HOLD_MAX_MB`, default 1024); there is no
+  second copy of the tail anywhere else.
+- **Recovery of state.** On every start and reconnect the WDB finds, from disk alone, the past
+  dates that have staging or a TP log and no closure record, and rebuilds each from its log
+  before it goes live. A day whose log is missing is written as the partial day with
+  `complete=0`, never reported as complete.
+- **The IDB serves the current day only.** From midnight until the merge is done and the HDBs
+  have reloaded, the closed day is in no query tier.
+- **Supervision.** Restarting a dead WDB process is not built here. `monitor.sh` relaunches it
+  when run; unattended restart on bare metal depends on the systemd units of a later change.
+
+Attachment: `hooks.sh` sets `RDB_ROLE=query` and adds `src/rdb-query.q` to the RDB,
+`src/tp-ext.q` to the TP (it sets `.u.eodOwner` to `` `saver `` and replaces `.u.end`),
+`src/gw-ext.q` to the GW (tier `` `idb ``) and `src/catalog-ext.q` to every process (the tier,
+the placement, and `.catalog.claim[`wdb;`persisted;...]`). The launcher starts the IDB before
+the core and the WDB after it. The GW's `` `rdb `` tier stays on the core RDB.
 
 Depends on: core only.
 
-Composed picture: today's `tick-x/` exactly, including the 8-process topology, the
-`` `all `` fan-out returning `` `rdb`idb`hdb ``, and the `/<table>/idb` sample endpoints.
+Composed picture: 8 processes, the `` `all `` fan-out returning `` `rdb`idb`hdb ``, and the
+`/<table>/idb` sample endpoints, as tick-x had; the processes behind them differ.
 
-Interaction notes: with query-scaling attached as well, read replicas would become
-chained RDBs that shed on the watermark, and the IDB becomes a fourth peer type for the
-QP. That combination is a stated goal but not part of the first implementation;
-dual-mode's ADR 002 records that it currently has no IDB.
+Interaction notes: with query-scaling attached, every replica `RDB_i` also runs
+`rdb-query.q`, the IDB is a third peer of every QP, the TP elects nobody, and the WDB's HDB
+reload list is the base HDB plus every worker HDB (`scale.sh up` adds a new one with
+`.wdb.addHdb`). With batch-ingest, the loader may write a persisted table only for a closed
+date, as a delegate (§9.6).
 
 ### 6.3 Component: query-scaling (from dual-mode `query` module)
 
@@ -425,7 +480,9 @@ displaced only by a strictly lower priority), adds `.u.failoverRDB` to the `.z.p
 and replaces `.u.end` / `.u.eodAck` with the fenced end of day (every RDB gets
 `.u.endAs[date;isLeader]`, the followers hold the day until the leader's ack is relayed as
 `.u.eodConfirmed`, a dead or failed saver is replaced and the day re-issued to the next
-leader); `scripts/hooks.sh` contributes triplet
+leader; when `.u.eodOwner` is `` `saver `` (intraday-writedown attached) none of that applies:
+nobody is elected, promoted or demoted and `.u.end` is the saver component's);
+`scripts/hooks.sh` contributes triplet
 and REST_GW launch, `scale.sh`, `wait-ready.q`, topology-aware `monitor.sh` and
 `restart.sh` names.
 
@@ -540,11 +597,11 @@ intraday-writedown shapes.
 | Combination | Equivalent to | Status |
 | --- | --- | --- |
 | core | `tick/` | built and hardened; `core/tests/run_e2e.py` 83/83 (macOS, 2026-11-16) |
-| core + intraday-writedown | `tick-x/` | component built; harness 66 (macOS, 2026-11-16); `tick-x/` kept until the deletion decision |
+| core + intraday-writedown | `tick-x/`'s topology and tiers, with a standalone WDB as the saver in place of the writedown and chained RDBs (core 1.5) | component rebuilt on the WDB, 2026-12-02; development run of `components/intraday-writedown/tests/run_e2e.py` 106/106 on macOS, regression pass and Linux owed; `tick-x/` kept until the deletion decision |
 | core + query-scaling | dual-mode `-p realtime,query` with `VECTOR_HDB_COUNT=0` | component built; harness 98/98, routing 55/62 (macOS, 2026-11-16) |
 | core + query-api + batch-ingest + dual-mode | dual-mode without triplets | built; dual-mode harness 85/85 plain and 85/85 strict (macOS, 2026-11-16), query-api 86/86 plain and scaled, batch 57, the single HDB is the writer |
 | core + query-scaling + query-api + batch-ingest + dual-mode (+ doc-ingest, gpu, mcp) | the dual-mode reference | built; dual-mode 85/85 plain, 85/85 strict, 88/88 scaled (macOS, 2026-11-16), doc-ingest 79/81, mcp 73/79, gpu 50 (macOS, `RA_SKIP_MODULE_CHECK`), oracle 163/163 (`tests/oracle/`), lifecycle 35; unit 2232 assertions in 37 suites, 5 skipped; unittest 37 |
-| core + intraday-writedown + query-scaling | IDB as a third peer of every QP (`-idbPort` from the intraday hooks); every replica `RDB_i` runs `rdb-chained.q` (`-ext` from the intraday hooks): sheds on the flush watermark, ineligible for end of day; `all` through the router keyed `rdb idb hdb` and exact | built; `components/query-scaling/tests/run_composition_e2e.py` 81/81 (macOS, 2026-11-16): `all` counts every row once after a flush, after an end of day and after a replica restart; the writedown RDB is the only saver in every order of failure and return, and a day closed while it was down is saved complete on its return (staging + the tail recovered from the TP log). The earlier double count (`reports/2026-10-30-attach-validation.md`) is gone |
+| core + intraday-writedown + query-scaling | IDB as a third peer of every QP (`-idbPort` from the intraday hooks); the core RDB and every replica `RDB_i` run `rdb-query.q` (`-ext` from the intraday hooks): they shed on the WDB's cuts and nobody is elected; the WDB reloads every worker HDB; `all` through the router keyed `rdb idb hdb` and exact | rebuilt on the WDB, 2026-12-02; development run of `components/query-scaling/tests/run_composition_e2e.py` 81/81 on macOS, regression pass and Linux owed: `all` counts every row once after a flush, after an end of day and after a replica restart; a day closed while the WDB was down is rebuilt complete on its return from the day's TP log |
 | core + intraday-writedown + dual-mode | vectors on HDB, text streaming through IDB | future |
 
 Rule: a combination is supported only when its e2e suite exists and passes. The matrix
@@ -715,7 +772,8 @@ partitioned on `hdb`). `.catalog.allowed[t;target]` is the single placement pred
 with `` `all `` meaning "any registered tier serves it".
 
 What the core uses it for: the RDB subscribes to `streaming` and writes down
-`streaming inter partitioned` at EOD; the HDB adds the virtual `date` column for
+`streaming inter partitioned` at EOD (when the role `rdb` owns those tables: since core 1.5 the
+catalog also resolves one owning writer role per partitioned table, §9.6); the HDB adds the virtual `date` column for
 `partitioned`; the GW rejects a target the table is not placed on; the RTE treats
 empty-placement tables as staging. That is the set of rules the three `tick`/`tick-x`
 variants and dual-mode currently express in four different ways.
@@ -738,7 +796,7 @@ hand-drawing it each time, the diagram set is **generated from fragments**:
   annotations on the HDB stack, mcp and REST adapters top-right of the GW).
 - Each component ships `components/<name>/arch/fragment.drawio`: only the cells it adds,
   edges that reference core cell IDs, and `replaces`/`extends` attributes for core cells
-  it overrides (so the composer can relabel `core.rdb` as "RDB (writedown)" or restack
+  it overrides (so the composer can relabel a core cell or restack
   `core.hdb` as `HDB_0..N-1`).
 - `arch/compose.sh -c <list> [-m N] -o <name>` merges the base and the fragments, applies
   the stack-of-N pattern from `CLAUDE.md` for scaled processes, exports with the draw.io
@@ -752,6 +810,76 @@ This requires one amendment to `CLAUDE.md`: fragment and base `.drawio` XML file
 committed as **sources** that the composer consumes, as an exception to the
 "`.drawio.png` only" rule, and are never edited by hand after export without re-running
 the composer.
+
+### 9.6 Storage ownership and the standalone saver (resolved 2026-12-02)
+
+Core 1.5 settles who writes what under `HDB_DIR`. The decisions, in the owner's numbering:
+
+| | Decision | Where |
+| --- | --- | --- |
+| D1 | The WDB is a standalone process inside intraday-writedown, not an RDB role. It recovers its own state on every start. Restarting a dead WDB process is left to supervision: `monitor.sh` when run, systemd in a later change | `components/intraday-writedown/src/wdb.q` |
+| D2 | The end-of-day hold on a query RDB is capped (`RDB_EOD_HOLD_MAX_MB`, 1024). No second process keeps a copy of the tail. The closing day's TP log is assumed to exist, so shedding held rows over the cap loses nothing | `src/rdb-query.q` |
+| D3 | With no TP log (`-noPersist`), rows that arrive while the WDB is down are lost: one flush interval plus the downtime | `wdb.q` |
+| D4 | The batch loader may write a table it does not own for closed dates only, as a delegate; never for the current day | `.part.check`, `.part.isOpen` |
+| D5 | A closed day whose TP log is missing is written as the partial day with `complete=0`, visible in the closure record and the logs | `.wdb.recoverDay`, `.part.close` |
+| D6 | The IDB serves the current day only | `src/idb.q` |
+| D7 | `CHAINED_RDB_PORT`, the `CHAINED_RDB` process and the GW `rdb`-tier redirect are removed with no deprecation. Defaults: `RDB_EOD_HOLD_MAX_MB=1024`, `WDB_SAVER_TIMEOUT_MS=30000` | `component.env` |
+
+**One owner per table.** Every partitioned table has exactly one owning writer role, resolved
+by `.catalog.validate` into `.catalog.owners`. The core's defaults are `rdb` for the persisted
+tables and `batch` for the rest; a component's `.catalog.claim` outranks them
+(intraday-writedown gives the persisted tables to `wdb`; doc-ingest gives `content` and
+`vectors` to `ingest`). Two roles claiming one table is fatal in every process at start-up.
+A role that owns no table never writes it: `.part.check` refuses at each write, and a commit
+refuses to replace a directory whose `.owner` marker names another role. The launcher itself
+refuses nothing: the q processes do.
+
+**Build aside, commit by rename.** No writer creates a table directory at a live path. A date
+is built under `<HDB_DIR>/stage$/<op>/` and renamed in: one rename for a new date (with empty
+stubs of the other partitioned tables inside it), table by table for an existing one. Empty
+tables "where missing" are stubs made the same way and never touch an existing directory.
+`.Q.chk` and in-place `.Q.dpft` are gone from every writer (the core RDB keeps `.Q.dpft` only
+for a segmented root). The directory names end in `$` because q's `\l` skips such entries and
+does not skip dot-directories.
+
+**The closure record.** `<HDB_DIR>/closed$/<date>` is written last and is what "this day is
+saved" means. `complete=1` is a whole day; `complete=0` a partial one with a `reason`. The
+WDB's recovery, the batch delegate rule and `rotate-logs.sh` all key on it, and an empty day
+gets one too.
+
+**The sym file.** `<HDB_DIR>/sym` is created once, before any writer enumerates against it:
+the 8-byte empty symbol list written to a unique temp file and hard-linked into place
+(`ra_ensure_sym` on every launch path, `ensure-sym.sh` in containers, `.part.ensureSym` in
+each writer). Never `mv -n`, never q `set`, never a zero-byte file. One shared file, plain
+`.Q.en`, no owner process.
+
+Where the code departs from the design spec (`reports/2026-11-30-wdb-ownership-spec.md` and
+its v2):
+
+- the TP's flush point is `.u.wdb.flushedTo`, because `.u.wdb.flushed` is the function the
+  WDB calls;
+- `.part.end` and `.part.write` take `opts`, not `meta` (a q keyword);
+- `RDB_EOD_HOLD_MAX_MB` is a component setting, not a core one: under query-scaling alone a
+  follower's hold is the failover copy of a whole day and must not be shed;
+- `tp_wdb_flush_age_seconds` keeps growing while no saver is registered (it is the alert for
+  a WDB that is down) and is 0 only while the saver reports merging or recovering;
+- the WDB checks the `.saver` fence before it has registered only against a live `wdb.q` on
+  the same host, and loads the IDB before it registers;
+- a corrupt TP log's valid prefix is committed without the `_end` seal;
+- an empty day writes a closure record and no date directory;
+- `.catalog.claim` with selector `rest` at level 1 does not take the persisted tables from
+  `rdb`;
+- batch-ingest's `savePart` commits through `.hdbw.write` rather than `.part.write` (same
+  `.part.begin` / `.part.end`), and an ownership refusal exits 3.
+
+**The launcher stays.** `startup.sh` and its siblings remain the orchestrator in 1.5. The
+stack resolver proposed in PR #2 is a later, separate change; the plan is to keep the launcher
+alongside it (`reports/2026-11-30-launcher-coexistence.md`), and nothing in 1.5 depends on it.
+
+Not built: an on-disk merge (the WDB holds one whole table in memory while it merges), a
+launcher preflight for two owners, recovery of a missed day by a core RDB without the
+component, and the Kubernetes mounts the WDB needs (HDB and IDB read-write, the TP log
+read-only).
 
 ## 10. Documentation site
 

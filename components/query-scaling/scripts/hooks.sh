@@ -4,7 +4,9 @@
 # Attaches by: starting the QR before the core (the GW dials it at load); replacing the GW's
 # dispatch with the deferred-sync router path (gw-ext.q) and turning off its in-process REST
 # listener; adding leader failover to the TP (tp-ext.q); widening the leader RDB's -hdbPort
-# list with every worker HDB so end-of-day reloads reach them; and starting RA_SCALE worker
+# list with every worker HDB so end-of-day reloads reach them (RDB_HDB_PORTS: with
+# intraday-writedown attached the WDB is the saver and its hooks read the same list for the
+# WDB's -hdbPort, so a restarted WDB reloads every worker HDB); and starting RA_SCALE worker
 # triplets (RDB_i follower, HDB_i, QP_i) plus REST_GW_COUNT REST adapters after the core.
 # scale.sh changes the worker and adapter counts at runtime and records them in the topology.
 #

@@ -1,222 +1,298 @@
 # Intraday writedown
 
-Bounds the realtime database's memory and its data-loss window by flushing today's data to
-disk every few minutes, and keeps queries off the writedown path. It is the `tick-x`
-configuration of this repository re-expressed as a pluggable component: attach it to the core
-and you have tick-x; detach it and you have the core.
+Flushes today's data to disk every few minutes from a dedicated writer, so the realtime
+database holds only the rows not yet flushed and never does the end-of-day save.
 
 ## Value to the system
 
-In the core, one RDB ingests, serves queries and does the whole day's writedown at midnight.
-Its memory grows all day, a crash at 3pm loses the day's buffer (only the tickerplant log saves
-you), every query competes with ingest, and end of day is one big `.Q.hdpf` from RAM.
+In the core, one RDB ingests, serves queries and writes the whole day at midnight. Its memory
+grows all day, every query competes with ingest, and a day the RDB was down for at midnight is
+not saved.
 
 With this component attached:
 
-- **Query path never blocks on writedown.** A dedicated chained RDB serves the `rdb` tier and
-  never touches disk; the writedown RDB never serves a query.
-- **Bounded RDB memory.** The writedown RDB sheds everything older than `FLUSH_INTV_MIN` on
-  every flush, so the same process absorbs a higher message rate or a longer day.
-- **Tighter data-loss window.** A writedown RDB crash loses at most one flush interval;
-  everything older is already durable under `IDB_DIR/today/`.
-- **Cheaper end of day.** A sorted merge of int-partitions already on disk instead of a
-  one-shot save of the whole day from memory.
+- **One saver, outside the query path.** The WDB (writedown database) is the only process that
+  writes the persisted tables. It serves no queries. The core RDB keeps serving the `rdb` tier
+  and never touches disk.
+- **Bounded RDB memory.** Every query RDB drops the rows the WDB has flushed, so it holds at
+  most one flush interval of data while the WDB is healthy.
+- **The WDB rebuilds what it missed.** On every start it finds the days it did not close, from
+  disk alone, and rebuilds them from their tickerplant logs. A WDB crash mid-day, a crash
+  mid-merge and a WDB that was down across two ends of day all end with every row in the HDB
+  once.
+- **Each day has a closure record.** `<HDB_DIR>/closed$/<date>` says whether the day was saved
+  and whether it is complete. Log rotation, the batch loader and the recovery all key on it.
 
-Costs: two more processes (the chained RDB doubles the realtime memory footprint because both
-subscribe to the TP), doubled TP fan-out, continuous disk I/O every flush interval, a
-three-tier query model (`rdb` holds only the un-flushed tail; "all of today" is `rdb` +
-`idb`), and four more settings. Do not attach it for a low-volume demo whose overnight
-writedown comfortably fits the window.
+Costs: two more processes, a three-tier query model (`rdb` holds the un-flushed rows, "all of
+today" is `rdb` + `idb`), continuous disk I/O, and a window after midnight in which the closed
+day is in no query tier (see [The day roll](#the-day-roll)). Leave it off for a low-volume
+demo whose overnight save fits the window.
 
 ## What it adds
 
 | | Core alone | With intraday-writedown |
 | --- | --- | --- |
-| Processes | 6 (TP, RDB, HDB, FH, RTE, GW) | 8: + **IDB**, **CHAINED_RDB**; RDB runs in the *writedown* role |
-| Query tiers | `rdb`, `hdb` | `rdb` (chained RDB, un-flushed tail), **`idb`** (flushed today), `hdb` |
-| Writedown | once per day at EOD | every `FLUSH_INTV_MIN` minutes to int-partitions + EOD merge |
-| Runtime directories | `app/tplogs`, `app/hdb`, `app/proclogs` | + `app/idb/today/<i>/<table>/` and `app/idb/.watermark` |
-| Configuration | core settings | + `IDB_DIR`, `IDB_PORT`, `CHAINED_RDB_PORT`, `FLUSH_INTV_MIN` |
+| Processes | 6 (TP, RDB, HDB, FH, RTE, GW) | 8: + **IDB**, **WDB**; the RDB runs in the `query` role |
+| Query tiers | `rdb`, `hdb` | `rdb` (un-flushed rows), **`idb`** (flushed today), `hdb` |
+| Who saves | the leader RDB, at end of day | the WDB: every `FLUSH_INTV_MIN` minutes, and the merge at end of day |
+| Table ownership | role `rdb` owns the persisted tables | role `wdb` owns them; `rdb` owns nothing |
+| Runtime directories | `app/tplogs`, `app/hdb`, `app/proclogs` | + `app/idb/stage/<date>/<int-partition>/<table>/`, `app/idb/wip/`, `app/idb/.saver` |
+
+| Process | File | Port | Role |
+| --- | --- | --- | --- |
+| TP | `core/src/tick.q` + `src/tp-ext.q` | `TICK_PORT` | saver registry, cut relay, confirmation relay |
+| RDB | `core/src/rdb.q -role query` + `src/rdb-query.q` | `RDB_PORT` | serves `rdb`; holds only un-flushed rows; never saves |
+| WDB | `src/wdb.q` | `WDB_PORT` (5017) | the only saver: flushes, merges, recovers |
+| IDB | `src/idb.q` | `IDB_PORT` (5015) | serves the current day's flushed rows on `idb` |
+
+## Settings
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `IDB_DIR` | `$RA_HOME/app/idb` | staging root |
+| `IDB_PORT` | 5015 | the IDB |
+| `WDB_PORT` | 5017 | the WDB: health, metrics, `.wdb.status[]`, `.wdb.addHdb` |
+| `FLUSH_INTV_MIN` | 5 | minutes between flushes |
+| `RDB_EOD_HOLD_MAX_MB` | 1024 | cap on the closed-day rows one query RDB holds until the WDB confirms; 0 holds nothing |
+| `WDB_SAVER_TIMEOUT_MS` | 30000 | silence after which the TP lets another WDB replace an idle one; the WDB beats at a third of it |
+| `WDB_SAVER_BUSY_TIMEOUT_MS` | 1800000 | the same limit while the WDB reports merging or recovering |
+| `WDB_REPLAY_CHUNK_ROWS` | 1000000 | rows a recovery replay holds before it commits an int-partition |
+| `WDB_CLOSED_REPORT_DAYS` | 10 | days of closed dates a registration reports (not exported; code default) |
+| `WDB_START_WAIT_S` | 30 | launcher only, with `REALTIME_PERSIST=0`: seconds `startup.sh` waits for the WDB to register before it starts the feed (not exported) |
+| `PART_STAGE_MAX_AGE_HOURS` | 24 | a core setting: age at which an abandoned build under `<IDB_DIR>/wip/` or `<HDB_DIR>/stage$/` is swept |
+
+The defaults of `RDB_EOD_HOLD_MAX_MB` and `WDB_SAVER_TIMEOUT_MS` are first values, not tuned
+ones. Every reader carries the same default in code.
+
+`CHAINED_RDB_PORT` no longer exists, with no alias and no warning. There is no chained RDB:
+the GW's `rdb` tier is the core RDB on `RDB_PORT`, and the WDB took port 5017.
 
 ## How it attaches
 
 Nothing in `core/` is edited. `scripts/hooks.sh`:
 
-- gives the core RDB `-role writedown` and attaches `src/rdb-writedown.q` through `RA_EXT_RDB`
-  (reassigns `.rdb.eod` — the leader action — and `.rdb.eodPast`, sets the end-of-day priority
-  to 0, adds the flush timer, registers `.rdb.hooks.afterReplay`);
-- starts the **IDB** before the core RDB (`pre_core`) so the first flush signal lands on a live
-  IDB, and a **CHAINED_RDB** after the core (the core `rdb.q` with `-role chained` and
-  `src/rdb-chained.q`);
-- attaches `src/tp-ext.q` to the TP (`.u.regShed`, `.u.broadcastWatermark` on top of
-  `.u.broadcast`, cleanup on `.hooks.pc`);
-- points the GW's `rdb` tier at `CHAINED_RDB_PORT` (`GW_RDB_PORT`) and attaches `src/gw-ext.q`,
-  which calls `.kxgw.addTier[`idb; …]`;
-- loads `src/catalog-ext.q` early in every process (`RA_EXT_ALL`): `.catalog.addTier[`idb]`
-  and placement of every persisted table on `idb`, so the shared catalog needs no edit;
-- with query-scaling attached, gives every QP worker `-idbPort` (the IDB is a third peer of
-  each worker) and every replica `RDB_i` `-idbDir` plus `src/rdb-chained.q` through `-ext`
-  (`core_args`, so `scale.sh` workers get it too): a replica sheds on the watermark like the
-  chained RDB and registers ineligible for end of day.
+- sets `RDB_ROLE=query` and attaches `src/rdb-query.q` to the RDB (sheds on cuts, refuses to
+  save, caps the end-of-day hold);
+- attaches `src/tp-ext.q` to the TP (`.u.eodOwner` becomes `saver`; `.u.wdb.*`);
+- attaches `src/gw-ext.q` to the GW (`.kxgw.addTier[`idb; …]`);
+- loads `src/catalog-ext.q` early in every process: the `idb` tier, placement of every
+  persisted table on it, and `.catalog.claim[`wdb;`persisted;…]`;
+- starts the **IDB** before the core and the **WDB** after it;
+- with query-scaling attached, gives every QP worker `-idbPort` and every replica `RDB_i`
+  `-idbDir`, `-idbPort` and `src/rdb-query.q`, and starts the WDB with `RDB_HDB_PORTS` as its
+  reload list so it reaches every worker HDB.
 
 ```bash
 ./core/scripts/startup.sh -e .env -c intraday-writedown
-./core/scripts/restart.sh IDB -e .env          # or CHAINED_RDB, RDB, ...
+./core/scripts/restart.sh WDB -e .env          # or IDB, RDB, ...
 ```
 
 ## Mechanics
 
-### Intraday flush
+### Flush
 
 ```
-                          ┌─> CHAINED_RDB ─ sheds time < W ─> (serves `rdb`: un-flushed tail)
-TP ─(sub)─┬─> RDB ─ flush ─┼─> <IDB_DIR>/today/<i>/<table>/ ─ reload ─> IDB ─> (serves `idb`: flushed)
-          │   every N min  │
-          │               └─ watermark W (flush cutoff) ─ relayed via TP ─> CHAINED_RDB
-          └ EOD: RDB merges int-partitions into <HDB_DIR>/<date>/, signals HDB.reload[]
+TP ──(sub)──> RDB   holds messages since the last confirmed cut      (serves `rdb`)
+ │
+ └──(sub)──> WDB ── cut i ──> <IDB_DIR>/stage/<date>/<seq>_<lo>_<hi>/ ──> IDB   (serves `idb`)
 ```
 
-Every `FLUSH_INTV_MIN` minutes the writedown RDB writes rows older than `now - FLUSH_INTV_MIN`
-for every catalog-persisted table to a fresh int-partition under `<IDB_DIR>/today/<i>/`, drops
-them from memory, persists the watermark atomically, signals the IDB to reload, and relays the
-watermark to the chained RDBs through the TP.
+A flush is cut by message index, not by time. Every `FLUSH_INTV_MIN` minutes the WDB sends
+the TP a mark. The TP answers with the index `i` its publish stream has reached, sent in that
+stream to every query RDB and then to the WDB, so each of them has received exactly the
+messages below `i`. The WDB writes everything it holds as one int-partition, tells the IDB to
+load it, and reports the flush. The TP then tells the RDBs to drop those rows. A row can be on
+both tiers for the length of that relay and is never on neither.
 
-The clock is the TP's: the TP's day is the local date and rolls at local midnight, every feed
-and loader stamps `time` with the local time of day (`.z.N`, or `"n"$.z.P` when the TP stamps),
-and the cutoff and watermark are local times of day too (`.rdb.i.cutoff`, from `.z.P`), floored
-at `0D00:00` in the first interval after midnight. A UTC cutoff (`"n"$.z.p`, the tick-x
-behaviour) wraps at UTC midnight in the middle of the TP's day on any host west of UTC, after
-which the flush writes the wrong rows and the watermark sheds rows that were never written.
+An int-partition is built under `<IDB_DIR>/wip/` and renamed into
+`<IDB_DIR>/stage/<date>/`. Its name is `<seq>_<lo>_<hi>`: a ten-digit sequence number and the
+half-open range of message indices it holds. The day's last partition ends in `_end`. The
+names carry all the state there is:
 
-### Flushed watermark
+- the watermark of a date is the largest `hi`;
+- a date is sealed when it has an `_end` partition;
+- a date is contiguous when the ranges follow one another from 0.
 
-The `rdb` and `idb` tiers are kept **disjoint** by one watermark `W`: every row with
-`time < W` is on disk. The relay goes through the TP so it rides the same ordered connection
-as the data: the chained RDB has provably received every to-be-shed row before it is told to
-shed. A periodic backstop re-reads the watermark file in case a push was missed. `W` is also
-the floor of the flush itself, so a restart, log replay or re-delivery never re-flushes rows
-already persisted. `W` is reset when staging is cleared at end of day.
-
-Query consequence: `rdb` returns only the most recent rows. "All of today" is `rdb` + `idb`,
-which the `all` target returns as one dictionary without double counting — on every path:
-the GW's own tiers (the chained RDB) and, under query-scaling, a worker's peers (a replica
-that sheds to the same watermark). Every RDB that serves queries holds the same tail.
+There is no watermark file. Partitions are ordered by the parsed sequence number, never by
+name.
 
 ### End of day
 
-The writedown RDB flushes the remaining rows as the final int-partition, merges every
-int-partition into a sorted `p#sym` date partition under `HDB_DIR`, removes the staging dir
-and the watermark, runs the core's `.rdb.fillPartitions` and only then tells every HDB peer
-and the IDB to reload. The chained RDB clears memory only.
+At midnight (or `.u.endofday[]`) the TP sends each query RDB `(.u.endAs; d; 0b)` and the WDB
+`(.wdb.end; d; n)`, where `n` is the day's message count. The WDB:
 
-The fill is what keeps the HDB consistent when more than one writer shares `HDB_DIR`. An HDB
-takes its table list from the latest date partition, so a date that carries only some of the
-partitioned tables (a one-table batch load, a document-ingest date, a merge that had no rows
-for a table today) makes every query on the missing tables fail with
-`./<date>/<table>. OS reports: No such file` as soon as another partition holds them. The fill
-writes an empty splay for every catalog-partitioned table a partition lacks, taking the schema
-from the latest partition that has it; it never touches a table dir that exists, never invents
-a table no partition holds, and leaves the sym file alone. It is the catalog-aware form of
-`.Q.chk`, which `batch-load.sh`, `enrich.sh` and the doc-ingest writer already run after their
-own writes.
+1. tells the IDB the new day;
+2. commits the seal, `<seq>_<W>_<n>_end`, holding whatever was still in memory;
+3. refuses a date whose partitions are not contiguous;
+4. builds each table aside under `<HDB_DIR>/stage$/` (partitions razed in sequence order,
+   sorted by `sym` with `` `p# ``) and commits the date with `.part.end`: one rename when the
+   date is new, otherwise table by table, with stubs for the other partitioned tables;
+5. writes the closure record, reloads every HDB on its list, deletes the day's staging;
+6. acknowledges to the TP, which tells the RDBs to release the day.
 
-The flush timer entry rate-limits itself to one flush per `FLUSH_INTV_MIN`: the core RDB lowers
-its housekeeping period to `TP_RECONNECT_MS` (2 s by default) while the tickerplant is
-unreachable, and without the limit each fast tick would stage one tiny int-partition. The
-flush also runs only while the RDB holds `MAIN_FLAG` (staging written by a non-leader is merged
-by nobody) — with the core TP alone that is always, under query-scaling's election from the
-moment it is promoted.
+A day with no rows in any table gets a closure record and no date directory.
 
-### Leadership and the staging stamp
+Each RDB holds its un-flushed rows for the closed day until that confirmation
+(`.rdb.held[date]`). The hold is capped at `RDB_EOD_HOLD_MAX_MB`, strictly: what is kept
+measures at or below the cap. Over the cap the oldest held
+rows are dropped with an error and counted in `rdb_eod_hold_shed_rows_total`. Nothing is lost
+by that while the day's TP log exists, because the WDB rebuilds the day from the log.
 
-The writedown RDB asks the TP for the leader role at end-of-day priority 0 (`RDB_EOD_PRIORITY`
-pins another). With the core TP alone that is the whole story. Under query-scaling's election
-it is the **only saver**: the chained RDB and the replicas all run `rdb-chained.q`, hold only
-the un-flushed tail and register ineligible (priority null; `rdb-chained.q` overrides a
-follower's 100 and refuses the leader action, so even a pinned or hand-run save on one of them
-fails loudly instead of writing a partial day). While the writedown RDB is down nobody leads
-(`tp_leader_present` 0, "No eligible RDB" in the TP log), nothing is flushed, and the query
-RDBs hold everything since the last watermark; it reclaims the role when it returns. End of
-day is fenced (`.u.endAs`): the leader confirms its save and the chained RDB and the replicas
-hold the day until it does; an end of day with no leader is held by every RDB and stays
-pending on the TP.
+### The day roll
 
-Staging is stamped with the day it belongs to (`<IDB_DIR>/.today-date`, the TP's date at the
-flush) so a merge never folds one day's int-partitions into another date partition. When the
-writedown RDB was down at an end of day, the staging it left is stamped with that day: on
-return (and before every flush) the writedown RDB moves it, its watermark and its final-flush
-mark to `<IDB_DIR>/stale-<date>/` with an error log instead of merging it into today, the IDB
-reloads empty, and the chained RDB ignores a watermark whose stamp is older than the TP's day.
-The TP then asks the returning writedown RDB to save the pending day through `.rdb.eodPast`:
-it merges that day's staged int-partitions (from `today/` or from `stale-<date>/`) with the
-day's **un-flushed tail recovered from the day's TP log** (`<TPLOG_DIR>/<TPLOG_NAME><date>`,
-replayed through a filtering `upd` that keeps only rows at or after the staging's watermark —
-the whole day when nothing was flushed) into the partition, without touching the new day in
-memory, then confirms so every holder releases. Nothing is lost; the tail is lost only when
-that log is missing or unreadable (said in the log, at most `FLUSH_INTV_MIN`). The merge sets
-`<IDB_DIR>/.final-flushed` before it stages the in-memory tail as the last int-partition, so a
-recovery after a death mid-merge does not replay a tail that is already on disk (a death
-between the mark and that write loses the tail rather than duplicating it); an int-partition
-left unreadable by a death mid-write is skipped with an error, never fatal. When the writedown
-RDB saves a held day while already flushing the next one, the held rows go straight to the
-partition and the newer staging is left alone.
+The IDB serves the current day only. The WDB and every query RDB tell it the new date at end
+of day, so it stops serving the closed day at once, even when the WDB is down. From then until
+the WDB has merged the day and the HDBs have reloaded, the closed day's rows are in no query
+tier. With a healthy WDB that is the length of the merge. With the WDB down it lasts until the
+WDB returns.
+
+An IDB that starts asks the TP for its date (`-tpPort`), so one restarted after a midnight the
+WDB missed serves the new day, not the closed one (whose staging is not sealed yet). When the
+TP is not up, as on a stack start, it reads the day from the staging and the first
+`.idb.setDate` corrects it.
+
+After each replay a query RDB also has the IDB load the int-partitions below its flush point.
+That point is the larger of what the TP reports and what the staging names say, so a WDB that
+died between committing a partition and reporting it leaves that partition's rows on the
+`idb` tier once, not on both tiers and not on neither.
+
+### Recovery
+
+On every start and every reconnect the WDB, before it registers:
+
+1. sweeps abandoned builds;
+2. asks the TP for its date;
+3. on its first connect after an upgrade, runs `.part.migrate`;
+4. recovers each past date that has staging or a TP log and no closure record, oldest first.
+
+| State of the date | What the WDB does |
+| --- | --- |
+| sealed | merges; no replay |
+| not sealed, log present | replays messages `W .. n-1` of the log, seals, merges |
+| not sealed, log missing | merges what is staged; the record says `complete=0 reason=missing-log` |
+| log corrupt | replays the valid prefix; `complete=0 reason=corrupt-log` |
+| log present but unreadable | leaves the day unclosed; retried every 300 s |
+| staging beyond the log | refuses; the day stays unclosed until `.wdb.resetDay[date]` |
+
+A date that stays unclosed after an attempt (a failed merge, an unreadable log, staging
+beyond the log) is attempted again at most every 300 s, also when the WDB reconnects every
+`TP_RECONNECT_MS` because its registration keeps being refused. `.wdb.resetDay[date]` and
+`.wdb.closeDay[date]` are not held back by that interval, and a restart starts without it.
+
+It then registers, replays the current day's log from its watermark and sends a mark. The
+registration reports the dates the WDB has closed, and the TP relays the confirmation for
+each. A WDB that died between the closure record and the acknowledgement, and a TP restarted
+while a day was pending, both end with the RDB holds released.
+
+A `complete=0` day is not acknowledged as saved and is not retried automatically. Its staging
+is kept and the RDB holds stay until the cap or `.u.wdb.resolve[date]` on the TP. Once the log is back, `.wdb.closeDay[date]`
+replays it and replaces the record with `complete=1`.
+
+### One saver
+
+- The TP refuses a second registration while the first WDB has been heard within its limit.
+  Each registration gets an epoch above every earlier one.
+- The WDB writes `<IDB_DIR>/.saver` when it registers and reads it before every commit. A WDB
+  that finds another instance there stops.
+- The merge refuses non-contiguous staging.
+
+A stale `.saver` left by a lost host needs no clean-up. The next WDB registers above its
+epoch and overwrites it.
+
+### Without a TP log
+
+With `REALTIME_PERSIST=0` the flush and the merge still run. The setting now means "no TP
+log", not "nothing on disk". Rows that arrive while the WDB is down are lost: one flush
+interval plus the downtime. The indices are then a counter. A gap in them is recorded, and the
+day closes `complete=0 reason=gap`. A WDB that registers after the TP has already published
+rows that day starts with a gap, and says so in a warning. To keep a normal start from
+producing one, `startup.sh` starts the WDB right after the TP when `REALTIME_PERSIST=0` (the
+component's `post_tp` hook) and waits up to `WDB_START_WAIT_S` seconds (30) for it to register
+before it starts the RDB, the feed handler and the rest. With a TP log the WDB starts after
+the core as before, since the log gives it whatever it missed. A publisher outside the
+launcher that reaches the TP before the WDB still loses those rows. The same holds for the
+`rdb` tier: a query RDB has no log to replay either, so rows published before it subscribed
+are not on the `rdb` tier and first appear on the `idb` tier with the next flush. The query
+RDBs clear at end of day instead of holding.
+
+## Supervision
+
+Nothing in this component restarts a dead WDB. `core/scripts/monitor.sh` relaunches dead
+processes through the component's `owns` and `restart` hooks when it is run, by hand or from
+cron. It is not a daemon. Unattended restart on bare metal depends on the systemd units of a
+later change. `wdb.q` recovers its own state whenever it starts. The operator's view (the
+end-of-day sequence, the recovery table, what to alert on) is in
+[OPERATIONS.md](../../OPERATIONS.md#intraday-writedown-the-wdb).
+
+## Operating it
+
+| Call | Where | Use |
+| --- | --- | --- |
+| `.wdb.status[]` | WDB | registration, epoch, state, date, watermark, unclosed dates, reload list |
+| `.wdb.closeDay[date]` | WDB | run the recovery again for a date that is unclosed or closed `complete=0` |
+| `.wdb.resetDay[date]` | WDB | move the date's staging to `<IDB_DIR>/quarantine/` so it is rebuilt from the log |
+| `.wdb.addHdb[host;port]` | WDB | add an HDB to the reload list (`scale.sh up` does this) |
+| `.u.wdb.evict[]` | TP | drop the registered WDB so another may register |
+| `.u.wdb.resolve[date]` | TP | release the RDB holds of a day the WDB cannot confirm |
+| `.idb.reload[]` | IDB | load everything committed for the day served |
+
+Metrics on the WDB: `wdb_registered`, `wdb_epoch`, `wdb_state`, `wdb_watermark_index`,
+`wdb_int_partitions`, `wdb_rows_in_memory`, `wdb_last_flush_age_seconds`, `wdb_enum_ms`,
+`wdb_unclosed_days`, `wdb_incomplete_days`, `wdb_ahead`, `wdb_eod_failed`,
+`wdb_hdb_reload_failures_total`, `wdb_flush_interval_minutes`. On the IDB: `idb_date`,
+`idb_int_partitions`, `idb_rows`, `idb_sym_stale`. The TP's `tp_wdb_flush_age_seconds` is the
+alert for a WDB that is down: a query RDB's memory grows without bound until it returns.
+
+## Upgrading from an earlier core
+
+Two behaviours of the upgrade are worth knowing before the first start.
+
+- **The migration closes older dates as complete.** On its first connect after the upgrade the
+  WDB runs `.part.migrate`, which writes a closure record with `complete=1` for every HDB date
+  before the TP's date, unless the old writedown left a marker saying otherwise. A date that
+  was written only by the feed or the batch loader while the old core RDB was down at midnight
+  (a retained log, no marker) is therefore closed as complete, its log becomes eligible for
+  rotation, and the rows of that day that never reached the HDB cannot be rebuilt afterwards.
+  Check such a day before the first WDB start if you may have one, and rebuild it from its log
+  first.
+- **The log-rotation guard starts with the first connect.** `rotate-logs.sh` keeps a log whose
+  date has no closure record, but only once `<HDB_DIR>/closed$` exists, and the first WDB
+  connect creates it. On a stack where the WDB has not connected since the upgrade, logs older
+  than the keep window are deleted by date alone. Start the WDB, and let it connect, before the
+  first rotation.
 
 ## Composed with
 
-- **query-scaling**: the IDB becomes a third peer of every query worker, so `all` through
-  the router is keyed `rdb`idb`hdb`, and every replica `RDB_i` runs `rdb-chained.q` (through
-  `-ext` from this component's `core_args`): it sheds on the watermark, so a worker's `rdb`
-  tier is the same un-flushed tail as the chained RDB's and `all` counts every row once on the
-  router path as on the GW's own (`.api.query`'s per-tier dictionary form included). Replicas
-  are therefore bounded in memory like the chained RDB and are not savers: the writedown RDB
-  is the only one, and a day it misses waits for it (see Leadership). The composition e2e
-  asserts the counts after a flush, after an end of day and after a replica restart.
-- **batch-ingest**, **dual-mode**: no interaction with the flush path; both write and read
-  date partitions on the HDB.
+- **query-scaling**: the IDB is a third peer of every worker and every replica `RDB_i` runs
+  `rdb-query.q`, so `all` through the router counts every row once. The TP is in saver mode:
+  nobody is elected. `scale.sh up` adds the new `HDB_i` to the WDB's reload list.
+- **batch-ingest**: the batch loader may write a table the WDB owns only for a closed date, as
+  a delegate. The WDB never overwrites a delegate's directory.
 
 ## Trade-offs
 
-Failure modes, all recoverable without data loss or duplication:
-
-- Writedown RDB dies mid-flush: at most a partial int-partition; on restart it continues the
-  partition sequence and the watermark prevents re-flushing. A partial dir that cannot be read
-  is skipped by the merge with an error (its rows were re-flushed after the restart, since the
-  watermark had not moved).
-- Writedown RDB down at end of day (core TP alone): nobody saves; its staging and the TP log
-  are intact, and the day is saved when it returns and the operator runs `.u.end[date]` on it
-  after the replay — which replays the TP's *current* log, so run it before the next day's rows
-  arrive or accept that the un-flushed tail is lost. Under query-scaling the TP holds the day
-  on every RDB and re-issues it to the returning writedown RDB, which saves it complete from
-  its staging and the day's TP log (see Leadership above) — no operator step.
-- IDB is down when signalled: it keeps its stale view until the next signal or its restart,
-  which reloads every int-partition.
-- Chained RDB falls behind: queries are briefly stale; both catch up (independent subscribers).
-
-When to pick it: high publish rate, a query-latency SLA, intraday durability, and the budget
-for two more processes.
+- The merge holds one whole table in memory.
+- A long merge blocks the WDB; the TP buffers the new day for it.
+- A query RDB's memory is unbounded while the WDB is down during the day. Only the end-of-day
+  hold is capped.
+- An IDB restarted during a WDB recovery replay double counts until the next cut.
+- A segmented HDB root (`par.txt`) is refused.
 
 ## Testing
 
 ```bash
 python3 components/intraday-writedown/tests/run_e2e.py
+python3 components/query-scaling/tests/run_composition_e2e.py
+q tests/unit/run-unit.q -suite intraday-writedown -q
 ```
 
-Runs core + this component on free ports with `FLUSH_INTV_MIN=1` and a 1-second feed (two to
-three minutes, mostly waiting for flushes): three tiers and `all`, registries (leader, shed
-relay, catalog placement), the first flush (int-partition, watermark, disjoint tiers, chained
-RDB shed), the core `api-test.q`, restarts of the writedown RDB, IDB and chained RDB, end of
-day equal to closing `rdb` + `idb` with both tiers empty and staging, stamp and watermark
-cleared (including a one-table partition written by a foreign writer beforehand: after the
-merge every partitioned table answers on every date), and the REST suite with
-`-tiers rdb,idb,hdb`. Needs only the core. The composition with query-scaling — the replica
-sheds and `all` through the router counts every row once (after a flush, after an end of day,
-after a replica restart), the writedown RDB is the only saver in every order of failure and
-return, a day closed while it was down is held and then saved complete (staging plus the tail
-recovered from the TP log), the stale staging moved aside — is
-`python3 components/query-scaling/tests/run_composition_e2e.py`.
-`q tests/unit/run-unit.q -suite writedown -q` covers the shedding follower, the refused
-leader action, the TP-log tail recovery and the final-flush mark without a stack;
-`-suite eod-fill` the merge-path fill and the flush rate limit.
+The e2e runs core + this component with `FLUSH_INTV_MIN=1` (about two minutes). Its oracle is
+the TP log: `rdb` + `idb` equals the log through several flushes, after the WDB is killed and
+restarted, and after an IDB and an RDB restart; a forced end of day leaves the HDB equal to
+the log with a `complete=1` record; with the WDB down across a forced end of day nothing is
+written, and `monitor.sh` relaunches it to rebuild the day. The composition run adds
+query-scaling. The unit suites are `wdb-test` (names, cuts, kill points, recovery, the merge,
+the fence, `-noPersist`), `idb-test`, `eod-fill-test` and `catalog-ext-test`.
 
 ## Diagram
 

@@ -38,7 +38,7 @@ VECTOR_WRITER:BUILD_INDEX and (`vectorWriter in key CLI_ARGS) and 1=first "J"$CL
 .hdb.aiu.degraded:"";                 / "" when healthy; the reason while served degraded or withheld
 .hdb.aiu.i.degrade:{[m]
     .hdb.aiu.degraded:m;
-    .log.error["vectors index DEGRADED: ",m,". Every date partition must carry every partitioned table (the EOD fill / .Q.chk); fix the partitions and reload, or delete this HDB's AIUROOT to force a rebuild"];
+    .log.error["vectors index DEGRADED: ",m,". Every date partition must carry every partitioned table (the stub fill every writer runs at its commit, .part.fill); fix the partitions and reload, or delete this HDB's AIUROOT to force a rebuild"];
  };
 // @desc Verifiably empty: mounted from disk as a partitioned table (in .Q.pt, so the last
 // partition has it) and counting zero rows across every partition. An in-memory schema stub

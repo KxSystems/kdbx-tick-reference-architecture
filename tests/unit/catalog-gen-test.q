@@ -39,12 +39,26 @@ cat:loadCat out;
 .ut.match["partitioned = the non-staging tables"; {cat`partitioned}; `quote`trade];
 .ut.match["streaming = the non-staging tables"; {cat`streaming}; `quote`trade];
 
+.ut.feature "the ownership comment block";
+gb:body out;
+has:{[l;sub] 0<count ss[l;sub]};                  / substring test (like has no multi-star patterns)
+own:gb where gb like "// *";
+.ut.true["the block is introduced after the definitions"; {(first where gb like "// Ownership*")>first where gb like ".catalog.streaming:*"}];
+.ut.true["it states the rdb default for the persisted tables"; {any {has[x;"persisted tables"] and has[x;"belong to `rdb"]} each own}];
+.ut.true["and the batch default for every other partitioned table"; {any has[;"every other partitioned table belongs to `batch"] each own}];
+.ut.true["and that two roles claiming one table is refused at start-up"; {any has[;"two different roles claiming one table is refused at start-up"] each own}];
+.ut.true["and that a persisted table claimed for a role that does not save the stream is refused too, with the way out"; {(any has[;"does not save the stream"] each own) and any {has[x;"out of .catalog.streaming"] and has[x;".catalog.addSaver"]} each own}];
+.ut.match["it ends with a commented .catalog.claim example on a real table"; {last gb}; "// .catalog.claim[`batch; `quote; `catalog];"];
+.ut.true["every ownership line is a comment: the generated file claims nothing"; {not any gb like ".catalog.claim*"}];
+.ut.true["the example is valid q once uncommented"; {.catalog.claim:{[r;s;b] (r;s;b)}; (`batch;`quote;`catalog)~value -1_3_last gb}];
+
 .ut.feature "the generated catalog validates";
 .ra.home:.ut.home; .ra.fatal:{[m] p:"Invalid deployment catalog ["; '$[p~(count p)#m; p,"<catalog>",(first ss[m;"]: "])_m; m]}; .log.info:{[x]};
 (hsym `$tmp,"/generated.q") 0: body out;
 setenv[`CATALOG_FILE; tmp,"/generated.q"];
 .ut.true["core/utils/catalog.q loads and validates it"; {system"l ",.ut.home,"/core/utils/catalog.q"; .catalog.validate[]}];
 .ut.match["staging / persisted derived as expected"; {(.catalog.staging[]; .catalog.persisted[])}; (enlist `tradeRaw; `quote`trade)];
+.ut.match["the generated catalog resolves to the default ownership: rdb owns every (persisted) table"; {exec table!owner from .catalog.owners}; `quote`trade!`rdb`rdb];
 
 .ut.feature "edge cases";
 one:loadCat gen "-schemaDir ",tmp,"/one";

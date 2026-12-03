@@ -5,7 +5,12 @@
 // a non-partition directory at the root; after the fill the root is mounted with \l and every
 // partitioned table is queryable across every date (the B1 error was
 // "./<date>/<table>. OS reports: No such file"). Pure functions through .ut.loadDefs; the
-// logger is stubbed to record.
+// logger is stubbed to record. Stubs are made by core/utils/part.q (build aside, rename; its own
+// suites are part-test.q and part-race-test.q); here: the fill never touches an existing table
+// dir, and the in-place EOD save (.rdb.i.hdpf: since core 1.5 the path of a segmented root only;
+// every other root saves through .rdb.i.save, covered by rdb-eod-test.q) makes an empty table's
+// partition as a stub, so a partition another writer created after .rdb.i.eodTables looked is not
+// truncated. Stub builds sit under <root>/stage$ and each stub carries a .stub marker.
 // Run through: q tests/unit/run-unit.q -suite partition-fill -q
 tmp:.ut.tmpdir[];
 hdb:tmp,"/hdb"; root:hsym `$hdb;
@@ -13,7 +18,8 @@ system"mkdir -p ",hdb;
 LOGS:(); .log.info:{[x] LOGS,:enlist x}; .log.warn:{[x] LOGS,:enlist x}; .log.error:{[x] LOGS,:enlist x}; .log.debug:{[x] LOGS,:enlist x};
 msg:{[x] $[10h=type x; x; 0h=type x; first x; ""]};
 logged:{[pat] any .ut.like[;pat] each msg each LOGS};        / .ut.like: `like` rejects a*b*c
-.ut.loadDefs["core/src/rdb.q"; `.rdb.fillPartitions`.rdb.i.partExists`.rdb.i.eodTables];
+system"l ",.ut.home,"/core/utils/part.q";                       / the stub primitives rdb.q loads
+.ut.loadDefs["core/src/rdb.q"; `.rdb.fillPartitions`.rdb.i.partExists`.rdb.i.eodTables`.rdb.i.eodStub`.rdb.i.hdpf];
 .catalog.partitioned:`energy`weather`heat`content;
 .catalog.persisted:{[] `energy`weather`heat};
 .rdb.hdbDir:hdb;
@@ -61,6 +67,44 @@ r:.rdb.fillPartitions[root];
 .ut.match["an empty root is a no-op"; {system"mkdir -p ",tmp,"/empty"; count .rdb.fillPartitions[tmp,"/empty"]}; 0];
 .ut.match["a missing root is a no-op"; {count .rdb.fillPartitions[tmp,"/nope"]}; 0];
 .ut.match["a root with a partition dir but no table dirs writes nothing"; {system"mkdir -p ",tmp,"/bare/2022.01.01"; count .rdb.fillPartitions[tmp,"/bare"]}; 0];
+
+.ut.feature ".rdb.fillPartitions never modifies an existing table dir";
+snap:{[p] fs:asc (),key p; fs!{[p;f] read1 ` sv p,f}[p] each fs};       / every file of a table dir, as bytes
+.ut.match["a table dir with rows, a stub and a half-written dir (one column, no .d) are byte-identical after a fill that has work to do";
+    {(` sv root,`2022.01.03,`heat,`time) set 1#0D09:00;
+     ps:(` sv root,`2022.01.03,`energy; ` sv root,`2022.01.01,`weather; ` sv root,`2022.01.03,`heat);
+     b:snap each ps; system"rm -rf ",hdb,"/2022.01.02/weather"; r:.rdb.fillPartitions[root];
+     (r; b~snap each ps; key ` sv root,`2022.01.03,`heat)};
+    (([] part:enlist `2022.01.02; tab:enlist `weather); 1b; `s#enlist `time)];
+.ut.match["heat has no readable copy yet, so it is not propagated, and that is not an error"; {(()~key ` sv root,`2022.01.01,`heat; count .rdb.fillPartitions[root])}; (1b; 0)];
+system"rm -rf ",hdb,"/2022.01.03/heat";
+.ut.match["no stub build is left behind"; {count key ` sv root,.part.wip}; 0];
+
+.ut.feature ".rdb.i.hdpf: an empty table's partition is a stub, never a write in place";
+// A second root. energy and heat hold no rows today, weather one. .rdb.i.eodTables looks
+// (no partition for the date: all three are kept), THEN another writer creates the date's
+// energy partition, THEN the save runs: the former .Q.dpft of the empty table truncated it.
+hdb2:tmp,"/hdb2"; root2:hsym `$hdb2; system"mkdir -p ",hdb2;
+.rdb.hdbDir:hdb2;
+energy:0#energy; heat:0#heat; weather:([] time:enlist 0D09:00; sym:enlist `A; temp:enlist 1f);
+(` sv root2,`2022.01.08,`weather,`) set .Q.en[root2] weather;          / an earlier day, so sym exists
+tabs:.rdb.i.eodTables 2022.01.09;
+(` sv root2,`2022.01.09,`energy,`) set .Q.en[root2] ([] time:0D10:00 0D10:01; sym:`A`A; kwh:5 6f);
+E9:snap ` sv root2,`2022.01.09,`energy; SY2:read1 ` sv root2,`sym;
+LOGS:();
+.rdb.i.hdpf[`::1; root2; 2022.01.09; `sym; tabs];                       / no HDB listening: the reload is skipped
+.ut.match["the tables it was asked to save"; {tabs}; `energy`weather`heat];
+.ut.true["the other writer's partition is byte-identical (2 rows, not truncated)"; {E9~snap ` sv root2,`2022.01.09,`energy}];
+.ut.match["the table with rows is saved and cleared from memory"; {(count get ` sv root2,`2022.01.09,`weather,`; count weather)}; (1; 0)];
+.ut.match["the empty table gets an empty partition laid out as .Q.dpft would: sym first, enumerated, `p#"; {t:get ` sv root2,`2022.01.09,`heat,`; (count t; cols t; type t`sym; attr t`sym; get ` sv root2,`2022.01.09,`heat,`.d)}; (0; `sym`time`idx; 20h; `p; `sym`time`idx)];
+.ut.true["the sym file is byte-identical (nothing is appended for zero rows)"; {SY2~read1 ` sv root2,`sym}];
+.ut.match["the fill then gave the earlier date the tables it lacked"; {asc key ` sv root2,`2022.01.08}; `s#`energy`heat`weather];
+.ut.false["nothing was logged as an error"; {any {(msg x) like "EOD: *"} each LOGS}];
+.ut.match["a day with no rows at all: the partition is created with every table as a stub"; {.rdb.i.hdpf[`::1; root2; 2022.01.10; `sym; .rdb.i.eodTables 2022.01.10]; t:asc key ` sv root2,`2022.01.10; (t; {count get ` sv root2,`2022.01.10,x,`} each t)}; (`s#`energy`heat`weather; 0 0 0)];
+.ut.match["no stub build is left behind"; {count key ` sv root2,.part.wip}; 0];
+.ut.match["the second root mounts and queries every table on every date"; {system"l ",hdb2; r:(count energy; count weather; count heat; count select from heat where date=2022.01.08); system"cd ",.ut.home; r}; (2; 2; 0; 0)];
+.rdb.hdbDir:hdb;
+heat:([] time:`timespan$(); sym:`symbol$(); idx:`float$());
 
 .ut.feature "the filled root mounts and every partitioned table queries across every date";
 system"rm -f ",hdb,"/notes.txt";                  / \l of a root parses any stray top-level file as q

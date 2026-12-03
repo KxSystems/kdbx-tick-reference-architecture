@@ -160,8 +160,8 @@ every worker HDB. The sitting leader is displaced only by a candidate whose prio
 strictly lower (demoted before the newcomer is promoted; equal priority never flaps), so the
 core `-role leader` RDB (priority 0) reclaims the role from a replica (100) when it returns, and
 `restart.sh TP` re-derives the same leader from the same static configuration. Priorities:
-role default (`leader` 0, `follower` 100, component roles null = never elected; the
-intraday-writedown RDB sets 0), pinned by `-eodPriority n`, `RDB_EOD_PRIORITY_<procName>` or
+role default (`leader` 0, `follower` 100, component roles null = never elected; with
+intraday-writedown attached nobody is elected at all: the WDB is the saver), pinned by `-eodPriority n`, `RDB_EOD_PRIORITY_<procName>` or
 `RDB_EOD_PRIORITY`. Every change bumps `tp_leader_epoch` and logs one line
 (`Leader RDB: old -> new (priority p) epoch n reason r`); no eligible RDB at all is logged as `No eligible RDB`:
 an error when a sitting leader was just lost (reason `close` / `saveFailed`), a warning while the stack
@@ -180,8 +180,7 @@ the wait is an error and `tp_eod_unconfirmed` / `rdb_eod_unconfirmed`, and the f
 holding. The operator then confirms by hand (`.u.eodConfirmed[date]` on the holders, or
 `.u.qs.resolveEod[date]` on the TP) or saves by hand (`.u.endAs[date;1b]` on one of them). An RDB
 asked to save a day that closed before it connected (its replay was the next day's log)
-refuses through `.rdb.eodPast` rather than write the new day under the old date; the
-intraday-writedown RDB overrides it to merge that day's staged int-partitions. A failed save
+refuses through `.rdb.eodPast` rather than write the new day under the old date. A failed save
 on any RDB is an `END OF DAY SAVE FAILED` error with the row count, `.rdb.eodFailed` set
 (metric `rdb_eod_failed`) and the rows kept (held under the date when fenced); the EOD hooks
 still run.
@@ -191,14 +190,15 @@ still run.
 - **intraday-writedown**: its hooks give every QP `-idbPort`, so the IDB is a third peer of
   each worker (the QP derives one peer per `-<tier>Port` in `.catalog.tiers`) and `all`
   through the router is keyed by all three tiers; and they give every replica `RDB_i`
-  `-idbDir` plus `rdb-chained.q` through `-ext`, so a replica sheds on the flush watermark like
-  the CHAINED_RDB — a worker's `rdb` tier is the un-flushed tail, `all` counts every row once
-  (the former double count is gone) and the replica's memory is bounded like the chained
-  RDB's. A shedding replica registers ineligible for end of day (priority null, the leader
-  action refused): in this composition the intraday-writedown RDB is the only saver, nobody
-  leads while it is down, and a day closed in that window is held by every RDB, re-issued to
-  the returning writedown RDB and saved complete from its staging plus the tail recovered from
-  the day's TP log. `tests/run_composition_e2e.py` proves it; the oracle composition
+  `-idbDir`, `-idbPort` and `rdb-query.q` through `-ext`, so a replica sheds on the WDB's cuts
+  like the core RDB — a worker's `rdb` tier is the un-flushed tail, `all` counts every row
+  once and the replica's memory is bounded like the core RDB's. In this composition the
+  standalone WDB is the only saver (`.u.eodOwner` is `` `saver ``): no RDB is elected, promoted
+  or demoted, every RDB registers with a null priority and refuses the leader action,
+  `tp_leader_present` means "a saver is registered", and a day closed while the WDB is down
+  is held (capped by `RDB_EOD_HOLD_MAX_MB`) by every RDB and rebuilt by the returning WDB from
+  its staging and the day's TP log. `scale.sh up` registers the new `HDB_i` with the WDB
+  (`.wdb.addHdb`). `tests/run_composition_e2e.py` proves it; the oracle composition
   (`tests/oracle/`) covers the routing.
 - **query-api**: its entry points (`.api.query`, `.api.qsql`, `.api.meta`,
   `.api.compareWindows`) are registered with `.kxgw.addEntryPoint`, so a direct call of any of
@@ -312,13 +312,12 @@ python3 components/query-scaling/tests/run_composition_e2e.py
 ```
 
 Runs core + intraday-writedown + this component with one worker (`FLUSH_INTV_MIN=1`, five to
-six minutes): the writedown RDB leads at priority 0, the chained RDB and the replica are
-ineligible and both shed to the watermark, `all` through the router (atom and per-tier
+six minutes): the WDB is the one saver beside the election, the core RDB and the replica are
+ineligible and both shed on its cuts, `all` through the router (atom and per-tier
 dictionary forms) counts every row once after a flush, after an end of day and after a replica
-restart, nobody is promoted while the writedown RDB is down and it is elected again on return,
-an end of day closed without it is held by the chained RDB and the replica and saved complete
-by the returning writedown RDB (stale staging moved aside, then merged with the tail recovered
-from the TP log), and `restart.sh TP` re-derives the same leader.
+restart, nobody is promoted while the WDB is down, an end of day closed without it is held by
+the core RDB and the replica and closed complete by the returning WDB (its staging plus the
+tail recovered from the TP log), and a `restart.sh TP` leaves nobody elected.
 
 ## Diagram
 

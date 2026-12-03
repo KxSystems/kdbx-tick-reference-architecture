@@ -8,7 +8,8 @@
 #   rest-up [N] | rest-down [N] | rest-to N      the same for REST adapters (shared REST_PORT)
 #   status        show the running counts and port allocation
 #
-# New HDBs are registered with the leader RDB for end-of-day reloads (.rdb.addHdb). The counts
+# New HDBs are registered with the saver for end-of-day reloads: the leader RDB (.rdb.addHdb),
+# or the WDB (.wdb.addHdb on WDB_PORT) when intraday-writedown is attached. The counts
 # are recorded in $PROCESS_LOG_DIR/.topology (SCALE, REST_GW_COUNT) so monitor.sh and restart.sh
 # follow them while the stack runs. The record describes the RUNNING stack only: the next
 # startup.sh sizes itself from its own -m (or the default), not from this record.
@@ -58,12 +59,18 @@ set_topology() {   # $1 key, $2 value
     echo "$1=$2" >> "$f"
   fi
 }
+# The saver's HDB reload list: with intraday-writedown attached the saver is the WDB (no RDB
+# saves), otherwise the leader RDB.
 register_hdb() {
-  if ra_proc_alive RDB; then
+  local saver=RDB port=$RDB_PORT fn=.rdb.addHdb
+  case " $RA_COMPONENTS " in *" intraday-writedown "*) saver=WDB; port=$WDB_PORT; fn=.wdb.addHdb ;; esac
+  if ra_proc_alive "$saver"; then
     sleep 0.5
-    q "$RA_HOME/components/query-scaling/utils/add-hdb-peer.q" -leaderPort "$RDB_PORT" -hdbHost localhost -hdbPort "$(comp_query_scaling_i_hdb_port "$1")" </dev/null \
-      >> "$PROCESS_LOG_DIR/startup.log" 2>&1 && echo "  Registered HDB_$1 with the leader RDB for EOD reloads" \
-      || echo "  WARN: could not notify the leader RDB (picked up on its next start)"
+    q "$RA_HOME/components/query-scaling/utils/add-hdb-peer.q" -leaderPort "$port" -fn "$fn" -hdbHost localhost -hdbPort "$(comp_query_scaling_i_hdb_port "$1")" </dev/null \
+      >> "$PROCESS_LOG_DIR/startup.log" 2>&1 && echo "  Registered HDB_$1 with the saver ($saver) for EOD reloads" \
+      || echo "  WARN: could not notify the saver ($saver) (picked up on its next start)"
+  else
+    echo "  The saver ($saver) is not running: HDB_$1 joins its reload list on its next start"
   fi
 }
 
