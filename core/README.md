@@ -77,6 +77,7 @@ Running without `-e` uses the shipped defaults: everything under the checkout, r
 | RDB_EOD_ACK_TIMEOUT_MS | 300000 | Under a fencing TP (query-scaling): how long a held end of day waits for the leader's confirmation before the wait is reported (`rdb_eod_unconfirmed`); the rows are never dropped by it |
 | GW_RECONNECT_MS | 5000 | GW reconnect cadence while a query tier has no live connection: the same scheme, so a restarted RDB/HDB is served again within seconds rather than on the 60 s tick (floor 250) |
 | REALTIME_PERSIST | 1 | `0` = ephemeral: no tplog, no end-of-day save (with intraday-writedown attached: no tplog, but its WDB still flushes and merges) |
+| RDB_START_WAIT_S | 30 | Launcher only, with `REALTIME_PERSIST=0`: seconds `startup.sh` waits for the RDB to subscribe to the TP before it starts the FH and the RTE (not exported; see Start) |
 | PART_STAGE_MAX_AGE_HOURS | 24 | Age at which an abandoned partition build under `$HDB_DIR/stage$` is swept (`core/utils/part.q`) |
 | TLS_MODE, TLS_HOST, SSL_* | 0 | TLS listener mode and peer addressing, see `core/utils/tls.q` |
 | METRICS_ENABLED | 0 | `1` serves `/metrics`, `/health`, `/ready` on every process port |
@@ -112,6 +113,13 @@ itself, overrides them:
 A selector is `` `persisted ``, `` `rest `` (every partitioned table no other claim covers), a
 key of `.catalog.roles` or a table name. Two roles claiming one table stops every process at
 start-up with both names. `.catalog.owner[table]` and `.catalog.owned[role]` read the result.
+
+A persisted table's owner must be a saver (`.catalog.validate` refuses it otherwise): `rdb`, a role
+that claims `` `persisted ``, or a role named with `.catalog.addSaver[role]`. The core RDB clears a
+persisted table at end of day only when its owner is a saver, so it trusts that role to hold the
+day's rows from the stream. Only the WDB can be rebuilt from the TP log. A custom saver added with
+`.catalog.addSaver` must therefore be able to rebuild its day from the TP log too, or its rows are
+lost for good if it is down at end of day.
 
 The RDB subscribes to `streaming` and saves the tables its role owns at end of day; the
 HDB presents the `date` partition column on `partitioned` tables and never shows staging
@@ -153,13 +161,27 @@ Stack started. Logs: app/proclogs/startup.log
 settle, re-check) and exits non-zero naming any that died during initialisation; the live
 processes are left running and listed. Before anything is launched the script refuses (exit 1)
 an `-m` that is not a positive integer, a `-c` name that is unknown, a template (`_*`), `deploy`
-or part of a `requires` cycle, a stack of this checkout already running on the configured
-ports, and a port held by another process. Components are attached with `-c name[,name]` (see
+or part of a `requires` cycle, a component whose declared KDB-X modules are not installed
+(`-c all` includes `gpu`, which needs `kx.cuvs` and `kx.gpu`; `RA_SKIP_MODULE_CHECK=1` skips
+this one check), a stack of this checkout already running on the configured ports, and a port
+held by another process. Components are attached with `-c name[,name]` (see
 [ARCHITECTURE.md](../ARCHITECTURE.md)); `-m` is the scale handed to components that declare
 they scale (an explicit `-m` always wins, otherwise 1), and `-n` runs every check and prints
 `Would start: [...]` without starting. The attached set, scale and env file are recorded in
 `$PROCESS_LOG_DIR/.topology` so `restart.sh`, `monitor.sh`, `shutdown.sh` and the component
 scripts know the running stack; the next `startup.sh` never reads that record.
+
+With `REALTIME_PERSIST=0` there is no TP log, so nothing replays what a subscriber missed while
+it was starting. `startup.sh` therefore starts the publishers (FH, RTE) only once the RDB is
+subscribed: after launching the RDB and the HDB it polls the TP until the RDB's connect
+handshake has registered it (`ra_wait_subscribed RDB`, which runs `core/scripts/lib/wait-sub.q`
+against `.u.RDB_CONNECTIONS`; the handshake registers and subscribes in one call), prints
+`RDB is subscribed to the TP` and carries on. The launch order is the same as with a log; only
+the moment the FH starts moves, by the time the RDB takes to connect (about a second). If the
+RDB exits first, or has not subscribed within `RDB_START_WAIT_S` seconds (30), the script warns
+and starts the rest anyway. With a TP log nothing is waited for: the RDB replays the gap. A
+publisher started outside `startup.sh`, and the containers of the docker and Kubernetes
+packaging (each starts on its own), are not ordered by this.
 
 ### Stop
 
@@ -387,7 +409,7 @@ Components attach only through these; none of them requires editing a core file.
 | GW | `.kxgw.addTier`, `.kxgw.addTarget` (GW-local target), `.kxgw.addRoutedTarget` (routed target), `.kxgw.dispatch`, `.kxgw.queryThen[target;query;cb]` / `.kxgw.dispatchThen`, `.kxgw.deferred` / `.kxgw.isDeferred`, `.kxgw.addEntryPoint[name]` / `.kxgw.entryPoints`, `.kxgw.targets`, `-noRest` | Tiers; extra targets whose handler runs in the GW under every dispatch strategy (local) or is sent to a dispatch-replacing component's workers (routed: the handler is then only the synchronous fallback and the workers need an executor); replaceable dispatch strategy; the continuation form of a query (core 1.2.0: `cb[result]` is the reply, chains allowed, synchronous in the core and suspended under query-scaling) with its replaceable strategy and the marker a deferring strategy returns; the registry of functions whose return value is the `.kxgw.query` result they end in (only a direct call of one of these is suspended by a deferring strategy); REST off-switch |
 | catalog | `.catalog.addTier`, `.catalog.roles`, `.catalog.validators`, `.catalog.claim[role;selector;by]` / `.catalog.owner` / `.catalog.owned` (core 1.5) | Tier and role registration, component rules, the owning writer role of each partitioned table |
 | writers | `core/utils/part.q` (core 1.5): `.part.setRole`, `.part.check`, `.part.begin` / `.part.touch` / `.part.end` / `.part.abort` / `.part.write`, `.part.stub` / `.part.fill` / `.part.sweep`, `.part.close` / `.part.closure` / `.part.closed` / `.part.complete` / `.part.closedDates`, `.part.isOpen`, `.part.owner` / `.part.isStub`, `.part.ensureSym`, `.part.migrate` | The one write path to an HDB root for the RDB and every component writer: the role and the ownership check, build aside and commit by rename, stubs, the closure record, the sym file, the one-off migration. Loaded in every process by `main.q` |
-| scripts | `comp_<name>_*` functions in `components/<name>/scripts/hooks.sh` | Launch variables (`env`), processes started before the core (`pre_core`), a subscriber started right after the TP and before every other core process (`post_tp`, `startup.sh` only: for a subscriber that must be registered before any publisher starts, such as the WDB when there is no TP log; restart and docker start through `start_one`), extra args (`core_args`), per-process environment (`core_env`), own processes, restart, verify, stop |
+| scripts | `comp_<name>_*` functions in `components/<name>/scripts/hooks.sh` | Launch variables (`env`), processes started before the core (`pre_core`), a subscriber started right after the TP and before every other core process (`post_tp`, `startup.sh` only: for a subscriber that must be registered before any publisher starts, such as the WDB when there is no TP log; restart and docker start through `start_one`; a component that starts an RDB of its own there waits for it with the library's `ra_wait_subscribed NAME [secs] [pid]`, as `startup.sh` does for the core RDB when there is no TP log), extra args (`core_args`), per-process environment (`core_env`), own processes, restart, verify, stop |
 
 ## Logging
 
@@ -436,8 +458,9 @@ python3 -m unittest discover -s tests -p 'test_launcher.py'     # the lifecycle 
 faked `pgrep`/`ps`/`q`: `requires` cycle detection, `-c deploy` / `-c _*` refusal, `-m`
 validation and the scale rule (`-m` or the default, never the previous run's `.topology`),
 relative `-e` resolved against the caller's directory, the already-running and port-in-use
-refusals, options in any position, `-c all,<name>`, and `shutdown.sh` creating no
-directories. `startup.sh -n` (dry run) is what most of those tests drive: it resolves,
+refusals, options in any position, `-c all,<name>`, `shutdown.sh` creating no
+directories, and the start order without a TP log (the WDB registered, then the RDB subscribed,
+before the FH and the RTE; `lib/wait-sub.q` is also run against a real q standing in for the TP). `startup.sh -n` (dry run) is what most of those tests drive: it resolves,
 composes and validates everything, prints the header and the process list, and starts nothing.
 The same rules against real stacks: `python3 components/query-scaling/tests/run_lifecycle_e2e.py`.
 
@@ -450,6 +473,7 @@ core/
 ├── README.md
 ├── scripts/
 │   ├── lib/launch.sh          shared library (env composition, component hooks, launch, discovery)
+│   ├── lib/wait-sub.q         readiness probe: is this RDB registered and subscribed on the TP (ra_wait_subscribed)
 │   ├── startup.sh  shutdown.sh  restart.sh  monitor.sh  rotate-logs.sh  fh-timer.sh  makeCerts.sh
 ├── src/
 │   ├── tick.q  u.q  rdb.q  hdb.q  fh.q  rte.q  gw.q  client.q

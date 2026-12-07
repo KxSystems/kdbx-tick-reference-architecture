@@ -86,8 +86,32 @@ the device; `components.intradayWritedown` adds the IDB and WDB StatefulSets, th
 - `k8s/populate-data.sh` seeds a hostPath dev cluster; its pod list is configuration
   (`QUERY_SCALING`, `TRIPLET_COUNT`, `KDBX_NS`) and must match the release's values.
 - The flat k8s manifests of the reference were not carried: `helm template` produces them.
+- The launcher's start order is not applied. `run-proc.sh` starts one process per container
+  and Compose orders by `depends_on` alone (`fh` depends on `tp`), so the two waits
+  `startup.sh` makes when `REALTIME_PERSIST=0` (the WDB registered, then the RDB subscribed,
+  before the feed) do not happen. Without a TP log the feed's first rows can miss the RDB or
+  the WDB. With a TP log they are replayed.
+- With intraday-writedown, the WDB keeps its saver lease under the HDB volume
+  (`<HDB_DIR>/lease$/`). A container has its own pid namespace, so a new WDB container never
+  judges the old one by its pid. It takes over at once when the old WDB exited on SIGTERM
+  (`docker stop`, a pod deletion: q is pid 1 and releases the lease) or when the TP has not
+  restarted. If the WDB was killed and the TP restarted too, the new WDB waits 30 s, or 30
+  minutes when the old one was merging; `.wdb.breakLease[]` on it skips the wait (see
+  `components/intraday-writedown/README.md`, "One saver"). If the old WDB container is still
+  running and cannot reach the restarted TP, the new one waits for as long as it runs: stop
+  the old container, or run `.wdb.breakLease[]` on the new one.
+- The lease needs hard links on the HDB volume. A volume backed by SMB or Azure Files has
+  none, and the WDB container exits at start with the reason. Use a local disk, a block
+  volume or NFS for `HDB_DIR`.
 
 ## Testing
+
+The commands below and `tests/test_deploy_chart.py` need only the `docker` and `helm` CLIs:
+`docker compose config` does not talk to the daemon, and the chart tests are skipped when
+`helm` is not installed. `tests/test_sym_init.py` runs `entrypoints/ensure-sym.sh` as a plain
+script. Nothing in the repository builds an image, starts a container or applies the chart:
+that needs a running docker daemon, the KDB-X tarballs and a cluster, and was not part of
+the core 1.5 verification runs.
 
 ```bash
 cd components/deploy/docker && for p in "" intraday query batch enrich ingest mcp; do docker compose --env-file sample_env -f docker-compose.yaml ${p:+--profile $p} config >/dev/null && echo "$p ok"; done

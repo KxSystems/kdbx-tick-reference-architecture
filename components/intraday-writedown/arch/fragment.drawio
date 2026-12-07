@@ -12,13 +12,13 @@
         <mxCell id="query-lbl" relabel="Query&lt;div&gt;(.kxgw.query: rdb | idb | hdb | all)&lt;/div&gt;" />
         <!-- New processes: the IDB (current day's flushed rows) and the WDB (the only saver) -->
         <mxCell id="iw-idb" parent="1" style="shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E2EFDA;strokeColor=#70AD47;fontFamily=Verdana;fontSize=13;" value="IDB&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(current day, flushed)&lt;/font&gt;&lt;/div&gt;" vertex="1">
-          <mxGeometry height="80" width="130" x="230" y="440" as="geometry" />
+          <mxGeometry height="80" width="130" x="170" y="440" as="geometry" />
         </mxCell>
         <mxCell id="iw-staging" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#BDBDBD;fontFamily=Verdana;fontSize=11;" value="stage/&lt;div&gt;&amp;lt;date&amp;gt;&lt;/div&gt;" vertex="1">
-          <mxGeometry height="52" width="56" x="268" y="540" as="geometry" />
+          <mxGeometry height="52" width="56" x="207" y="540" as="geometry" />
         </mxCell>
         <mxCell id="iw-wdb" parent="1" style="shape=mxgraph.basic.rect;rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E2EFDA;strokeColor=#70AD47;fontFamily=Verdana;fontSize=13;" value="WDB&lt;div&gt;&lt;font style=&quot;font-size:11px;&quot;&gt;(the only saver)&lt;/font&gt;&lt;/div&gt;" vertex="1">
-          <mxGeometry height="80" width="130" x="231" y="630" as="geometry" />
+          <mxGeometry height="80" width="130" x="170" y="630" as="geometry" />
         </mxCell>
         <!-- Flush: WDB -> staging; the IDB reads it -->
         <mxCell id="iw-e-wdb-staging" edge="1" parent="1" source="iw-wdb" target="iw-staging" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=0;entryX=0.5;entryY=1;">
@@ -30,26 +30,27 @@
         <mxCell id="iw-e-idb-staging" edge="1" parent="1" source="iw-idb" target="iw-staging" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=1;endArrow=block;endFill=1;html=1;dashed=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <!-- EOD merge: WDB -> HDB, routed below the GW -->
+        <!-- EOD merge: WDB -> HDB, routed below the GW. The IDB, staging and WDB column sits left of
+             x=310 so it clears query-scaling's REST adapters in the composed diagram. -->
         <mxCell id="iw-e-wdb-hdb" edge="1" parent="1" source="iw-wdb" target="hdb" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=1;entryX=1;entryY=0.25;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="296" y="770" />
-              <mxPoint x="850" y="770" />
+              <mxPoint x="235" y="754" />
+              <mxPoint x="850" y="754" />
               <mxPoint x="850" y="461" />
             </Array>
           </mxGeometry>
         </mxCell>
         <mxCell id="iw-e-wdb-hdb-lbl" connectable="0" parent="iw-e-wdb-hdb" style="sketch=1;edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Verdana;fontSize=12;labelBackgroundColor=#FFFFFF;" value="EOD merge&lt;div&gt;(date partition + closure record)&lt;/div&gt;" vertex="1">
-          <mxGeometry relative="1" x="-0.2" as="geometry"><mxPoint as="offset" /></mxGeometry>
+          <mxGeometry relative="1" x="-0.62" as="geometry"><mxPoint as="offset" /></mxGeometry>
         </mxCell>
         <!-- TP -> WDB: the publish stream, with the cuts and the end of day in it -->
         <mxCell id="iw-e-tp-wdb" edge="1" parent="1" source="tp" target="iw-wdb" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.2;exitY=0;entryX=0;entryY=0.5;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="486" y="200" />
-              <mxPoint x="180" y="200" />
-              <mxPoint x="180" y="670" />
+              <mxPoint x="120" y="200" />
+              <mxPoint x="120" y="670" />
             </Array>
           </mxGeometry>
         </mxCell>
@@ -57,10 +58,11 @@
           <mxGeometry relative="1" x="-0.3" y="-12" as="geometry"><mxPoint as="offset" /></mxGeometry>
         </mxCell>
         <!-- GW idb tier (the rdb tier is the base GW -> RDB edge) -->
-        <mxCell id="iw-e-gw-idb" edge="1" parent="1" source="gw" target="iw-idb" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0;exitY=0.25;entryX=1;entryY=0.5;">
+        <mxCell id="iw-e-gw-idb" edge="1" parent="1" source="gw" target="iw-idb" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#5B9BD5;strokeWidth=2;endArrow=block;endFill=1;html=1;exitX=0.1;exitY=0;entryX=1;entryY=0.5;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="400" y="680" />
+              <mxPoint x="564" y="644" />
+              <mxPoint x="400" y="644" />
               <mxPoint x="400" y="480" />
             </Array>
           </mxGeometry>

@@ -4,7 +4,7 @@
 // (.u.endAs to the RDBs, .u.end to everyone else), the leader's confirmation (.u.eodAck) and its
 // relay (.u.eodConfirmed), the re-issue of an unconfirmed day to the next leader, the ack
 // timeout, and the orders of failure and return of the intraday-writedown + query-scaling
-// composition (F2 F4 F5 F6 F7 of reports/2026-11-16-round-report.md). The role names
+// composition (cases F2 F4 F5 F6 F7 below). The role names
 // `writedown and `query (a null-priority query RDB, formerly the chained RDB) in those composition sections are historical labels for "a priority-0
 // saver" and "a null-priority RDB": since core 1.5 intraday-writedown brings a standalone saver
 // (the WDB) instead, and the last sections cover that mode — with `.u.eodOwner` at `saver

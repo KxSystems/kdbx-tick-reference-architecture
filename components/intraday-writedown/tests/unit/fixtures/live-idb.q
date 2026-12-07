@@ -1,5 +1,5 @@
 // components/intraday-writedown/tests/unit/fixtures/live-idb.q — the REAL src/idb.q as a process
-// for wdb-live-test.q (a helper, never run as a suite): idb.q loaded as a library over the
+// for wdb-live-test.q, wdb-lease-live-test.q and rdb-idb-live-test.q (a helper, never run as a suite): idb.q loaded as a library over the
 // suite's staging and HDB directories, the real .z.ps and the real reply on the caller's
 // connection. The suite stops it with SIGSTOP to make a hung (not dead) IDB.
 //
@@ -18,4 +18,7 @@ quote:([] time:`timespan$(); sym:`symbol$(); bid:`float$());
 CLI_ARGS:`idbDir`hdbDir#a;
 .idb.i.lib:1b;
 system"l ",home,"/components/intraday-writedown/src/idb.q";
+// a slow load, for rdb-idb-live-test.q: with SLOW (ms) above 0 every .idb.load takes that long first
+SLOW:0; .idb.i.loadCore:.idb.load;
+.idb.load:{[d;lim] if[SLOW>0; system "sleep ",string SLOW%1000]; .idb.i.loadCore[d;lim]};
 (hsym `$out,"/idb.port") 0: enlist string system"p";

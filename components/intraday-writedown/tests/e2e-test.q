@@ -74,6 +74,8 @@ T:`energy`weather`weatherHeatIndex;                 / the persisted tables of th
 .t.log:{[] tph ".u.L"};
 .t.today:{[] (.t.counts`rdb)+.t.counts`idb};                                          / the whole day: un-flushed + flushed
 .t.parts:{[d] @[key; hsym `$IDB_DIR,"/stage/",string d; {()}]};
+// the saver lease under the HDB root: (the generation files; the text of the highest one)
+.t.lease:{[] e:@[key; hsym `$HDB_DIR,"/lease$"; {()}]; e:$[11h=type e; asc e where (string e) like "wdb.[0-9]*"; `symbol$()]; (e; $[count e; @[read0; hsym `$HDB_DIR,"/lease$/",string last e; ()]; ()])};
 .t.closure:{[d] f:hsym `$HDB_DIR,"/closed$/",string d; $[()~key f; (); read0 f]};
 .t.hdbDay:{[d] T!{[d;t] .t.q[`hdb; "count select from ",string[t]," where date=",string d]}[d] each T};
 // Ask the WDB for a cut now and wait until the TP has seen the flush reported at or past `i`
@@ -113,6 +115,7 @@ reg:tph "select from 0!.u.RDB_CONNECTIONS where alive";
 .t.check["catalog places energy on idb in every process"; {`idb in x}; gwh ".catalog.placement`energy"];
 .t.check["staging table still excluded"; {not `energyRaw in key x}; .t.q[`rdb; "tables[]!count each value each tables[]"]];
 .t.check["the saver fence names the running WDB"; {any x like "pid=",string .t.pidAt WDB_PORT}; @[read0; hsym `$IDB_DIR,"/.saver"; ()]];
+.t.check["the saver lease under the HDB root is one generation, the WDB's: its pid, the epoch of its claim"; {(1=count x 0) and (any x[1] like "pid=",string .t.pidAt WDB_PORT) and (string[first x 0]~"wdb.",-10#"0000000000",string tph ".u.wdb.epoch") and (tph ".u.wdb.epoch")~.t.at[WDB_PORT; ".wdb.leaseGen"]}; .t.lease[]];
 
 // ── Phase 3: flushes ─────────────────────────────────────────────────────
 .t.section "Phase 3: flushes (rdb + idb counts every row once)";
@@ -149,6 +152,7 @@ system "sleep 3";
 .t.check["while the WDB is down the RDB keeps every un-flushed row (nothing is shed)"; {x>0}; .t.cnt`rdb];
 system .ra.core,"/scripts/restart.sh WDB",envArg;
 .t.check["the restarted WDB registers again, above the old epoch"; {x}; .t.waitFor[{(not null tph ".u.wdb.h") and epoch0<tph ".u.wdb.epoch"}; 30]];
+.t.check["... and holds a new lease generation (its new epoch); the dead WDB's is gone"; {(1=count x 0) and (any x[1] like "pid=",string .t.pidAt WDB_PORT) and string[first x 0]~"wdb.",-10#"0000000000",string tph ".u.wdb.epoch"}; .t.lease[]];
 .t.freeze[];
 lc:.t.logCounts .t.log[];
 .t.check["WDB restart: the WDB flushed up to the TP's index again"; {x}; .t.flush[]];
@@ -166,6 +170,7 @@ system .ra.core,"/scripts/restart.sh RDB",envArg; system "sleep 3"; gwh ".kxgw.r
 .t.check["query RDB restart: it re-registered as a reader"; {x}; .t.waitFor[{1=count tph ".u.wdb.readers"}; 15]];
 .t.check["query RDB restart: the counting replay kept only the un-flushed rows: rdb + idb equals the TP log"; {x}; .t.waitFor[{[lc;u] lc~.t.today[]}[lc]; 15]];
 .t.check["query RDB restart: it holds rows (the tail since the last flush), not the whole day"; {(x>0) and x<lc`energy}; .t.cnt`rdb];
+.t.check["query RDB restart: the load it asked of the IDB after its replay (asynchronously) was confirmed: nothing waits, nothing to tell again"; {x}; .t.waitFor[{(();0b;0)~.t.at[RDB_PORT; "(.rdb.q.idbWait; .rdb.q.idbStale; .rdb.q.idbLate)"]}; 10]];
 
 // ── Phase 6: a forced end of day ─────────────────────────────────────────
 .t.section "Phase 6: forced end of day";

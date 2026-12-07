@@ -1,4 +1,0 @@
-COMPONENTS=query-scaling
-SCALE=2
-SECONDARIES=0
-ENV_FILE=/home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/env

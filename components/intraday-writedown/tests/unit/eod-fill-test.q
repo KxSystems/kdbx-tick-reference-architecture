@@ -29,6 +29,7 @@ system"l ",.ut.home,"/components/intraday-writedown/src/wdb.q";
 .wdb.tables:`trade`quote; .wdb.i.migrated:1b;
 .part.setRole `wdb; .part.ensureSym root;
 .wdb.i.tpSend:{[m]}; .wdb.i.idbSend:{[m]};
+.wdb.epoch:1; .wdb.i.leaseTake 1;               / ... and the saver lease, generation 1 (wdb.q: nothing is written without it)
 .wdb.i.writeSaver `registered;                  / this process holds the saver role, as after a claim the TP accepted: without it nothing is committed or merged
 HDB:(); .wdb.i.hdbSync:{[t;m] HDB,:enlist t; 0};
 // A sealed day: one int-partition holding `data`, then merged

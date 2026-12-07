@@ -9,7 +9,7 @@
 # core/scripts/lib/launch.sh, which writes the 8-byte empty symbol list to a private temp file
 # and hard-links it to <HDB_DIR>/sym, so any number of containers may run it at once and an
 # existing non-empty sym is never touched. Without it two first writers of a fresh HDB can
-# lose each other's symbols (reports/2026-11-30-sym-file-locking*.md).
+# lose each other's symbols (see ra_ensure_sym in core/scripts/lib/launch.sh).
 # Exit status: 0 when sym is in place or could not be created (a warning is printed and q
 # creates it on first write, as before); 1 when sym is zero bytes in an HDB that holds data.
 set -uo pipefail

@@ -630,8 +630,7 @@
 
 // Resolve names to values, dropping any this q build doesn't define. The trap handler receives
 // the error TEXT, so it is the handler that drops the name (Q1: @[value;x;::] kept the text on
-// the list as a string) and warns with it — a missing optional module must not stop the GW
-// (decision D2, reports/2026-11-04-unit-findings-requirements.md).
+// the list as a string) and warns with it — a missing optional module must not stop the GW.
 .api.i.resolveFnNames:{[names]
     r:{@[value; x; {[n;e] .log.warn["qsql allowlist: dropping unresolved function name ",.Q.s1[n]," (",e,")"]; (::)}[x]]} each names;
     r where not (::)~/: r

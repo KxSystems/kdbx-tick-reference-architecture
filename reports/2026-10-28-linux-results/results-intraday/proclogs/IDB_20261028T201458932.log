@@ -1,8 +1,0 @@
-2026.10.28D20:14:58.936425971 info PID[79645] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
-2026.10.28D20:14:58.936866999 info PID[79645] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/intraday-writedown/src/catalog-ext.q]
-2026.10.28D20:14:58.937050712 info PID[79645] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb idb, 3 streaming, 3 partitioned, 1 staging
-2026.10.28D20:14:58.937085263 info PID[79645] HOST[ip-10-216-208-153] Initializing IDB
-2026.10.28D20:14:58.937206315 info PID[79645] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
-2026.10.28D20:14:58.938852974 info PID[79645] HOST[ip-10-216-208-153] IDB reload: loaded 3 int-partition(s)
-2026.10.28D20:14:58.938988316 info PID[79645] HOST[ip-10-216-208-153] IDB successfully initialized on port [54501] | staging=[:/home/nsansone/tick-ref-test/tmp/core-e2e-2cn36ahv/idb/today]
-2026.10.28D20:15:05.317824729 info PID[79645] HOST[ip-10-216-208-153] IDB reload: empty (no int-partitions in staging)

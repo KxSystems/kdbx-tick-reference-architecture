@@ -408,7 +408,15 @@ OTHER:mk "WDB-otherhost-",string[DEADPID],"-1-123";
 ODD:mk "notabuildname";
 .ut.false["(the pid used for the dead build is not alive)"; {.part.i.alive DEADPID}];
 .ut.match["a build of this host whose process is gone is removed at once; a live one, another host's and an unparseable name are kept"; {n:.part.sweep[oroot;60]; (n; asc key ` sv oroot,.part.wip)}; (1; asc OTHER,ODD,last ` vs .part.i.opDir LIVE)];
-.ut.match["a .part.begin build is kept until PART_STAGE_MAX_AGE_HOURS (24 by default), whatever the stub limit"; {system"touch -t ",(string[`date$.z.p-0D05] except "."),"0000 '",ohdb,"/stage$/",string[OTHER],"'"; (.part.maxAgeHours[]; .part.sweep[oroot;0]; OTHER in key ` sv oroot,.part.wip)}; (24; 0; 1b)];
+// The mtime of a build five hours old: the instant five hours before `p` (UTC), to the minute, as a `touch -t` stamp read in UTC
+// (TZ=UTC0). The stamp used to be the DATE of that instant followed by 0000 and read in local time: on a host whose zone is UTC, between
+// 00:00 and 05:00 UTC, that is midnight of the day before — more than 24 hours ago — and the build was swept (seen on Linux at 00:39 UTC).
+FIVEH:{[p] {x where x in .Q.n} 16#string p-0D05};
+.ut.match["(the stamp of 'five hours ago' carries the time of day, whatever the hour the suite runs at: 00:39 UTC gives 19:39 of the day before, not its midnight)"; {(FIVEH 2026.12.04D00:39:12.5; FIVEH 2026.12.04D04:59:59; FIVEH 2026.03.01D05:00:00; FIVEH 2027.01.01D00:00:00)}; ("202612031939"; "202612032359"; "202603010000"; "202612311900")];
+.ut.true["(a build stamped that way is five hours old to the minute on this host, in whatever zone it runs: between 4 h 58 and 5 h 02)"; {
+    f:ohdb,"/stage$/.fiveh"; system"TZ=UTC0 touch -t ",FIVEH[.z.p]," '",f,"'";
+    old:0<count system"find '",f,"' -mmin +298"; young:0=count system"find '",f,"' -mmin +302"; hdel hsym `$f; old and young}];
+.ut.match["a .part.begin build is kept until PART_STAGE_MAX_AGE_HOURS (24 by default), whatever the stub limit"; {system"TZ=UTC0 touch -t ",FIVEH[.z.p]," '",ohdb,"/stage$/",string[OTHER],"'"; (.part.maxAgeHours[]; .part.sweep[oroot;0]; OTHER in key ` sv oroot,.part.wip)}; (24; 0; 1b)];
 .ut.match["... and removed past it, by age alone; a live build of this process is kept even when old"; {system"touch -t 202001010000 '",ohdb,"/stage$/",string[OTHER],"' '",ohdb,"/stage$/",string[ODD],"'"; n:.part.sweep[oroot;60]; (n; key ` sv oroot,.part.wip)}; (2; enlist last ` vs .part.i.opDir LIVE)];
 // S2-1: containers on network_mode: host share the host NAME but not pids. A build is judged by its pid only when its name carries this process's pid namespace
 .ut.match["the host tag is the host name, plus +ns<digits of /proc/self/ns/pid> where there is one"; {t:.part.hostTag[]; h:string .z.h; n:.part.i.nsid[]; (t~h,$[count n; "+ns",n; ""]; all n in .Q.n; (10h=type .part.i.ns) and n~.part.i.nsid[])}; 111b];

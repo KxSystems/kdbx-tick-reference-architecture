@@ -30,7 +30,7 @@
 // `.hdbw.fill`, on the core stub primitives in core/utils/part.q: a stub is built aside and
 // renamed in only where nothing exists. `.Q.chk` is not used: it wrote stubs in place, which
 // lost a concurrent writer's first write of the same date, raised after this writer's rows
-// were already on disk, and duplicated rows (reports/2026-11-30-sym-file-locking*.md).
+// were already on disk, and duplicated rows (see the header of core/utils/part.q).
 
 // core/utils/part.q, unless the process already has it (core/src/rdb.q loads it too). Resolved
 // through main.q when that is loaded, else like every src file resolves the core before main.q

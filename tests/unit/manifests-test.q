@@ -101,7 +101,7 @@ check:{[n]
 check each names;
 
 .ut.feature "cross-component";
-// M1 (decided: D1 option (a) in reports/2026-11-04-unit-findings-requirements.md): the manifests
+// M1 (by decision): the manifests
 // stay sed/Python-readable DATA and the template documents that they are not loadable q — a
 // hyphenated name is a bare symbol literal that q parses as a subtraction. The three readers
 // (launch.sh's ra_manifest_field, tests/test_components.py, this suite's `manifest`) parse every

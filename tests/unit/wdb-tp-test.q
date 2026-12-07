@@ -35,7 +35,7 @@ logged:{[s] any 0<count each LOGS ss\: s};
 erred:{[s] any 0<count each ERRS ss\: s};
 nerred:{[s] `long$sum 0b,0<count each ERRS ss\: s};
 reset:{[]
-    .u.wdb.h:0Ni; .u.wdb.epoch:0; .u.wdb.saver:()!(); .u.wdb.heard:0Np; .u.wdb.state:`none; .u.wdb.live:0b; .u.wdb.flushedAt:0Np;
+    .u.wdb.h:0Ni; .u.wdb.epoch:0; .u.wdb.issued:(`long$())!`symbol$(); .u.wdb.saver:()!(); .u.wdb.heard:0Np; .u.wdb.state:`none; .u.wdb.live:0b; .u.wdb.flushedAt:0Np;
     .u.wdb.flushedTo:(0Nd;0N); .u.wdb.pending:`long$(); .u.wdb.unacked:(`date$())!`timestamp$(); .u.wdb.closed:`date$();
     .u.wdb.readers:`int$(); .u.wdb.n:0; .u.wdb.m:0; .u.wdb.overdue:`date$();
     .u.w:.u.t!(count .u.t)#(); .u.d:2026.01.05; .u.i:0; .u.l:7i;
@@ -81,8 +81,30 @@ tick:{[ms] NOW+::1000000j*ms;};
 .ut.match["past WDB_SAVER_BUSY_TIMEOUT_MS it is evicted"; {tick 1800001; r:reg[11i; sp[`WDB;`inst2;0N;none;`date$()]]; (r`epoch; .u.wdb.h; CLOSED)}; (2; 11i; enlist 10i)];
 .ut.match["after the saver's handle closed, another registers at once"; {reset[]; reg[10i; sp[`WDB;`inst1;0N;none;`date$()]]; .z.pc 10i; r:reg[11i; sp[`WDB;`inst2;0N;none;`date$()]]; (r`epoch; .u.wdb.h; count CLOSED)}; (2; 11i; 0)];
 
+.ut.feature "L1: the tickerplant vouches only for the epochs it handed out, each to the instance it went to";
+// L1: the epoch is one above the claimer's lastEpoch (at or above every lease on disk), so "the epoch here is at or above a lease's generation"
+// does not say this process handed that lease out. What it did hand out, and to whom, is on record.
+.ut.match["L1: a restarted tickerplant has issued nothing; a claim from a WDB whose lastEpoch is 9 takes epoch 10 — above a lease of generation 9 this process never handed out, and the record says so: 10 went to the claimer, 9 to nobody"; {
+    reset[]; a:(.u.wdb.standing[])`issued; r:claim[10i; who[`WDB;`inst2;9]]; s:.u.wdb.standing[];
+    (a; r`epoch; s`epoch; s`issued; 9 in key s`issued)}; ((`long$())!`symbol$(); 10; 10; (enlist 10)!enlist `inst2; 0b)];
+.ut.match["... the claimer leaves without taking the lease (its handle closes): the epoch stays at 10 and the record still names only what was issued; the next claim is recorded too"; {
+    .z.pc 10i; a:(.u.wdb.epoch; .u.wdb.issued); r:claim[11i; who[`WDB;`inst3;10]]; (a; r`epoch; .u.wdb.issued)};
+    ((10; (enlist 10)!enlist `inst2); 11; 10 11!`inst2`inst3)];
+.ut.match["... a registration on the claim keeps the claim's epoch and its entry; a registration with no claim before it is an issue of its own"; {
+    r:reg[11i; sp[`WDB;`inst3;11;none;`date$()]]; a:(r`epoch; .u.wdb.issued);
+    reset[]; r:reg[10i; sp[`WDB;`inst1;4;none;`date$()]]; (a; r`epoch; .u.wdb.issued)};
+    ((11; 10 11!`inst2`inst3); 5; (enlist 5)!enlist `inst1)];
+.ut.match["... the record is bounded (the last .u.wdb.issuedMax epochs): an epoch that dropped off is simply not vouched for"; {
+    reset[]; keep:.u.wdb.issuedMax; .u.wdb.issuedMax:3; {claim[10i; who[`WDB;`$"i",string x;0N]]} each til 5; r:.u.wdb.issued; .u.wdb.issuedMax:keep;
+    (r; keep)}; (3 4 5!`i2`i3`i4; 64)];
+
 .ut.feature "S2-1: the claim — the saver role is taken BEFORE anything is recovered, without a subscription";
 .ut.match["a claim gives the role, an epoch and the TP's date; the holder is recorded as recovering and is NOT subscribed"; {reset[]; r:claim[10i; who[`WDB;`inst1;0N]]; (r; .u.wdb.h; .u.wdb.saver; .u.wdb.state; .u.wdb.live; .u.wdb.heard; count .u.w`trade; count SENT)}; (`epoch`date!(1; 2026.01.05); 10i; `procName`instance`host`pid!(`WDB;`inst1;`hostA;4242); `recovering; 0b; 2026.01.05D10:00:00; 0; 0)];
+// N2: what a saver reads BEFORE it claims. A tickerplant that restarted answers epoch 0 and held 0b: it cannot vouch for a saver lease on disk.
+.ut.match["N2: .u.wdb.standing[] says where this tickerplant stands — the last epoch it handed out, the date, the index, whether it logs, whether a saver holds the role, the epochs it issued (L1) — and changes nothing"; {
+    a:.u.wdb.standing[]; reset[]; b:.u.wdb.standing[]; r:claim[10i; who[`WDB;`inst1;0N]]; c:.u.wdb.standing[];
+    (a; b`epoch`held; c`epoch`held; (key c)~`epoch`date`idx`logging`held`issued; c[`date`idx`logging]~(.u.d; .u.wdb.idx[]; .u.wdb.logging[]); .u.wdb.h; .u.wdb.epoch)};
+    (`epoch`date`idx`logging`held`issued!(1; 2026.01.05; .u.wdb.idx[]; .u.wdb.logging[]; 1b; (enlist 1)!enlist `inst1); (0; 0b); (1; 1b); 1b; 1b; 10i; 1)];
 .ut.err["a second WDB — on any host: the TP knows nothing of hosts — is refused at its claim while the holder is heard, and so before it recovers or merges anything"; {tick 1000; claim[11i; `procName`instance`host`pid`lastEpoch!(`WDB;`inst2;`hostB;77;0N)]}; "saver: WDB (inst1) is registered and was heard 1000 ms ago"];
 .ut.match["... the holder keeps the role and the epoch did not move"; {(.u.wdb.h; .u.wdb.epoch; CLOSED)}; (10i; 1; `int$())];
 .ut.err["a registration from another handle is refused the same way while the holder only holds a claim"; {reg[11i; sp[`WDB;`inst2;0N;none;`date$()]]}; "saver: WDB (inst1) is registered and was heard 1000 ms ago"];

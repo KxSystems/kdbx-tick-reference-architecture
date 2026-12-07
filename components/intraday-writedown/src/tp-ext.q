@@ -35,6 +35,19 @@
 //                 closed the day it acknowledges (`.u.wdb.eodAck`) and the TP relays
 //                 `(.u.eodConfirmed; d)` so the RDBs release the hold.
 //
+// The exclusivity above is held in THIS process's memory: a tickerplant that restarts has
+// forgotten the saver, its epoch and its state, and accepts the first claim it gets. The durable
+// half is the saver lease the WDBs keep under the HDB root (wdb.q, core/utils/part.q): a WDB
+// reads `.u.wdb.standing[]` before it claims, and when this process did not hand the lease
+// another WDB holds to that WDB (it restarted since) it does not claim at all until that lease
+// has gone unchanged for its holder's limit. "Handed it out" is not "the epoch
+// here is at or above it": a claim takes an epoch above the caller's `lastEpoch`, which is at or
+// above every lease on disk, so one accepted claim would raise the epoch past the lease of a
+// saver this process never heard of — and a WDB whose claim was accepted but which then did not
+// take the lease (its holder turned out to be alive) would find that lease vouched for at its
+// next attempt. `.u.wdb.issued` records which instance each epoch went to; only a lease whose
+// generation AND instance are on that record is one this process handed out.
+//
 // The TP keeps no durable state for any of it and re-issues nothing: the WDB finds unclosed
 // days on disk and reports the dates it has closed at every registration; the TP relays the
 // confirmation for each and hands the list to every RDB that connects later (`.u.subInfo`). A
@@ -60,6 +73,8 @@
 
 .u.wdb.h:0Ni;                                   / the registered saver's handle (null: none)
 .u.wdb.epoch:0;                                 / the last epoch handed out
+.u.wdb.issued:(`long$())!`symbol$();            / epochs THIS process handed out -> the instance each went to (the last .u.wdb.issuedMax)
+.u.wdb.issuedMax:64;
 .u.wdb.saver:()!();                             / `procName`instance`host`pid of the saver holding the role
 .u.wdb.heard:0Np;                               / when the saver was last heard
 .u.wdb.state:`none;                             / `none`idle`recovering`merging
@@ -124,6 +139,24 @@ if[@[value; `NO_PERSIST; 0b] and `tick in key .timer.funcs; .u.wdb.i.count .u.wd
 // @desc The TP's current date, for a saver deciding which days are past before it registers.
 .u.wdb.date:{[] .u.d};
 
+// @desc Where this tickerplant stands, for a saver BEFORE it claims: the last epoch handed out
+// here (0 after a restart: this process then knows nothing of a saver that may still be merging,
+// and cannot vouch for the lease that saver holds on disk — wdb.q, .wdb.i.leaseDecide), the
+// date, the message index, whether a log is written (the 'wdb-ahead rule of .u.wdb.reg applies
+// only with one), whether a saver holds the role, and `issued`: the epochs this process handed
+// out since it started, each with the instance it went to — the only lease generations it can
+// vouch for (a lease of generation g held by instance x is one it handed out when issued[g]=x).
+// Read-only.
+.u.wdb.standing:{[] `epoch`date`idx`logging`held`issued!(.u.wdb.epoch; .u.d; .u.wdb.idx[]; .u.wdb.logging[]; not null .u.wdb.h; .u.wdb.issued)};
+
+// @desc Record that `epoch` was handed to `instance` (a claim, or a registration without one).
+// The record is this process's memory only and holds the last .u.wdb.issuedMax epochs: one that
+// has dropped off is not vouched for, which only makes a WDB watch that lease instead.
+.u.wdb.i.issue:{[epoch;instance]
+    .u.wdb.issued[epoch]:instance;
+    if[.u.wdb.issuedMax<count .u.wdb.issued; .u.wdb.issued:(neg .u.wdb.issuedMax)#.u.wdb.issued];
+ };
+
 // @desc Forget the registered saver (its handle closed, or it was evicted). The epoch, the
 // flush point and the unacked days are kept.
 .u.wdb.i.drop:{[] .u.wdb.h:0Ni; .u.wdb.state:`none; .u.wdb.live:0b;};
@@ -161,6 +194,7 @@ if[@[value; `NO_PERSIST; 0b] and `tick in key .timer.funcs; .u.wdb.i.count .u.wd
     me:.u.wdb.caller[];
     .u.wdb.i.exclusive[me; who];
     .u.wdb.epoch:1+max .u.wdb.epoch,0^who`lastEpoch;
+    .u.wdb.i.issue[.u.wdb.epoch; who`instance];
     .u.wdb.h:me;
     .u.wdb.saver:`procName`instance`host`pid#who;
     .u.wdb.heard:.u.wdb.now[];
@@ -202,6 +236,7 @@ if[@[value; `NO_PERSIST; 0b] and `tick in key .timer.funcs; .u.wdb.i.count .u.wd
          if[W>.u.i; '"wdb-ahead: staged index ",string[W]," of ",string[.u.d]," is beyond the tickerplant's ",string[.u.i]," (date ",string[.u.d],")"]];
         [.u.wdb.n|:W; .u.wdb.m|:W]];
     .u.wdb.epoch:$[held; max .u.wdb.epoch,0^spec`lastEpoch; 1+max .u.wdb.epoch,0^spec`lastEpoch];
+    .u.wdb.i.issue[.u.wdb.epoch; spec`instance];
     .u.wdb.h:me;
     .u.wdb.saver:`procName`instance`host`pid#spec;
     .u.wdb.heard:.u.wdb.now[];

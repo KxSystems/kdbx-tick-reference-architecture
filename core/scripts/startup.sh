@@ -14,7 +14,7 @@
 #
 # Examples:
 #   ./core/scripts/startup.sh                                  # core only, shipped defaults
-#   ./core/scripts/startup.sh -e .env -c intraday-writedown    # tick-x equivalent
+#   ./core/scripts/startup.sh -e .env -c intraday-writedown    # core plus the intraday tier
 #   ./core/scripts/startup.sh -e .env -c query-scaling -m 2
 #
 # The attached set is recorded in $PROCESS_LOG_DIR/.topology so shutdown.sh, restart.sh and
@@ -117,7 +117,14 @@ core_launch TP
 # REALTIME_PERSIST=0: with no TP log, what is published before the WDB registers is never saved)
 for c in $RA_COMPONENTS; do ra_call "$c" post_tp; done
 core_launch RDB
+rdb_pid=$RA_LAUNCHED_PID
 core_launch HDB
+# No TP log (REALTIME_PERSIST=0): nothing replays what a subscriber missed, so the publishers (FH,
+# RTE) start only once the RDB is subscribed. Otherwise the feed's first messages reach the TP
+# before the RDB does and are never on the rdb tier (with intraday-writedown they then appear on
+# the idb at the first flush: the gateway's rdb+idb count grows across a flush that should only
+# move rows). With a log the RDB replays the gap, so the order and the timing are unchanged.
+if [ "${REALTIME_PERSIST:-1}" = "0" ]; then ra_wait_subscribed RDB "${RDB_START_WAIT_S:-30}" "$rdb_pid"; fi
 core_launch FH
 core_launch RTE
 core_launch GW

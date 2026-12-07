@@ -1,9 +1,0 @@
-2026.10.29D17:29:08.039396757 info PID[35611] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
-2026.10.29D17:29:08.039838107 info PID[35611] HOST[ip-10-216-208-153] Loading extension [/home/nsansone/tick-ref-test/components/dual-mode/src/catalog-ext.q]
-2026.10.29D17:29:08.040050972 info PID[35611] HOST[ip-10-216-208-153] Deployment catalog valid: 6 table(s), tiers rdb hdb, 3 streaming, 5 partitioned, 1 staging
-2026.10.29D17:29:08.040263747 info PID[35611] HOST[ip-10-216-208-153] Initialising document ingest (.rag.*) listener
-2026.10.29D17:29:08.040446192 info PID[35611] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
-2026.10.29D17:29:08.040657787 info PID[35611] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/components/dual-mode/schemas]: ,`dual-mode-schemas.q
-2026.10.29D17:29:08.745951869 info PID[35611] HOST[ip-10-216-208-153] Loading pykx from [/home/nsansone/tick-ref-test/components/dual-mode/.venv/lib/python3.13/site-packages/pykx/pykx.q]
-2026.10.29D17:29:11.393592950 info PID[35611] HOST[ip-10-216-208-153] tokenizer ready: sentence-transformers/all-MiniLM-L6-v2
-2026.10.29D17:29:11.393757064 info PID[35611] HOST[ip-10-216-208-153] Document ingest listener ready on port 51491 (hdbDir=/home/nsansone/tick-ref-test/tmp/core-e2e-x_gczek4/hdb, tokenize=1b, hdb targets=51059)

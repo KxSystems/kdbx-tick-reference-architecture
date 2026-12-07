@@ -1,8 +1,8 @@
 // tests/unit/part-race-test.q — core/utils/part.q under a real two-process race: the owner of a
 // table writing its first rows of a date while another process creates "an empty table where
 // missing" for the same <date>/<table>. With stubs written in place (.Q.chk, the former
-// .rdb.fillPartitions) this lost every row of the owner in 10 of 3000 date-writes
-// (reports/2026-11-30-sym-file-locking-verify.md, N2). Two child q processes
+// .rdb.fillPartitions) this lost every row of the owner in 10 of 3000 date-writes.
+// Two child q processes
 // (fixtures/part-race-worker.q) run in lockstep over the same dates against one HDB root, in
 // both orders (the stub creator tends to reach a date first; the owner tends to), and with the
 // three ways an owner's first write of a date can be made (.hdbw.savePart, which builds aside

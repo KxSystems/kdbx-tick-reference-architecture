@@ -1,6 +1,6 @@
 // REST endpoints for the energy table.
 //   /energy/rdb   - query realtime energy
-//   /energy/idb   - query intraday-flushed energy (tick-x/ only)
+//   /energy/idb   - query intraday-flushed energy (needs the intraday-writedown component)
 //   /energy/hdb   - query historical energy
 //   /energy/meta  - return meta (schema) for energy
 //
@@ -21,7 +21,7 @@ energyRdbREST:{energyRdbQuery . value x[`arg]};
 
 // ── IDB query ───────────────────────────────────────────────────────────
 // Same shape as the RDB query — no `date` filter since IDB only holds today's
-// flushed int-partitions. Returns an error dict on tick/ (no `idb` tier).
+// flushed int-partitions. Returns an error dict on the core alone (no `idb` tier).
 
 energyIdbQuery:{[t1;t2;s]
     w:enlist (within;`time;(.restgw.require[`t1;-16h;t1];.restgw.require[`t2;-16h;t2]));

@@ -9,21 +9,16 @@ and [CONTRIBUTING.md](../CONTRIBUTING.md) for the step-by-step guide to writing 
 
 | Component | Adds | Depends on | Status |
 | --- | --- | --- | --- |
-| [`intraday-writedown/`](intraday-writedown/README.md) | a standalone writedown database (WDB) that flushes int-partitions every few minutes, merges them at end of day and rebuilds days it missed from the TP log; an IDB serving the flushed rows on the `idb` tier; the core RDB as a query-only RDB (the former tick-x, rebuilt on the WDB in core 1.5) | core | implemented |
+| [`intraday-writedown/`](intraday-writedown/README.md) | a standalone writedown database (WDB) that flushes int-partitions every few minutes, merges them at end of day and rebuilds days it missed from the TP log; an IDB serving the flushed rows on the `idb` tier; the core RDB as a query-only RDB | core | implemented |
 | [`query-scaling/`](query-scaling/README.md) | query router, N worker triplets (QP + replica RDB/HDB), deferred-sync GW, REST adapter pool, leader failover | core | implemented |
 | [`query-api/`](query-api/README.md) | validated structured query API (`.api.query`, `.api.qsql`, `.api.meta`, `.api.compareWindows`) on the GW | core | implemented |
 | [`batch-ingest/`](batch-ingest/README.md) | one-shot loader of delimited files into date partitions, HDB refresh tooling | core | implemented |
 | [`dual-mode/`](dual-mode/README.md) | content/vectors text contract beside the structured tables, HNSW + BM25 indexes on the HDB, `.api.searchVec/searchTokens`, offline embedding pipeline | query-api, batch-ingest | implemented |
 | [`doc-ingest/`](doc-ingest/README.md) | `INGEST` listener for the NVIDIA `.rag.*` q-IPC protocol: live document inserts into today's content/vectors partitions, tokenize-on-write, writer-first index refresh | dual-mode | implemented |
-| [`gpu/`](gpu/README.md) | GPU CAGRA index (`cagra0`, kx.cuvs) on designated HDBs as a second dense backend, `searchVecGpu` routing, `kx.gpu` structured-analytics benchmarks | dual-mode | implemented; CAGRA proven on an NVIDIA L4 on 2026-10-30 (harness 61/61 plain, 66/66 scaled, `reports/2026-10-30-cagra.md`) |
+| [`gpu/`](gpu/README.md) | GPU CAGRA index (`cagra0`, kx.cuvs) on designated HDBs as a second dense backend, `searchVecGpu` routing, `kx.gpu` structured-analytics benchmarks | dual-mode | implemented; CAGRA verified on an NVIDIA L4 (plain and query-scaled stacks) |
 | [`mcp/`](mcp/README.md) | Python MCP server exposing the gateway to LLM clients: `kdbx_query`, `kdbx_meta`, `kdbx_run_q_sql_query` always, the five search tools (`kdbx_search`, `kdbx_search_tokens`, `kdbx_hybrid_search`, `kdbx_search_content`, `kdbx_list_indexes`) when `.api.searchVec` exists; every tool is gated on the capability it needs, so `kdbx_run_sql_query` is never offered against the gateway; live `kdbx://schemas`; `mcp.sh` scoped to one stack | query-api (dual-mode optional) | implemented |
 | [`deploy/`](deploy/README.md) | Dockerfiles, Compose profiles, Helm chart with `components.<name>.enabled` gates, Terraform — packaging per component; not attachable with `-c` | — | implemented (lint/template/config validated; no cluster apply) |
 | `_template/` | the skeleton every component starts from | — | reference |
-
-Before composing a new deployment, run the requirements interview
-(`.claude/skills/tickx-interview/SKILL.md`, `/tickx-interview` in Claude Code): it settles the
-corpus, index, sizing, scaling, ingest, GPU and MCP decisions and emits the `-c` list, env
-fragment and harness commands that construction starts from.
 
 Attach components at startup:
 
@@ -32,6 +27,10 @@ Attach components at startup:
 ./core/scripts/monitor.sh status -e .env
 ./core/scripts/shutdown.sh -e .env
 ```
+
+`-c all` includes `gpu`. On a host without the `kx.cuvs` and `kx.gpu` modules `startup.sh`
+refuses it before anything starts; `RA_SKIP_MODULE_CHECK=1` in front of the command starts every
+component without the GPU index.
 
 [OPERATIONS.md](../OPERATIONS.md) is the operator's guide: prerequisites per component, the
 attach recipe, every process and port, what to check after startup, and the compositions that

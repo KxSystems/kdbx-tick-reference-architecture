@@ -1,22 +1,69 @@
-# CI: the fast test layer on every push / merge request, the documentation site from the default
-# branch.
+# CI: the whole test suite in stage `test`, the documentation site in stage `deploy`.
 #
-#   test   contract — tests/test_components.py (manifest and load-path contracts); Python only
-#          unit     — tests/unit/run-unit.q (the q unit layer, JUnit report). Needs a runner with
-#                     KDB-X and a licence, so it is gated: it exists only when the CI/CD variable
-#                     KDBX_RUNNER is "1" (set at project/group level once such a runner, tagged
-#                     `kdbx`, is registered) and it looks for `q` on that runner's PATH. The
-#                     licence is the runner's business: either install it in $QHOME/kc.lic on the
-#                     runner host, or set QLIC to a directory the runner materialises it into
-#                     (e.g. from a file-type CI variable KDB_LICENSE_B64 decoded in before_script).
-#                     Without the variable, pipelines on this repository stay green with the
-#                     contract job alone. See tests/unit/README.md.
-#   deploy pages    — every markdown file through the symlinked docs/ tree (mkdocs.yml and
-#                     scripts/gen-docs-symlinks.sh); publishes only from the default branch so
-#                     feature-branch pipelines never overwrite the live site.
+#   test    contract        python3 -m unittest discover -s tests: manifest, env, README, hook and
+#                           launcher contracts. Plain Python image, no KDB-X. Every push and
+#                           merge request.
+#           unit            q tests/unit/run-unit.q: the q unit layer of the core and every
+#                           component, JUnit report. Every push and merge request.
+#           e2e: [X]        one job per suite, each a disposable stack on free ports driven
+#                           through the lifecycle scripts (tests/ci/run_suite.py X):
+#                             core                 core e2e, the shared subscriber on live stacks
+#                             intraday-writedown   the component's e2e
+#                             query-scaling        its e2e, target routing, launcher lifecycle
+#                             query-api            the component's e2e
+#                             batch-ingest         the component's e2e
+#                             composition          intraday-writedown + query-scaling,
+#                                                  query-api + query-scaling
+#           e2e-ai: [X]     the suites that also need kx.ai and a Python environment:
+#                             dual-mode            its e2e, permissive and strict
+#                             doc-ingest           the component's e2e
+#                             mcp                  the component's e2e (MCP server through uv)
+#                             composition-ai       dual-mode + query-scaling, doc-ingest +
+#                                                  query-scaling, mcp + dual-mode
+#           oracle          tests/oracle/run_oracle.py --with-mcp: the fully composed stack
+#                           against the dual-mode reference's recorded baselines.
+#   deploy  pages           the mkdocs site, published from the default branch only, once
+#                           `contract` (and `unit`, where it exists) has passed.
+#
+# Runner. Every job except `contract` and `pages` needs KDB-X, so they run on a runner tagged
+# `kdbx` and exist only when the CI/CD variable KDBX_RUNNER is "1". Without it the pipeline is
+# `contract` (and `pages`) alone and stays green. The runner provides bash, q on PATH with the
+# kx.log, kx.printf and kx.rest modules, python3 and curl; `e2e-ai` and `oracle` also need
+# kx.ai, uv, and network access the first time (package index and model hub). Set
+# KDBX_RUNNER_AI to "0" to leave those two out on a runner that cannot provide that.
+# Licence: installed on the runner, or the base64 of kc.lic in the variable KDB_LICENSE_B64.
+# tests/ci/setup.sh checks all of this at the start of each job and says what is missing; its
+# last line names what it prepared (`setup complete: base python mcp` for `e2e-ai` and `oracle`).
+#
+# One pipeline per push (`workflow`). A branch with an open merge request runs merge request
+# pipelines only; a branch without one runs branch pipelines.
+#
+# When the stack jobs run. On merge requests and on the default branch; on any other branch
+# they are offered as manual jobs. Every KDB-X job, `unit` included, shares the resource group
+# `kdbx-stack`, so one runs at a time: two harnesses on one host must not overlap
+# (CONTRIBUTING.md, "Testing"), and the unit layer starts q processes of its own. Each harness
+# picks its own free ports, tests/ci/cleanup.sh stops only what the job started, and results,
+# process logs and a JUnit report are kept as artifacts whether the job passed or not.
+#
+# Time. tests/ci/run_suite.py gives each harness run 25 minutes and a whole suite 45
+# (CI_SUITE_BUDGET, seconds); a run the suite has no time left for is reported as failed, not
+# dropped, and the JUnit report is rewritten after every run. The stack jobs time out at one
+# hour, which leaves a quarter of an hour for setup and cleanup.
+#
+# Not in CI: the gpu component's e2e (kx.cuvs and an NVIDIA GPU), image builds and cluster
+# installs of the deploy component (a docker daemon, a cluster), and tests/live (drivers that
+# observe a real UTC midnight on a long-running Linux stack). The gpu and deploy contract and
+# unit suites do run, in `contract` and `unit`.
 stages:
   - test
   - deploy
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
 
 contract:
   stage: test
@@ -27,17 +74,22 @@ contract:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH
 
-unit:
+# ── KDB-X jobs ───────────────────────────────────────────────────────────────────────────────
+.kdbx:
   stage: test
   tags:
     - kdbx
+  resource_group: kdbx-stack
+  before_script:
+    - . tests/ci/setup.sh
+  after_script:
+    - bash tests/ci/cleanup.sh
+
+unit:
+  extends: .kdbx
+  timeout: 15m
   variables:
     RA_HOME: $CI_PROJECT_DIR
-  before_script:
-    # A base64 licence handed in as a CI variable lands where QLIC points; a runner with the
-    # licence pre-installed leaves both unset.
-    - if [ -n "$KDB_LICENSE_B64" ]; then mkdir -p "${QLIC:-$HOME/.kx}"; echo "$KDB_LICENSE_B64" | base64 -d > "${QLIC:-$HOME/.kx}/kc.lic"; fi
-    - q -c 2>/dev/null; command -v q
   script:
     - q tests/unit/run-unit.q -q
   artifacts:
@@ -53,9 +105,70 @@ unit:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH
 
+.stack:
+  extends: .kdbx
+  timeout: 1h
+  script:
+    - python3 tests/ci/run_suite.py "$SUITE"
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    paths:
+      - ci-results/
+    reports:
+      junit: ci-results/junit-*.xml
+  rules:
+    - if: $KDBX_RUNNER != "1"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH
+      when: manual
+      allow_failure: true
+
+# CI_SETUP names the extras tests/ci/setup.sh prepares. It is a variable, not arguments to the
+# sourced file, because sh does not pass arguments to `.`; the job works under bash and sh alike.
+.stack-ai:
+  extends: .stack
+  variables:
+    CI_SETUP: "python mcp"
+  rules:
+    - if: $KDBX_RUNNER != "1" || $KDBX_RUNNER_AI == "0"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH
+      when: manual
+      allow_failure: true
+
+e2e:
+  extends: .stack
+  parallel:
+    matrix:
+      - SUITE: [core, intraday-writedown, query-scaling, query-api, batch-ingest, composition]
+
+e2e-ai:
+  extends: .stack-ai
+  parallel:
+    matrix:
+      - SUITE: [dual-mode, doc-ingest, mcp, composition-ai]
+
+oracle:
+  extends: .stack-ai
+  variables:
+    SUITE: oracle
+
+# ── Documentation site ───────────────────────────────────────────────────────────────────────
+# Waits for `contract`, and for `unit` where that job exists; it does not wait for the stack
+# jobs. `unit` takes its turn in the resource group, so on a runner busy with stack jobs the
+# site is published when `unit` has had that turn.
 pages:
   stage: deploy
   image: python:3.12-slim
+  needs:
+    - job: contract
+    - job: unit
+      optional: true
   script:
     - pip install --no-cache-dir -r requirements-docs.txt
     - ./scripts/gen-docs-symlinks.sh

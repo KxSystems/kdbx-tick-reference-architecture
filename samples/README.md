@@ -15,7 +15,6 @@ contract.
 | `enrichments/enrich-sample.q` | RTE (`RTE_ENRICH_FILE`) | the registered heat-index enrichment (`weather` -> `weatherHeatIndex`) and the raw/final transform `.rte.enrich.energy` |
 | `analytics/*.q` | GW or REST adapters (`ANALYTIC_DIR`) | REST endpoints `/energy/{rdb,idb,hdb,meta}`, `/weather/{...}` and, when the dual-mode component is attached, `/content/{hdb,meta}` in the `.endpoints` format |
 | `endpoints-examples.q` | readers | q-IPC examples of `.kxgw.query`, including the `all` fan-out |
-| `sample_env` | legacy `tick/` and `tick-x/` scripts | the pre-component shared env file, kept until those directories are removed |
 
 The deployment catalog for these samples is [`config/catalog.q`](../config/catalog.q).
 Replace the schemas, publishers, enrichments and analytics with your own; regenerate the

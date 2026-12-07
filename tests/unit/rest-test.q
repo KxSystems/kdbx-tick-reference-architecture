@@ -10,7 +10,7 @@ system"l ",.ut.home,"/core/utils/rest.q";
 .ut.feature ".restgw.requireDate";
 .ut.match["a valid date is returned unchanged"; {.restgw.requireDate 2026.04.01}; 2026.04.01];
 .ut.err["a null date (kx.rest's cast of an unparseable literal) signals the tagged error"; {.restgw.requireDate 0Nd}; "BAD_REQUEST: d must be a valid partition date (YYYY.MM.DD)"];
-// R1 (reports/2026-10-30-contract-unit.md) fixed: the type test runs before the null test, so a
+// R1 fixed: the type test runs before the null test, so a
 // string or a list is a BAD_REQUEST like any other wrong value, never 'type
 .ut.err["a string is not a date (R1 fixed: the tagged error, not 'type)"; {.restgw.requireDate "2026.04.01"}; "BAD_REQUEST: d must be a valid partition date (YYYY.MM.DD)"];
 .ut.err["a timestamp is not a date"; {.restgw.requireDate .z.p}; "BAD_REQUEST: *"];

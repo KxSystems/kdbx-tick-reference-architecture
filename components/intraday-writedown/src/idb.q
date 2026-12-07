@@ -11,7 +11,8 @@
 // The WDB never waits on this process: it sends `.idb.loadAck[date;hi;id]` asynchronously and
 // reports the flush when the confirmation `(`.wdb.idbAck; id; result)` comes back on the same
 // connection (or, after a bounded wait, without it). An IDB that is hung therefore delays a shed
-// by that bound; it cannot stop the WDB's heartbeat, flush or merge.
+// by that bound; it cannot stop the WDB's heartbeat, flush or merge. The query RDBs do the same
+// after every replay (`.idb.loadAckTo`, confirmed with `.rdb.idbAck`): none of them waits either.
 //
 // Int-partitions are named <seq>_<lo>_<hi>[_end] (see wdb.q) and loaded in the order of the
 // PARSED seq. Loading is incremental: only names not loaded yet are read, up to the `hi` the
@@ -168,20 +169,25 @@ if[not .idb.i.lib;
 // @desc Async reply to the caller (the seam the unit suite replaces)
 .idb.i.reply:{[m] neg[.z.w] m; neg[.z.w][];};
 
-// @desc `.idb.load[d;lim]`, then tell the caller it is done: `(`.wdb.idbAck; id; result)`, sent
-// async on the caller's connection. The WDB sends this asynchronously and reports the flush to
-// the tickerplant when the confirmation arrives. A load that signals is confirmed too, with the
-// error text as a symbol: the WDB must not wait for a load that will never happen.
+// @desc `.idb.load[d;lim]`, then tell the caller it is done: `(cb; id; result)`, sent async on
+// the caller's connection. A caller sends this asynchronously and never waits on this process:
+// the WDB (cb `.wdb.idbAck, through .idb.loadAck) reports the flush to the tickerplant when the
+// confirmation arrives; a query RDB (cb `.rdb.idbAck) asks for it after every replay. A load
+// that signals is confirmed too, with the error text as a symbol: the caller must not wait for
+// a load that will never happen.
 //
+// @param cb      {symbol}    the function the confirmation calls on the caller
 // @param d       {date}
 // @param lim     {long}      load partitions whose hi is at or below this index
 // @param id      {long}      the caller's token, returned as it came
 // @return        {symbol}    what .idb.load returned
-.idb.loadAck:{[d;lim;id]
+.idb.loadAckTo:{[cb;d;lim;id]
     r:.[.idb.load; (d;lim); {[e] .log.error["IDB load failed: ",e]; `$"error: ",e}];
-    @[.idb.i.reply; (`.wdb.idbAck; id; r); {[e] .log.warn["IDB: the load confirmation could not be sent: ",e]}];
+    @[.idb.i.reply; (cb; id; r); {[e] .log.warn["IDB: the load confirmation could not be sent: ",e]}];
     r
  };
+// @desc The WDB's form: the confirmation is `(`.wdb.idbAck; id; result)`.
+.idb.loadAck:{[d;lim;id] .idb.loadAckTo[`.wdb.idbAck; d; lim; id]};
 
 // @desc Operator: load everything committed for the day served (a full reload when the staging
 // was replaced, e.g. after .wdb.resetDay)
@@ -220,7 +226,7 @@ if[not .idb.i.lib;
  };
 
 // @desc Evaluate incoming async messages: `.idb.setDate` from the query RDBs and the WDB,
-// `.idb.loadAck` and `.idb.reload` from the WDB
+// `.idb.loadAck` and `.idb.reload` from the WDB, `.idb.loadAckTo` from the query RDBs
 .z.ps:{value x};
 
 if[not .idb.i.lib; .idb.main[]];

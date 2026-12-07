@@ -14,8 +14,8 @@ ok:{[q] .api.i.qsqlValidate q; q};                 / the validator (signals on r
 .ut.true["the select/exec head is the ? primitive"; {.api.qsqlSelectHead~first parse "select from x"}];
 .ut.true["primitives named in qsqlAllowedFnNames resolve to values on the list"; {all (count;avg;like;within) in .api.qsqlAllowedFns}];
 // Q1 (fixed): @[value;x;::] handed the ERROR TEXT to ::, so an unresolved name survived as a
-// string on the allowlist. The trap handler now drops it and warns with the name (decision D2,
-// reports/2026-11-04-unit-findings-requirements.md: a missing optional module must not stop the GW).
+// string on the allowlist. The trap handler now drops it and warns with the name (by decision:
+// a missing optional module must not stop the GW).
 .ut.match["(Q1) an unresolved name is dropped, the resolved ones kept"; {.api.i.resolveFnNames ("count";"no_such_fn_xyz")}; enlist count];
 .ut.true["(Q1) the drop is logged as a warning naming it"; {LOGS::(); .api.i.resolveFnNames ("count";"no_such_fn_xyz"); any .ut.like[;"*dropping unresolved function name*no_such_fn_xyz*"] each LOGS}];
 .ut.true["(Q1) every name resolved: nothing dropped, nothing logged"; {LOGS::(); r:.api.i.resolveFnNames ("count";"avg"); (r~(count;avg)) and 0=count LOGS}];

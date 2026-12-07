@@ -26,6 +26,8 @@
 //                                     whose replacement failed (.part.end, "Kept builds" below)
 //   <root>/closed$/<yyyy.mm.dd>       the closure record of a date (key=value text)
 //   <root>/closed$/.migrated          the migration marker
+//   <root>/lease$/<name>.<gen>        a writer lease (.part.lease.*): key=value text, one file
+//                                     per generation, created with link(2); the highest is current
 // <op> is <procName>-<host tag>-<pid>-<seq>-<nanos>, unique within a host and across restarts;
 // the host tag is the host name plus, on Linux, the pid namespace (.part.hostTag).
 //
@@ -41,7 +43,7 @@
 // for the others. Doing that as check-then-write in place (`.Q.chk`, the former
 // `.rdb.fillPartitions`) races another writer's FIRST write of the same <date>/<table>: the
 // stub's column files and `.d` land on top of the writer's half-written directory. Measured on
-// this tree (reports/2026-11-30-sym-file-locking-verify.md, N2): 10 of 3000 date-writes lost every
+// this tree (tests/unit/part-race-test.q reproduces it): 10 of 3000 date-writes lost every
 // row of the owner; `.Q.chk` also raised after the caller's rows were already on disk and twice
 // duplicated a partition's rows. So nobody creates a table directory at a live path except by
 // renaming a complete directory:
@@ -87,6 +89,8 @@
 //   .part.closure[root;date]               -> the record as a dictionary of strings
 //   .part.closed / .part.complete[root;date], .part.closedDates[root]
 //   .part.migrate[root;idbDir;curDate]     close the dates a pre-1.5 stack left on disk, once
+//   .part.guard[]                          hook: called before every step that changes a live path
+//   .part.lease.read / take / refresh / held / prune   the writer lease ("The writer lease" below)
 //
 // Paths. `root` is an hsym or a string, absolute or relative to the working directory (the RDB
 // passes `:.). Paths holding whitespace or a single quote are refused with an error: `\r` splits
@@ -261,8 +265,8 @@
 // @desc Make sure <root>/sym exists as a valid q symbol file, for a start that bypasses the
 // launcher (ra_ensure_sym does the same on every launch path). q creates a missing sym file
 // through a temp name every process shares (`sym$`, then rename), so two first writers of a
-// fresh HDB can wipe each other's symbols. The settled recipe
-// (reports/2026-11-30-sym-file-locking*.md): write the 8-byte empty symbol list to a private
+// fresh HDB can wipe each other's symbols. The recipe (proven by tests/unit/sym-init-test.q and
+// tests/test_sym_init.py): write the 8-byte empty symbol list to a private
 // temp file, hard-link it into place with ln (link(2) fails when sym exists, so exactly one
 // caller creates it and nobody replaces it), remove the temp. Never `set`, never `mv -n`, never
 // a zero-byte file. An existing non-empty sym is never opened or touched; a zero-byte one is a
@@ -516,12 +520,151 @@
     if[.part.complete[root;date];
         '"part.close: ",string[.part.i.pname date]," already has a complete closure record; it is never replaced"];
     info:$[99h=type info; info; ()!()];
+    .part.guard[];
     ks:`date`complete`reason`by`proc`epoch`msgs`rows`skipped`at;
     rec:ks!(string .part.i.pname date; enlist "1"; ""; string .part.role; .part.i.procName[]; "-1"; "-1"; ""; ""; string .z.p);
     rec:rec,(key info)!.part.i.val each value info;
     rec[`date]:string .part.i.pname date;
     .part.i.put[.part.i.closureFile[root;date]; .part.i.lines rec];
     rec
+ };
+
+// ── The fence hook and the writer lease ─────────────────────────────────
+// @desc Called with no argument before every step of this file that changes a LIVE path: each
+// placement of a table by .part.end (before the rename pair of a replacement, and before the
+// rename that exposes a whole date) and the closure record (.part.close). A no-op unless a
+// writer sets it. A writer that can lose its right to write while it is busy (the WDB: another
+// saver may have taken over a root on shared storage) sets it to a check that does NOT return
+// when the right is gone — it exits the process, which leaves the root as a crash at that point
+// would, and every such point is one the recovery handles. A guard that signals instead is
+// honoured too: the step is not taken and .part.end fails as for any refused placement.
+if[not `guard in key `.part; .part.guard:{[]}];
+
+// The writer lease: a durable "one writer of this kind on this root", for writers on different
+// hosts that share the root's filesystem. A lease is a FILE PER GENERATION,
+// <root>/lease$/<name>.<gen> (gen zero padded to ten digits), holding key=value text; the
+// current lease of <name> is the file with the highest generation.
+//   take      a new generation is created with link(2) from a private temp file, as the sym file
+//             is: link fails when the name exists, so of all writers that try generation g
+//             exactly one succeeds, on local disks and on NFS alike. Nothing is ever replaced.
+//             "The name exists" is the ONLY failure that means another writer has it. A link
+//             that fails for any other reason — a filesystem without hard links (SMB / Azure
+//             Files, some FUSE mounts), a read-only mount, no permission — is answered with
+//             the reason, as a text: such a root cannot carry a lease at all, and a caller must
+//             not read that as "a rival holds it" (.part.lease.probe tells before anything is claimed).
+//   refresh   only the holder rewrites its own generation (temp file, then rename over it): a
+//             reader sees the old text or the new, never a partial file. The text carries a
+//             `seq` the holder increments, so an observer can tell a live holder (the text
+//             changes) from a dead or hung one without comparing clocks across hosts.
+//   held      "the highest generation is mine": one directory listing. A holder checks it
+//             before every step that changes a live path (.part.guard).
+// Clocks are never compared between hosts and no pid is probed here. How long an unchanged
+// lease must be watched before it may be taken over, and whether its holder is known to be
+// dead, is the caller's policy (wdb.q). What the lease cannot close: the instant between a
+// holder's check and its rename. A new holder therefore waits a settle time after it takes a
+// lease from a holder that may be alive, before it touches anything (wdb.q, .wdb.leaseSettleMs).
+.part.leaseDir:`$"lease$";
+.part.lease.i.dir:{[root] ` sv (.part.i.noSpace .part.i.hsym root),.part.leaseDir};
+.part.lease.i.file:{[root;name;gen] ` sv .part.lease.i.dir[root],`$string[name],".",-10#"0000000000",string gen};
+// @desc The generations of lease `name` on disk, ascending (names <name>.<digits> only: a temp
+// file of a refresh or a take is never one).
+.part.lease.gens:{[root;name]
+    e:@[key; .part.lease.i.dir root; {()}];
+    if[(0=count e) or not 11h=type e; :`long$()];
+    s:string e; pre:string[name],".";
+    s:s where (s like pre,"*") and count[pre]<count each s;
+    if[0=count s; :`long$()];
+    d:count[pre]_'s;
+    d:d where {(0<count x) and all x in .Q.n} each d;
+    asc `long$(),"J"$d
+ };
+// @desc The current lease of `name`: its text as symbol!string plus `gen (a long); ()!() when
+// there is none. A generation that vanishes between the listing and the read (pruned by a newer
+// holder) reads as the next lower one that is there.
+.part.lease.read:{[root;name]
+    g:reverse .part.lease.gens[root;name];
+    i:0;
+    while[i<count g;
+        m:.part.i.readKv .part.lease.i.file[root;name;g i];
+        if[count m; :m,enlist[`gen]!enlist g i];
+        i+:1];
+    ()!()
+ };
+// @desc Hard-link `src` to `dst` (strings). "" when the link was made, otherwise what the OS
+// said (never empty). A seam for the unit suite: a filesystem without hard links cannot be made
+// on demand. (The command list is grouped: q captures the output of the last command of a list.)
+.part.lease.i.link:{[src;dst]
+    r:@[system; "(ln '",src,"' '",dst,"' 2>&1; echo \"rc=$?\")"; {[e] ("the ln command could not be run: ",e; "rc=1")}];
+    if[(last r)~"rc=0"; :""];
+    m:" " sv -1_r;
+    $[count m; m; "ln failed (",last[r],")"]
+ };
+// @desc Why the lease directory `d` cannot carry a lease, as one text for a log. A returned
+// text, not a signal: q cuts a signal at about 250 characters ("Signals") and this one carries
+// a path and the OS's words.
+.part.lease.i.why:{[d;what;e]
+    what," in ",.part.i.str[d]," (",e,"): a lease needs a writable directory on a filesystem with hard links (link(2)), which SMB / Azure Files and some FUSE mounts do not have"
+ };
+// @desc Create the lease directory and a private temp file holding `lines` in it. Returns the
+// temp file (a symbol), or why it could not be written (a string, .part.lease.i.why).
+.part.lease.i.temp:{[d;stem;lines]
+    if[not 1b~@[{.part.i.mkdir x; 1b}; d; 0b]; :.part.lease.i.why[d; "the lease directory cannot be created"; "mkdir failed"]];
+    tmp:`$string[stem],".tmp.",string .part.i.uniq[];
+    r:.[{[t;l] t 0: l; 1b}; (tmp; lines); .part.i.osWhy];
+    if[not r~1b; @[hdel; tmp; {}]; :.part.lease.i.why[d; "no file can be written"; r]];
+    tmp
+ };
+// @desc Can a lease be taken under `root` at all? Writes a temp file in the lease directory,
+// hard-links it to a second private name and removes both: what a take does, on names no lease
+// uses (<name>.probe.tmp.* is never a generation). Returns "" when it can, otherwise why not (a
+// text for the log: the directory cannot be written, or no hard link can be made there, with
+// the OS's words). A writer asks before it claims anything the lease is meant to protect.
+.part.lease.probe:{[root;name]
+    d:.part.lease.i.dir root;
+    tmp:.part.lease.i.temp[d; ` sv d,`$string[name],".probe"; enlist "probe=1"];
+    if[10h=type tmp; :tmp];
+    dst:`$string[tmp],".ln";
+    e:.part.lease.i.link[.part.i.str tmp; .part.i.str dst];
+    @[hdel; dst; {}]; @[hdel; tmp; {}];
+    $[count e; .part.lease.i.why[d; "no hard link can be made"; e]; ""]
+ };
+// @desc Take generation `gen` of lease `name` with `info` (a dictionary; written as key=value
+// text). Three answers, and a caller must tell them apart (test `r~1b`, never `if[not r; ...]`):
+//   1b        this call created it
+//   0b        that generation exists already (another writer has it), or it is not above every
+//             generation on disk
+//   a string  it could not be created and NO writer has it: the temp file could not be
+//             written, or the link failed and that generation is not there (nor a higher one) —
+//             no hard links on this filesystem, a read-only mount, no permission. The text says
+//             why (.part.lease.i.why). Never to be read as "another writer has it".
+.part.lease.take:{[root;name;gen;info]
+    d:.part.lease.i.dir root;
+    f:.part.lease.i.file[root;name;gen];
+    if[count g:.part.lease.gens[root;name]; if[gen<=max g; :0b]];
+    tmp:.part.lease.i.temp[d; f; .part.i.lines info];
+    if[10h=type tmp; :tmp];
+    e:.part.lease.i.link[.part.i.str tmp; .part.i.str f];
+    @[hdel; tmp; {}];
+    if[0=count e; :1b];
+    // the link failed. EEXIST — the one failure that names a rival — leaves that generation (or,
+    // pruned since by its holder's successor, a higher one) on disk; the wording of the error is
+    // the platform's and the locale's, the directory is not.
+    if[count g:.part.lease.gens[root;name]; if[gen<=max g; :0b]];
+    .part.lease.i.why[d; "generation ",string[gen]," of lease ",string[name]," cannot be hard-linked"; e]
+ };
+// @desc Rewrite generation `gen` of lease `name` (the holder's own) with `info`. Signals when
+// the file cannot be written.
+.part.lease.refresh:{[root;name;gen;info] .part.i.put[.part.lease.i.file[root;name;gen]; .part.i.lines info];};
+// @desc `held when `gen is the highest generation of `name` on disk, `lost when a higher one
+// exists, `gone when `gen is not there and nothing higher is (the file or the directory was
+// removed by hand).
+.part.lease.held:{[root;name;gen]
+    g:.part.lease.gens[root;name];
+    $[0=count g; `gone; gen<max g; `lost; gen in g; `held; `gone]
+ };
+// @desc Remove the generations of `name` below `gen` (the holder of `gen`, once it has it).
+.part.lease.prune:{[root;name;gen]
+    {[root;name;g] @[hdel; .part.lease.i.file[root;name;g]; {}]}[root;name] each g where gen>g:.part.lease.gens[root;name];
  };
 
 // ── Ownership ───────────────────────────────────────────────────────────
@@ -622,6 +765,9 @@
 .part.i.place:{[src;tgt;opd;dn;force;how;t]
     i:0; r:""; aside:`symbol$();
     while[i<5;
+        / the fence, before anything moves in this attempt (never between the two renames of a replacement)
+        g:@[{.part.guard[]; 1b}; (::); {[e] e}];
+        if[not g~1b; :(`failed; aside; "part.end: ",string[dn],"/",string[t]," not placed, the writer's guard refused: ",g)];
         if[()~key tgt; if[1b~r:.part.i.rename[src; tgt]; :(`committed; aside; "")]];
         if[not ()~key tgt;
             m:.part.i.readKv ` sv tgt,`.owner;
@@ -706,6 +852,7 @@
     if[()~key dd;
         stubs:.part.i.stageStubs[root; staged; tabs];
         if[0=count tabs,stubs; :`committed`skipped!(`symbol$(); `symbol$())];
+        .part.guard[];
         if[1b~.part.i.rename[staged; dd]; res[tabs]:`committed; stubs:`symbol$()]];
     // 3. the date exists (or appeared meanwhile): table by table
     if[count todo:tabs where res[tabs]=`pending;

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Lifecycle e2e for the launcher's scale rule and double-start guard (B5, B12 of
-reports/2026-11-04-fix-launcher.md), with real stacks of core + query-scaling on free ports.
+"""Lifecycle e2e for the launcher's scale rule and double-start guard (B5 and B12 in
+tests/test_launcher.py), with real stacks of core + query-scaling on free ports.
 
 Three starts on the SAME directories (so the previous run's .topology is always there):
   A  startup -m 2      header says 2 workers, 2 triplets run, the leader RDB's -hdbPort list is

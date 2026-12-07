@@ -5,7 +5,7 @@
 // tick.q itself: no log (.u.l is 0, so the message index is the count kept by the extension),
 // no timer publish, and `pubRows` stands for .u.upd.
 //
-// q live-tp.q -p 0W -home <repo> -out <dir> -q     writes <out>/tp.port when it is ready
+// q live-tp.q -p 0W -home <repo> -out <dir> [-port <n>] -q     writes <out>/tp.port when it is ready
 a:.Q.opt .z.x;
 home:first a`home; out:first a`out;
 LOGS:(); lg:{[l;m] LOGS,:enlist (l; $[10h=type m; m; .Q.s1 m]);};
@@ -25,4 +25,7 @@ pubRows:{[t;x] .u.pub[t;x]; .u.wdb.n+:1; .u.wdb.m:.u.wdb.n; {neg[x][]} each .u.w
 // the end of day as tick.q runs it: the extension's .u.end, then the date moves on
 endOfDay:{[] .u.end .u.d; .u.d+:1;};
 .z.ps:{value x};
+// -port <n>: listen there instead of the port the system picked (a RESTARTED tickerplant comes
+// back on the port its savers dial: wdb-lease-live-test.q)
+if[`port in key a; system"p ",first a`port];
 (hsym `$out,"/tp.port") 0: enlist string system"p";

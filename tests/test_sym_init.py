@@ -15,7 +15,8 @@ The step runs once per process and per container, so this file checks that it is
 
 No q is needed for these (the q-level proof with real concurrent writers is
 tests/unit/sym-init-test.q; `QRace` below repeats it at a larger size when q is on PATH and
-SYM_INIT_SOAK=1). Background: reports/2026-11-30-sym-file-locking*.md.
+SYM_INIT_SOAK=1). The recipe and why it is needed are described at ra_ensure_sym in
+core/scripts/lib/launch.sh.
 """
 import os
 from pathlib import Path

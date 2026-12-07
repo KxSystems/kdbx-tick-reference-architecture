@@ -2,9 +2,9 @@
 
 IMPLEMENTATION.md verification plan, item 4: run the dual-mode reference architecture's own
 test suites against the fully composed Tick-X stack and compare with the numbers the reference
-recorded for itself. The reference repository (`~/Git/reference-architectures/dual-mode-reference-architecture`)
-is read-only; the suites here are copies of its files with the minimum edits needed to run
-against Tick-X (paths, ports, environment names, the renames Tick-X made on purpose), each edit
+recorded for itself. The reference repository (`dual-mode-reference-architecture`, a separate
+repository) is read-only and is not needed to run the oracle; the suites here are copies of its
+files with the minimum edits needed to run against Tick-X (paths, ports, environment names, the renames Tick-X made on purpose), each edit
 listed below. If the composed stack reproduces the monolith's behaviour, every check that still
 has a subject passes, and the recorded defects the reference failed on (D1–D7) now pass.
 

@@ -10,7 +10,7 @@
 // No stack: core/utils/main.q is loaded, the rdb.q definitions the extension builds on are
 // loaded alone with .ut.loadDefs (the real .u.rep, the real hold and end of day), the catalog's
 // persisted list is stubbed, and the extension is loaded on top. .rdb.q.idbSend records what
-// would go to the IDB; replays read a real tickerplant log written in the scratch directory.
+// would go to the IDB (every message to it is asynchronous: N1); replays read a real tickerplant log written in the scratch directory.
 // This suite lives in tests/unit/ (not under the component) because the component's tests
 // directory belongs to the WDB process's own suites.
 // Run through: q tests/unit/run-unit.q -suite wdb-rdb-query -q
@@ -46,8 +46,14 @@ ref:([] time:`timespan$(); sym:`symbol$(); v:`long$());            / streaming, 
 @[;`sym;`g#] each `trade`quote`ref;
 EXT:home,"/components/intraday-writedown/src/rdb-query.q";
 system"l ",EXT;
+REALSEND:.rdb.q.idbSend;                                              / the file's own sender, for the N1 checks below
+PERIODFN:(.rdb.q.i.period; .rdb.q.i.setPeriod);                       / the file's own timer seams, as loaded
 IDB:(); .rdb.q.idbSend:{[msg] if[IDBDOWN; '"conn refused"]; IDB,:enlist msg;}; IDBDOWN:0b;
-IDBSYNC:(); .rdb.q.idbSync:{[msg] if[IDBDOWN; '"conn refused"]; IDBSYNC,:enlist msg; `ok};
+// the loads asked of the IDB: (`.idb.loadAckTo; `.rdb.idbAck; date; index; id), always asynchronous
+loads:{[] IDB where `.idb.loadAckTo~/:first each IDB};
+NOWQ:2026.01.05D09:00:00.000000000; .rdb.q.now:{[] NOWQ};
+// the process's one timer period (\t), which the extension lowers while the IDB owes it something (.rdb.q.i.pace): kept here, never set for real
+PERIOD:60000; .rdb.q.i.period:{[] PERIOD}; .rdb.q.i.setPeriod:{[ms] PERIOD::ms;};
 tr:{[n;t0] ([] time:t0+0D00:01*til n; sym:n#`B`A; price:`float$til n)};
 qr:{[n;t0] ([] time:t0+0D00:01*til n; sym:n#`A; bid:`float$til n)};
 rr:{[n] ([] time:n#0D; sym:n#`R; v:til n)};
@@ -56,7 +62,9 @@ reset:{[]
     @[`.;;0#] each `trade`quote`ref; @[;`sym;`g#] each `trade`quote`ref;
     .rdb.tpDate::2026.01.05; .rdb.tpInfo::(); .rdb.held::(`date$())!(); .rdb.heldSince::(`date$())!`timestamp$();
     .rdb.q.shed:0; .rdb.q.cuts:(`long$())!(); .rdb.q.desync:0b; .rdb.q.unknown:0; .rdb.q.holdShed:0;
-    NO_PERSIST::0b; MAIN_FLAG::0b; LOGS::(); ERRS::(); IDB::(); IDBSYNC::(); IDBDOWN::0b;
+    NO_PERSIST::0b; MAIN_FLAG::0b; LOGS::(); ERRS::(); IDB::(); IDBDOWN::0b;
+    .rdb.q.idbWait:(); .rdb.q.idbStale:0b; .rdb.q.idbTried:0Np; .rdb.q.idbFailed:0Np; .rdb.q.idbLate:0; .rdb.q.idbH:0Ni;
+    PERIOD::60000; .rdb.q.i.paceBase:0N; .rdb.i.tpTimerSaved:0N;
  };
 info:{[fl;pend;closed] `date`idx`flushed`pending`closed`saver!(2026.01.05; 0N; fl; `long$pend; `date$closed; 1b)};
 // a tickerplant log of six messages: indices 0..5
@@ -78,7 +86,8 @@ ldExt:{[role;args;pinned] .rdb.role::role; CLI_ARGS::args; .rdb.i.priorityPinned
 .ut.true["a pinned end-of-day priority is fatal, not a warning: no RDB is ever a saver"; {(ldExt[`query; ARGS; 1b]) like "fatal: rdb-query.q: an end-of-day priority is pinned on RDB*remove the pin"}];
 system"l ",EXT;                                                       / a clean load again (state reset below)
 .rdb.q.idbSend:{[msg] if[IDBDOWN; '"conn refused"]; IDB,:enlist msg;};
-.rdb.q.idbSync:{[msg] if[IDBDOWN; '"conn refused"]; IDBSYNC,:enlist msg; `ok};
+.rdb.q.now:{[] NOWQ};
+.rdb.q.i.period:{[] PERIOD}; .rdb.q.i.setPeriod:{[ms] PERIOD::ms;};
 .ut.err[".rdb.eod refuses: a query RDB holds only the un-flushed tail"; {.rdb.eod 2026.01.05}; "a query RDB (role query) holds only the un-flushed tail of 2026.01.05 and never saves*"];
 .ut.match["... so .u.endAs[date;1b] by mistake is END OF DAY SAVE FAILED and the rows are kept (held under the date)"; {reset[]; `trade insert tr[3; 0D09:00]; .u.endAs[2026.01.05; 1b]; (erred "END OF DAY SAVE FAILED for 2026.01.05"; .rdb.eodFailed; count .rdb.held[2026.01.05;`trade])}; (1b; 2026.01.05; 3)];
 .ut.match["RDB_EOD_HOLD_MAX_MB defaults to 1024 and is read from the environment (0 is a value, not the default)"; {a:.rdb.q.holdMaxMb; f:{v:"J"$getenv`RDB_EOD_HOLD_MAX_MB; $[null v; 1024; 0|v]}; setenv[`RDB_EOD_HOLD_MAX_MB; enlist "0"]; b:f[]; setenv[`RDB_EOD_HOLD_MAX_MB; "64"]; c:f[]; setenv[`RDB_EOD_HOLD_MAX_MB; ""]; (a; b; c; .rdb.q.capBytes[])}; (1024; 0; 64; 1073741824)];
@@ -129,8 +138,9 @@ stage[2026.01.05; ("0000000000_0_2"; "0000000001_2_4"; "notapartition"; "0000000
 // S2-4: this assertion used to read "the TP's flush point wins when it has one" (shed point 1 with partitions up to 4 on disk). That held the rows of a partition the idb tier already serves: the larger of the two is the flush point
 .ut.match["the TP's flush point is BEHIND the names (the WDB committed a partition and died before reporting it): the names win, the rows already on the idb tier are not held"; {reset[]; .rdb.tpInfo::info[1; (); ()]; replay 6; (count trade; count quote; .rdb.q.shed)}; (3; 2; 4)];
 .ut.match["... and the shed the TP relays for that index when the WDB registers again is silent: nothing dropped, not an unknown cut"; {.rdb.shedTo[2026.01.05; 4]; (count trade; count quote; .rdb.q.unknown; .rdb.q.shed; logged "recorded no cut there")}; (3; 2; 0; 4; 0b)];
-.ut.match["after such a replay the IDB is told to load the partitions below the flush point, synchronously, after the date: rows this RDB did not take are on the idb tier even if the WDB died before loading them there"; {reset[]; .rdb.tpInfo::info[1; (); ()]; replay 6; .rdb.hooks.afterReplay[`query][]; (IDB; IDBSYNC)}; (enlist (`.idb.setDate; 2026.01.05); enlist (`.idb.load; 2026.01.05; 4))];
-.ut.match["nothing flushed (shed point 0), or a desync: the IDB is not asked to load"; {reset[]; .rdb.tpDate::2026.01.09; .rdb.tpInfo::(); replay 6; .rdb.hooks.afterReplay[`query][]; a:IDBSYNC; .rdb.tpDate::2026.01.05; reset[]; .rdb.tpInfo::info[9; (); ()]; replay 6; .rdb.hooks.afterReplay[`query][]; (a; IDBSYNC; .rdb.q.desync)}; ((); (); 1b)];
+// (N1: the load was a synchronous call, (`.idb.load; d; i) through .rdb.q.idbSync; it is now asynchronous with a confirmation, see the N1 feature below)
+.ut.match["after such a replay the IDB is told to load the partitions below the flush point, after the date, with a token for its confirmation: rows this RDB did not take are on the idb tier even if the WDB died before loading them there"; {reset[]; .rdb.tpInfo::info[1; (); ()]; replay 6; .rdb.hooks.afterReplay[`query][]; id:.rdb.q.idbSeq; (IDB~((`.idb.setDate; 2026.01.05); (`.idb.loadAckTo; `.rdb.idbAck; 2026.01.05; 4; id)); id>0; (.rdb.q.idbWait`id`date`idx)~(id; 2026.01.05; 4))}; 111b];
+.ut.match["nothing flushed (shed point 0), or a desync: the IDB is not asked to load"; {reset[]; .rdb.tpDate::2026.01.09; .rdb.tpInfo::(); replay 6; .rdb.hooks.afterReplay[`query][]; a:loads[]; .rdb.tpDate::2026.01.05; reset[]; .rdb.tpInfo::info[9; (); ()]; replay 6; .rdb.hooks.afterReplay[`query][]; (a; loads[]; .rdb.q.desync)}; ((); (); 1b)];
 .ut.match["an IDB that is down is a warning, not an error: it loads what is committed when it starts"; {reset[]; .rdb.tpInfo::info[1; (); ()]; replay 6; IDBDOWN::1b; .rdb.hooks.afterReplay[`query][]; IDBDOWN::0b; (logged "Could not have the IDB load the int-partitions of 2026.01.05 up to index 4"; count ERRS)}; (1b; 0)];
 .ut.match["the TP's flush point is AHEAD of the names (a listing read before the rename landed): the TP wins"; {reset[]; .rdb.tpInfo::info[5; (); ()]; replay 6; (count trade; .rdb.q.shed)}; (3; 5)];
 
@@ -154,7 +164,106 @@ stage[2026.01.05; ("0000000000_0_2"; "0000000001_2_4"; "notapartition"; "0000000
 .ut.match["an end of day for an OLDER date (run by hand) leaves the current day's cuts alone"; {reset[]; .rdb.tpDate::2026.01.07; `trade insert tr[2; 0D09:00]; .rdb.cut[2026.01.07; 10]; .rdb.q.shed:3; .u.endAs[2026.01.05; 0b]; (key .rdb.q.cuts; .rdb.q.shed; .rdb.tpDate; last IDB)}; (enlist 10; 3; 2026.01.07; (`.idb.setDate; 2026.01.07))];
 .ut.match["an IDB that is down is a warning, never a failed end of day"; {reset[]; IDBDOWN::1b; `trade insert tr[3; 0D09:00]; .u.endAs[2026.01.05; 0b]; (count .rdb.held[2026.01.05;`trade]; .rdb.tpDate; logged "Could not tell the IDB the day is 2026.01.06: conn refused"; count ERRS)}; (3; 2026.01.06; 1b; 0)];
 .ut.match["a null date is not sent"; {reset[]; .rdb.q.tellIdb 0Nd; count IDB}; 0];
-.ut.true["the real sender is a one-shot connection to -idbHost/-idbPort: (.idb.setDate; d), flushed, closed"; {l:read0 hsym `$EXT; any l like ".rdb.q.idbSend:{?msg? h:hopen (.tls.dial?.rdb.q.idbHost; .rdb.q.idbPort?; 2000); neg?h? msg; neg?h???; hclose h;};"}];
+// (N1: the sender was a one-shot connection per message; it is one kept connection, opened with a timeout, and nothing in the file calls the IDB synchronously)
+.ut.true["the real sender opens -idbHost/-idbPort with a connect timeout, and no synchronous call to the IDB is left in the file"; {l:read0 hsym `$EXT;
+    (any l like ".rdb.q.idbOpen:{?? hopen (.tls.dial?.rdb.q.idbHost; .rdb.q.idbPort?; .rdb.q.idbConnectMs)};") and (not `idbSync in key `.rdb.q) and (-7h=type .rdb.q.idbConnectMs) and not any l like "*idbSync:*"}];
+
+// ── N1 ────────────────────────────────────────────────────────────────────
+// .rdb.q.loadIdb was a SYNCHRONOUS call made from the afterReplay hook, i.e. inside the
+// tickerplant connect handshake: an IDB that is slow (a large .idb.load) or hung after it took
+// the connection held every query RDB there, and the rdb tier stopped serving. The real
+// two-process checks (a slow load, a stopped IDB) are components/intraday-writedown/tests/unit/
+// rdb-idb-live-test.q; here the state machine around the asynchronous load.
+.ut.feature "N1: the IDB is told, never waited for — the load after a replay is asynchronous and confirmed";
+flushed4:{[] reset[]; .rdb.tpInfo::info[1; (); ()]; replay 6; .rdb.hooks.afterReplay[`query][];};
+.ut.match["the hook returns with the load only SENT: nothing was received from the IDB, the load waits for its confirmation with a deadline a sixth of WDB_SAVER_TIMEOUT_MS away"; {
+    flushed4[]; w:.rdb.q.idbWait; (count loads[]; w`date`idx`late; w[`deadline]-NOWQ; .rdb.q.idbAckMs; .rdb.q.idbStale)}; (1; (2026.01.05; 4; 0b); 0D00:00:05; 5000; 0b)];
+.ut.match["the IDB's confirmation (.rdb.idbAck, async on the kept connection) ends the wait; one for another token is ignored"; {
+    id:.rdb.q.idbWait`id; .rdb.idbAck[id+7; `ok]; a:count .rdb.q.idbWait; .rdb.idbAck[id; `ok]; (a>0; .rdb.q.idbWait; .rdb.q.idbLate; count ERRS)}; (1b; (); 0; 0)];
+.ut.match["an IDB that does not confirm in time (hung, or a long load) is a warning and a count, once — this RDB is not waiting, it serves on; the connection is kept, so the load happens when the IDB resumes"; {
+    flushed4[]; NOWQ::NOWQ+0D00:00:04; .rdb.q.idbTick[]; a:(.rdb.q.idbLate; logged "has not confirmed the load");
+    NOWQ::NOWQ+0D00:00:01; .rdb.q.idbTick[]; NOWQ::NOWQ+0D00:01; .rdb.q.idbTick[];
+    (a; .rdb.q.idbLate; `long$sum 0<count each LOGS ss\: "has not confirmed the load of 2026.01.05 up to index 4 within 5000 ms"; (.rdb.q.idbWait)`late; count loads[]; .rdb.q.idbStale)}; ((0; 0b); 1; 1; 1b; 1; 0b)];
+.ut.match["... and its late confirmation is taken and said"; {.rdb.idbAck[.rdb.q.idbWait`id; `ok]; (.rdb.q.idbWait; logged "The IDB has now loaded the int-partitions of 2026.01.05 up to index 4")}; ((); 1b)];
+.ut.match["a confirmation that is not `ok (the IDB could not read the sym file, or is on a later day) is a warning"; {
+    flushed4[]; .rdb.idbAck[.rdb.q.idbWait`id; `symStale]; (.rdb.q.idbWait; logged "The IDB answered `symStale to the load of 2026.01.05 up to index 4"; count ERRS)}; ((); 1b; 0)];
+.ut.match["an IDB that cannot be reached after a replay is remembered: nothing waits, and it is told the day and the load again from the timer, once per WDB_SAVER_TIMEOUT_MS, until a send goes through"; {
+    reset[]; .rdb.tpInfo::info[1; (); ()]; replay 6; IDBDOWN::1b; .rdb.hooks.afterReplay[`query][];
+    a:(.rdb.q.idbStale; .rdb.q.idbWait; count IDB);
+    NOWQ::NOWQ+0D00:00:29; .rdb.q.idbTick[]; b:count IDB;                         / too soon
+    NOWQ::NOWQ+0D00:00:01; .rdb.q.idbTick[]; c:(count IDB; .rdb.q.idbStale);      / due, the IDB is still down
+    IDBDOWN::0b; NOWQ::NOWQ+0D00:00:29; .rdb.q.idbTick[]; d:count IDB;
+    NOWQ::NOWQ+0D00:00:01; .rdb.q.idbTick[];
+    (a; b; c; d; IDB[;0]; .rdb.q.idbStale; .rdb.q.idbWait`date`idx; logged "The IDB was told the day (2026.01.05) and what is flushed (index 4) again")};
+    ((1b; (); 0); 0; (0; 1b); 0; `.idb.setDate`.idb.loadAckTo; 0b; (2026.01.05; 4); 1b)];
+.ut.match["the IDB's connection closing under a load it had not confirmed (it died): asked again when it is back, never waited for"; {
+    flushed4[]; .rdb.q.idbH:42i; .hooks.pc[`rdbIdb] 7i; a:(count .rdb.q.idbWait; .rdb.q.idbH); .hooks.pc[`rdbIdb] 42i;
+    (a; .rdb.q.idbWait; .rdb.q.idbH; .rdb.q.idbStale)}; ((5; 42i); (); 0Ni; 1b)];
+.ut.match["an end of day stops the wait for a load of the closed day; a desync asks for no load when the IDB is told again"; {
+    flushed4[]; `trade insert tr[1; 0D09:00]; .u.endAs[2026.01.05; 0b]; a:.rdb.q.idbWait;
+    reset[]; .rdb.q.desync:1b; .rdb.q.shed:4; .rdb.q.idbStale:1b; .rdb.q.idbTick[]; (a; IDB; .rdb.q.idbStale)}; ((); enlist (`.idb.setDate; 2026.01.05); 0b)];
+// The bounds above are kept by the TIMER, and the RDB's housekeeping period is 60 s (core/src/rdb.q): live, a load was reported late 62 s
+// into a hang (bound 5 s) and an IDB that was back was told again a whole tick later (bound 30 s). The unit checks above call .rdb.q.idbTick
+// by hand, which hid it. While there is something to time the extension lowers the period, and hands it back afterwards — next to the
+// core's own lowering of the same timer while the tickerplant is down (the REAL .rdb.i.tpFastOn / .rdb.i.tpFastOff are loaded here; only
+// their `system "t"` is pointed at PERIOD).
+.ut.feature "N1: the timer comes round when the IDB's bounds are due, not at the next 60 s housekeeping tick";
+.ut.loadDefs["core/src/rdb.q"; `.rdb.tpReconnectMs`.rdb.i.tpTimerSaved`.rdb.i.tpFastOn`.rdb.i.tpFastOff];
+// the core's two functions with their timer period read and set through PERIOD (the same text otherwise)
+coreFast:{[f] value ssr[ssr[string f; "system\"t \",string "; "PERIOD::"]; "system\"t\""; "PERIOD"]};
+.rdb.i.tpFastOn:coreFast .rdb.i.tpFastOn; .rdb.i.tpFastOff:coreFast .rdb.i.tpFastOff;
+TP_H:5i;                                                              / the tickerplant is connected, until a check says otherwise
+.ut.match["(the core's lowering works through PERIOD here: 60000 -> TP_RECONNECT_MS -> 60000)"; {
+    reset[]; .rdb.i.tpFastOn[]; a:(PERIOD; .rdb.i.tpTimerSaved); .rdb.i.tpFastOff[]; (a; PERIOD; .rdb.i.tpTimerSaved; .rdb.tpReconnectMs)}; ((2000; 60000); 60000; 0N; 2000)];
+.ut.match["the pace is a second, never above the load's bound nor above the core's reconnect cadence"; {(.rdb.q.idbPaceMs; .rdb.q.idbPaceMs<=.rdb.q.idbAckMs; .rdb.q.idbPaceMs<=.rdb.tpReconnectMs)}; (1000; 1b; 1b)];
+.ut.match["a load is asked after a replay: the period drops from 60 s to the pace at once, so the timer is there when the 5 s bound is due"; {
+    flushed4[]; (PERIOD; .rdb.q.i.paceBase; .rdb.q.i.idbBusy[])}; (1000; 60000; 1b)];
+.ut.match["... it stays there while the confirmation is awaited, and once the load is reported late there is nothing left to time: the housekeeping period is back"; {
+    NOWQ::NOWQ+0D00:00:04; .rdb.q.idbTick[]; a:(PERIOD; .rdb.q.idbLate);
+    NOWQ::NOWQ+0D00:00:01; .rdb.q.idbTick[]; (a; PERIOD; .rdb.q.idbLate; .rdb.q.i.paceBase; .rdb.q.i.idbBusy[])}; ((1000; 0); 60000; 1; 0N; 0b)];
+.ut.match["a confirmation in time: the period is handed back at the next tick"; {
+    flushed4[]; a:PERIOD; .rdb.idbAck[.rdb.q.idbWait`id; `ok]; .rdb.q.idbTick[]; (a; PERIOD; .rdb.q.idbLate)}; (1000; 60000; 0)];
+.ut.match["an IDB that could not be told: the period stays at the pace for as long as it is to be told again (so the 30 s retry is due to the second), and goes back when a send went through and its load is confirmed"; {
+    reset[]; .rdb.tpInfo::info[1; (); ()]; replay 6; IDBDOWN::1b; .rdb.hooks.afterReplay[`query][]; a:(PERIOD; .rdb.q.idbStale);
+    NOWQ::NOWQ+0D00:00:29; .rdb.q.idbTick[]; b:PERIOD;
+    IDBDOWN::0b; NOWQ::NOWQ+0D00:00:01; .rdb.q.idbTick[]; c:(PERIOD; .rdb.q.idbStale; count .rdb.q.idbWait);      / told again: a load awaits its confirmation
+    .rdb.idbAck[.rdb.q.idbWait`id; `ok]; .rdb.q.idbTick[];
+    (a; b; c; PERIOD; .rdb.q.i.paceBase)}; ((1000; 1b); 1000; (1000; 0b; 5); 60000; 0N)];
+.ut.match["the IDB's connection closing under an unconfirmed load lowers the period again (it is to be told again)"; {
+    reset[]; .rdb.q.idbH:42i; .rdb.q.idbWait:`id`date`idx`deadline`late!(1; 2026.01.05; 4; NOWQ; 1b); a:(.rdb.q.i.idbBusy[]; PERIOD);
+    .hooks.pc[`rdbIdb] 42i; (a; PERIOD; .rdb.q.idbStale)}; ((0b; 60000); 1000; 1b)];
+.ut.match["a period already at or below the pace is left alone, and nothing is handed back that was not lowered here"; {
+    reset[]; PERIOD::200; .rdb.q.loadIdb[2026.01.05; 4]; a:(PERIOD; .rdb.q.i.paceBase); .rdb.idbAck[.rdb.q.idbWait`id; `ok]; .rdb.q.idbTick[]; (a; PERIOD)}; ((200; 0N); 200)];
+.ut.match["the load after the FIRST connect, before the core has set any period (it sets 60 s after that connect, only when none is set): the pace now, the core's default when it is handed back"; {
+    reset[]; PERIOD::0; .rdb.q.loadIdb[2026.01.05; 4]; a:(PERIOD; .rdb.q.i.paceBase); .rdb.idbAck[.rdb.q.idbWait`id; `ok]; .rdb.q.idbTick[]; (a; PERIOD; .rdb.q.housekeepingMs)}; ((1000; 60000); 60000; 60000)];
+.ut.match["with the core: the tickerplant goes while the pace is on — the core leaves a period below its own alone; handed back, the period is the housekeeping one and the core is asked again: its reconnect cadence, which it restores itself"; {
+    flushed4[]; TP_H::0Ni; .rdb.i.tpFastOn[]; a:(PERIOD; .rdb.i.tpTimerSaved);
+    .rdb.idbAck[.rdb.q.idbWait`id; `ok]; .rdb.q.idbTick[]; b:(PERIOD; .rdb.i.tpTimerSaved; .rdb.q.i.paceBase);
+    TP_H::5i; .rdb.i.tpFastOff[]; (a; b; PERIOD; .rdb.i.tpTimerSaved)}; ((1000; 0N); (2000; 60000; 0N); 60000; 0N)];
+.ut.match["with the core: the pace starts while the core runs at its reconnect cadence — below it now; the tickerplant comes back and the core restores 60 s, and the same tick lowers it again while the load is awaited; then 60 s"; {
+    reset[]; TP_H::0Ni; .rdb.i.tpFastOn[]; .rdb.q.i.idbMissed[]; a:(PERIOD; .rdb.q.i.paceBase; .rdb.i.tpTimerSaved);
+    TP_H::5i; .rdb.tpInfo::info[1; (); ()]; replay 6; .rdb.hooks.afterReplay[`query][]; .rdb.i.tpFastOff[]; b:PERIOD;       / the reconnect, from the timer: connect + replay, then the core's restore
+    .rdb.q.idbTick[]; c:(PERIOD; .rdb.q.i.idbBusy[]);                                                                     / ... and this extension's entry, later in the same tick
+    NOWQ::NOWQ+0D00:00:30; .rdb.q.idbTick[]; .rdb.idbAck[.rdb.q.idbWait`id; `ok]; .rdb.q.idbTick[];                       / told again when due, confirmed
+    (a; b; c; PERIOD; .rdb.q.i.paceBase; .rdb.i.tpTimerSaved)};
+    ((1000; 60000; 60000); 60000; (1000; 1b); 60000; 0N; 0N)];
+.ut.match["with the core: nothing left to time while the tickerplant is still down — the period goes to the core's reconnect cadence, not to 60 s, and the core restores 60 s on reconnect"; {
+    reset[]; TP_H::0Ni; .rdb.i.tpFastOn[]; .rdb.q.loadIdb[2026.01.05; 4]; a:PERIOD; .rdb.idbAck[.rdb.q.idbWait`id; `ok]; .rdb.q.idbTick[]; b:(PERIOD; .rdb.i.tpTimerSaved);
+    TP_H::5i; .rdb.i.tpFastOff[]; (a; b; PERIOD)}; (1000; (2000; 60000); 60000)];
+.ut.match["the file's own two timer calls are system \"t\" and nothing else"; {string each PERIODFN}; ("{[] `long$system\"t\"}"; "{[ms] system\"t \",string ms;}")];
+reset[]; TP_H:0Ni;
+
+.ut.feature "N1: the file's own sender — one kept connection, a bounded connect, and no second wait while the IDB does not answer";
+OPENS:0; OPENERR:""; SENTH:(); .rdb.q.idbOpen:{[] OPENS+::1; if[count OPENERR; 'OPENERR]; 0Ni};
+.ut.match["a connect that fails (the IDB does not answer the handshake: timeout) is signalled and remembered"; {
+    reset[]; OPENS::0; OPENERR::"timeout"; r:@[REALSEND; (`.idb.setDate; 2026.01.05); {x}]; (r; OPENS; .rdb.q.idbFailed~NOWQ; .rdb.q.idbH)}; ("timeout"; 1; 1b; 0Ni)];
+.ut.match["for .rdb.q.idbBackoffMs after it the next message fails AT ONCE, without another connect: one replay costs one connect timeout, not one per message"; {
+    NOWQ::NOWQ+0D00:00:09; r:@[REALSEND; (`.idb.loadAckTo; `.rdb.idbAck; 2026.01.05; 4; 1); {x}]; (.ut.like[r; "the IDB did not answer a connect 9000 ms ago*"]; OPENS; .rdb.q.idbBackoffMs; .rdb.q.idbConnectMs)}; (1b; 1; 10000; 2000)];
+.ut.match["after it the connect is tried again"; {NOWQ::NOWQ+0D00:00:01; r:@[REALSEND; (`.idb.setDate; 2026.01.05); {x}]; (r; OPENS)}; ("timeout"; 2)];
+.ut.match["tellIdb and loadIdb through the real sender against such an IDB: two warnings, one connect, the IDB marked to be told again, no error"; {
+    reset[]; OPENS::0; keep:.rdb.q.idbSend; .rdb.q.idbSend:REALSEND; .rdb.q.shed:4;
+    .rdb.q.tellIdb 2026.01.05; .rdb.q.loadIdb[2026.01.05; 4]; .rdb.q.idbSend:keep; OPENERR::"";
+    (OPENS; .rdb.q.idbStale; .rdb.q.idbWait; logged "Could not tell the IDB the day is 2026.01.05: timeout"; logged "Could not have the IDB load the int-partitions of 2026.01.05 up to index 4"; count ERRS)}; (1; 1b; (); 1b; 1b; 0)];
 
 .ut.feature "after every connect and replay: held days the WDB has closed are released, the IDB is told the day";
 .ut.match["a date in the TP's closed list is released; one that is not stays held"; {reset[]; .rdb.tpDate::2026.01.07; .rdb.held[2026.01.05]:enlist[`trade]!enlist tr[3; 0D09:00]; .rdb.held[2026.01.06]:enlist[`trade]!enlist tr[2; 0D09:00]; .rdb.heldSince[2026.01.05 2026.01.06]:2#.z.p; .rdb.tpInfo::`date`idx`flushed`pending`closed`saver!(2026.01.07; 0; 0; `long$(); 2026.01.04 2026.01.05; 1b); .rdb.hooks.afterReplay[`query][]; (key .rdb.held; key .rdb.heldSince; IDB)}; (enlist 2026.01.06; enlist 2026.01.06; enlist (`.idb.setDate; 2026.01.07))];
@@ -179,7 +288,8 @@ CAP:0; .rdb.q.capBytes:{[] CAP};
 
 .ut.feature "the metrics";
 mv:{[] m:.metrics.collectors[`rdbQuery][]; (m`mname)!m`mval};
-.ut.match["hold bytes and cap, shed rows, pending cuts, shed index, unknown cuts, desync"; {reset[]; CAP::4096; `trade insert tr[3; 0D09:00]; .rdb.cut[2026.01.05; 10]; .rdb.cut[2026.01.05; 20]; .rdb.q.shed:7; .rdb.q.unknown:2; .rdb.q.holdShed:9; .rdb.q.desync:1b; m:mv[]; (key m; m`rdb_eod_hold_bytes; m`rdb_eod_hold_max_bytes; m`rdb_eod_hold_shed_rows_total; m`rdb_cut_pending; m`rdb_shed_index; m`rdb_unknown_cuts_total; m`rdb_cut_desync)}; (`rdb_eod_hold_bytes`rdb_eod_hold_max_bytes`rdb_eod_hold_shed_rows_total`rdb_cut_pending`rdb_shed_index`rdb_unknown_cuts_total`rdb_cut_desync; 0; 4096; 9; 2; 7; 2; 1b)];
+.ut.match["hold bytes and cap, shed rows, pending cuts, shed index, unknown cuts, desync"; {reset[]; CAP::4096; `trade insert tr[3; 0D09:00]; .rdb.cut[2026.01.05; 10]; .rdb.cut[2026.01.05; 20]; .rdb.q.shed:7; .rdb.q.unknown:2; .rdb.q.holdShed:9; .rdb.q.desync:1b; m:mv[]; (key m; m`rdb_eod_hold_bytes; m`rdb_eod_hold_max_bytes; m`rdb_eod_hold_shed_rows_total; m`rdb_cut_pending; m`rdb_shed_index; m`rdb_unknown_cuts_total; m`rdb_cut_desync)}; (`rdb_eod_hold_bytes`rdb_eod_hold_max_bytes`rdb_eod_hold_shed_rows_total`rdb_cut_pending`rdb_shed_index`rdb_unknown_cuts_total`rdb_idb_load_late_total`rdb_idb_stale`rdb_cut_desync; 0; 4096; 9; 2; 7; 2; 1b)];
+.ut.match["the IDB's two: loads not confirmed in time, and whether it is to be told again"; {reset[]; .rdb.q.idbLate:3; .rdb.q.idbStale:1b; m:mv[]; r:m`rdb_idb_load_late_total`rdb_idb_stale; reset[]; r}; (3; 1b)];
 
 // ── S2-8 ──────────────────────────────────────────────────────────────────
 // The WDB commits int-partitions that end where no cut was issued: one per chunk when it replays

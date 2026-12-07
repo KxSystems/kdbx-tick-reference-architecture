@@ -1,6 +1,0 @@
-2026.10.29D17:30:24.754290476 info PID[37977] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
-2026.10.29D17:30:24.755065835 info PID[37977] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
-2026.10.29D17:30:24.755131766 info PID[37977] HOST[ip-10-216-208-153] Initializing tickerplant
-2026.10.29D17:30:24.755309841 info PID[37977] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
-2026.10.29D17:30:24.755535506 info PID[37977] HOST[ip-10-216-208-153] Successfully loaded schemas:	 `energy`energyRaw`weather`weatherHeatIndex
-2026.10.29D17:30:24.756691573 info PID[37977] HOST[ip-10-216-208-153] Tickerplant successfully initialized. Logging to:	 `:/home/nsansone/tick-ref-test/tmp/core-e2e-uii1qsvy/tplogs/tpLog2026.10.29

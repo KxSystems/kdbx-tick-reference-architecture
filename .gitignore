@@ -13,3 +13,34 @@ components/*/tests/e2e-results/
 components/*/.venv/
 tests/oracle/e2e-results/
 tests/unit/results/
+# tests/ci/run_suite.py and tests/ci/setup.sh write here (CI_RESULTS), in CI and on a laptop
+/ci-results/
+# the gpu benchmarks write their timestamped reports beside the scripts
+components/gpu/tests/vbench/reports/
+
+# Local tooling output
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.venv/
+.DS_Store
+._*
+
+# Kept on local disk, not part of the published repository: dated work reports, agent and
+# assistant configuration, and the two frozen pre-component stacks (superseded by core/ and
+# components/) together with the env file and the tests that only drive them.
+/reports/
+/.claude/
+/tick/
+/tick-x/
+/samples/sample_env
+/tests/run-e2e.sh
+/tests/test_lifecycle.py
+/tests/api-docs.q
+/tests/harness-test.q
+/tests/http-qa.py
+/tests/ready.q
+/tests/recovery-test.q
+/tests/system-test.q
+/tests/wait-flush.q
+/tests/fixtures/

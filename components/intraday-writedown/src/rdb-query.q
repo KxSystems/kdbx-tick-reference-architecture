@@ -51,8 +51,10 @@
 // The IDB serves the current day only, so this RDB tells it the date after every replay and at
 // every end of day (.idb.setDate): it stops serving the closed day at once even when the WDB is
 // down at midnight. After a replay it also has the IDB load the int-partitions below the flush
-// point (.idb.load), so rows this RDB left out of memory are on the idb tier even when the WDB
-// died between committing a partition and loading it there.
+// point (.idb.loadAckTo), so rows this RDB left out of memory are on the idb tier even when the
+// WDB died between committing a partition and loading it there. The IDB is never waited for:
+// every message to it is asynchronous on a kept connection (see "The IDB: told, never waited
+// for"), so an IDB that is slow or hung cannot hold this RDB in its connect handshake.
 //
 // Extra CLI args: -idbDir <dir> (the staging root, for W), -idbPort <port> [-idbHost <host>]
 
@@ -273,38 +275,172 @@ if[not `repCore in key `.rdb.q; .rdb.q.repCore:.u.rep];        / kept once: load
 if[not `holdCore in key `.rdb.q; .rdb.q.holdCore:.rdb.eodHold];
 .rdb.eodHold:{[x] .rdb.q.holdCore x; .rdb.q.capHold[];};
 
-// ── Telling the IDB the day ──────────────────────────────────────────────
-// @desc One async message to the IDB over a one-shot connection (the seam the unit suite stubs).
-.rdb.q.idbSend:{[msg] h:hopen (.tls.dial[.rdb.q.idbHost; .rdb.q.idbPort]; 2000); neg[h] msg; neg[h][]; hclose h;};
+// ── The IDB: told, never waited for ──────────────────────────────────────
+// Every message to the IDB is ASYNCHRONOUS on one kept connection, opened with a timeout, as on
+// the WDB (wdb.q). q has no client-side call timeout, so a synchronous call to an IDB that is
+// slow (a large .idb.load) or hung after it accepted the connection would hold this RDB inside
+// its tickerplant connect handshake for as long as the IDB takes — the rdb tier would stop
+// serving because the idb tier is unwell. What bounds this RDB now is the connect alone
+// (.rdb.q.idbConnectMs), paid at most once per .rdb.q.idbBackoffMs while the IDB does not
+// answer the connect handshake; a refused connection costs nothing.
+.rdb.q.idbH:0Ni;                       / the kept connection; null while there is none
+.rdb.q.idbConnectMs:2000;              / bound on the connect
+.rdb.q.idbBackoffMs:10000;             / after a failed connect no other is attempted for this long (the send fails at once)
+// @desc How often an IDB that missed something is told again, ms (WDB_SAVER_TIMEOUT_MS, as the
+// WDB's resync; default 30000), and how long a load may stay unconfirmed before it is reported
+// (a sixth of it, as the WDB's bound).
+.rdb.q.idbRetryMs:{v:"J"$getenv`WDB_SAVER_TIMEOUT_MS; $[null v; 30000; 1000|v]}[];
+.rdb.q.idbAckMs:250|.rdb.q.idbRetryMs div 6;
+.rdb.q.idbStale:0b;                    / 1b: a message was not delivered; the IDB is told the day and the load again (.rdb.q.idbTick)
+.rdb.q.idbTried:0Np;                   / when the IDB was last told again, or a message last failed
+.rdb.q.idbFailed:0Np;                  / when a connect last failed
+.rdb.q.idbWait:();                     / the load awaiting its confirmation: `id`date`idx`deadline`late, () when none
+.rdb.q.idbSeq:0;
+.rdb.q.idbLate:0;                      / loads the IDB did not confirm in time, total
+.rdb.q.now:{[] .z.p};                  / a seam
+// @desc Open the connection to the IDB (a seam): bounded by .rdb.q.idbConnectMs.
+.rdb.q.idbOpen:{[] hopen (.tls.dial[.rdb.q.idbHost; .rdb.q.idbPort]; .rdb.q.idbConnectMs)};
+.rdb.q.idbDrop:{[] if[not null .rdb.q.idbH; @[hclose; .rdb.q.idbH; {}]]; .rdb.q.idbH:0Ni;};
 
-// @desc Tell the IDB the current day is `d` (it serves that day's flushed rows only and
-// ignores a date at or before its own). An IDB that is down is a warning: it finds the day
-// itself when it starts.
-.rdb.q.tellIdb:{[d]
-    if[null d; :()];
-    @[.rdb.q.idbSend; (`.idb.setDate; d); {[d;e] .log.warn[("Could not tell the IDB the day is %s: %s"; string d; e)]}[d]];
+// @desc One ASYNC message to the IDB on the kept connection, handed to the kernel before this
+// returns (the seam the unit suite stubs). Signals when the IDB cannot be reached within the
+// connect timeout, when a connect failed less than .rdb.q.idbBackoffMs ago (no second wait), or
+// when the send fails (the connection is then forgotten).
+.rdb.q.idbSend:{[msg]
+    if[null .rdb.q.idbH;
+        now:.rdb.q.now[];
+        if[(not null .rdb.q.idbFailed) and now<.rdb.q.idbFailed+1000000*.rdb.q.idbBackoffMs;
+            '"the IDB did not answer a connect ",string[`long$(now-.rdb.q.idbFailed)%1000000]," ms ago; not waiting for it again yet"];
+        h:@[.rdb.q.idbOpen; (::); {[e] e}];
+        if[10h=type h; .rdb.q.idbFailed:now; 'h];
+        .rdb.q.idbFailed:0Np;
+        .rdb.q.idbH:h];
+    r:@[{neg[.rdb.q.idbH] x; neg[.rdb.q.idbH][]; 1b}; msg; {[e] e}];
+    if[not r~1b; .rdb.q.idbDrop[]; 'r];
+ };
+.rdb.q.i.idbMissed:{[] .rdb.q.idbStale:1b; .rdb.q.idbTried:.rdb.q.now[]; .rdb.q.i.pace[];};
+
+// ── The timer period while the IDB owes this RDB something ───────────────
+// .rdb.q.idbTick runs from the RDB's one timer, and the core's housekeeping period is 60 s
+// (core/src/rdb.q): at that period a load is reported late up to a minute after its bound
+// (.rdb.q.idbAckMs, 5 s) and an IDB that is back is told again up to a minute after it is due
+// (.rdb.q.idbRetryMs, 30 s). So while there is something to time — a load whose confirmation
+// is awaited and not yet reported late, or an IDB to be told again — the period is lowered to
+// .rdb.q.idbPaceMs, and handed back when there is nothing left. The core does the same for the
+// tickerplant (.rdb.i.tpFastOn / .rdb.i.tpFastOff, TP_RECONNECT_MS), and q has one timer, so
+// the two are kept apart:
+//   - the pace is never above the core's reconnect cadence, so the core never lowers the
+//     period under this extension (its .rdb.i.tpFastOn leaves a period at or below its own alone);
+//   - the period handed back is the one the core would have it at: its reconnect cadence while
+//     it runs at that (it restores the housekeeping period itself), else the housekeeping
+//     period — and when the tickerplant is down by then, the core is asked to lower it again;
+//   - the housekeeping period is the one found at the first lowering (the one the core saved
+//     when it runs at its reconnect cadence). Before the core has set any (the load after the
+//     FIRST connect: rdb.q sets its period after it, and only when none is set) it is
+//     .rdb.q.housekeepingMs, the core's default.
+// The other timer entries run at the pace meanwhile, as they do at the reconnect cadence.
+.rdb.q.idbPaceMs:250|min (1000; .rdb.q.idbAckMs; @[value; `.rdb.tpReconnectMs; 2000]);
+.rdb.q.housekeepingMs:60000;
+.rdb.q.i.paceBase:0N;                  / the housekeeping period this extension lowered; null while it has not
+.rdb.q.i.period:{[] `long$system"t"};  / seams
+.rdb.q.i.setPeriod:{[ms] system"t ",string ms;};
+// @desc 1b while the timer has something of the IDB's to time
+.rdb.q.i.idbBusy:{[] .rdb.q.idbStale or $[count .rdb.q.idbWait; not .rdb.q.idbWait`late; 0b]};
+// @desc Lower the timer period while .rdb.q.i.idbBusy, hand it back when not (see above).
+// Called whenever that changes for the worse and at the end of every .rdb.q.idbTick.
+.rdb.q.i.pace:{[]
+    cur:.rdb.q.i.period[];
+    core:@[value; `.rdb.i.tpTimerSaved; 0N];          / not null: the core runs at its reconnect cadence and restores this period itself
+    if[.rdb.q.i.idbBusy[];
+        if[(0<cur) and cur<=.rdb.q.idbPaceMs; :()];
+        if[null .rdb.q.i.paceBase; .rdb.q.i.paceBase:$[not null core; core; 0<cur; cur; .rdb.q.housekeepingMs]];
+        .rdb.q.i.setPeriod .rdb.q.idbPaceMs;
+        :()];
+    if[null .rdb.q.i.paceBase; :()];
+    base:.rdb.q.i.paceBase; .rdb.q.i.paceBase:0N;
+    if[not null core; .rdb.q.i.setPeriod @[value; `.rdb.tpReconnectMs; 2000]; :()];
+    .rdb.q.i.setPeriod base;
+    if[null @[value; `TP_H; 0i]; @[value; (`.rdb.i.tpFastOn; ::); {[e]}]];
  };
 
-// @desc One synchronous call to the IDB over a one-shot connection (a seam, as .rdb.q.idbSend).
-.rdb.q.idbSync:{[msg] h:hopen (.tls.dial[.rdb.q.idbHost; .rdb.q.idbPort]; 2000); r:@[h; msg; {[h;e] hclose h; 'e}[h]]; hclose h; r};
+// @desc Tell the IDB the current day is `d` (it serves that day's flushed rows only and
+// ignores a date at or before its own). An IDB that cannot be told is a warning: it finds the
+// day itself when it starts, and is told again from the timer when it answers.
+.rdb.q.tellIdb:{[d]
+    if[null d; :()];
+    @[.rdb.q.idbSend; (`.idb.setDate; d); {[d;e] .rdb.q.i.idbMissed[]; .log.warn[("Could not tell the IDB the day is %s: %s"; string d; e)]}[d]];
+ };
 
 // @desc Have the IDB load every committed int-partition of `d` that ends at or below index `i`
-// (idempotent there). This RDB has just decided NOT to hold the messages below `i` because the
-// names on disk say they are flushed; the WDB normally loads a partition into the IDB itself
-// right after the rename, but one that died between the two (or whose TP restarted) has not,
-// and those rows would be on neither tier until it returns. Synchronous, so the IDB has them
-// before this RDB serves its first query after the replay. An IDB that is down is a warning: it
-// loads everything committed when it starts.
+// (idempotent there), and confirm it: (`.idb.loadAckTo; `.rdb.idbAck; d; i; id), asynchronous.
+// This RDB has just decided NOT to hold the messages below `i` because the names on disk say
+// they are flushed; the WDB normally loads a partition into the IDB itself right after the
+// rename, but one that died between the two (or whose TP restarted) has not, and those rows
+// would be on neither tier until it returns. NOT waited for: this runs inside the tickerplant
+// connect handshake, and the rdb tier must go on serving whatever the IDB does. Until the IDB
+// has loaded them (milliseconds when it is well; .rdb.idbAck confirms it) those rows are on no
+// tier — only in the cases above, where the IDB did not have them already. A load that is not
+// confirmed within .rdb.q.idbAckMs is a warning and a count; an IDB that cannot be reached is a
+// warning and is asked again from the timer.
 .rdb.q.loadIdb:{[d;i]
     if[(null d) or not i>0; :()];
-    @[.rdb.q.idbSync; (`.idb.load; d; i); {[d;i;e] .log.warn[("Could not have the IDB load the int-partitions of %s up to index %d (it loads them when it starts): %s"; string d; i; e)]}[d;i]];
+    id:.rdb.q.idbSeq+:1;
+    r:@[{.rdb.q.idbSend x; 1b}; (`.idb.loadAckTo; `.rdb.idbAck; d; i; id); {[e] e}];
+    if[not r~1b;
+        .rdb.q.idbWait:();
+        .rdb.q.i.idbMissed[];
+        .log.warn[("Could not have the IDB load the int-partitions of %s up to index %d (it loads them when it starts, and is asked again when it answers): %s"; string d; i; r)];
+        :()];
+    .rdb.q.idbWait:`id`date`idx`deadline`late!(id; d; i; .rdb.q.now[]+1000000*.rdb.q.idbAckMs; 0b);
+    .rdb.q.i.pace[];                                  / the timer must come round at the deadline, not at the next housekeeping tick
+ };
+
+// @desc The IDB's confirmation of a load (async, from .idb.loadAckTo): `r` is what .idb.load
+// returned there. A confirmation of a load that is no longer the one waited for is ignored.
+.rdb.idbAck:{[id;r]
+    if[(0=count .rdb.q.idbWait) or not id~.rdb.q.idbWait`id; :()];
+    w:.rdb.q.idbWait; .rdb.q.idbWait:();
+    $[r~`ok;
+        if[w`late; .log.info[("The IDB has now loaded the int-partitions of %s up to index %d"; string w`date; w`idx)]];
+        .log.warn[("The IDB answered %s to the load of %s up to index %d: the idb tier is behind until its next load"; .Q.s1 r; string w`date; w`idx)]];
+ };
+
+// @desc From the timer. A load the IDB has not confirmed within .rdb.q.idbAckMs is reported
+// once (the connection is kept: a hung IDB processes the message when it resumes). An IDB that
+// missed a message (it could not be reached, or the connection closed under a load) is told the
+// day and the load again, once per .rdb.q.idbRetryMs. Both bounds hold to within
+// .rdb.q.idbPaceMs: the timer runs at that period while either is pending (.rdb.q.i.pace).
+.rdb.q.idbTick:{[] .rdb.q.i.idbWork[]; .rdb.q.i.pace[];};
+.rdb.q.i.idbWork:{[]
+    now:.rdb.q.now[];
+    if[count w:.rdb.q.idbWait;
+        if[(not w`late) and now>=w`deadline;
+            .rdb.q.idbWait[`late]:1b; .rdb.q.idbLate+:1;
+            .log.warn[("The IDB has not confirmed the load of %s up to index %d within %d ms (hung, or busy): this RDB serves on; the rows below that index it does not have yet are on no tier until it answers"; string w`date; w`idx; .rdb.q.idbAckMs)]]];
+    if[(not .rdb.q.idbStale) or null .rdb.tpDate; :()];
+    if[(not null .rdb.q.idbTried) and now<.rdb.q.idbTried+1000000*.rdb.q.idbRetryMs; :()];
+    .rdb.q.idbTried:now;
+    r:@[{.rdb.q.idbSend x; 1b}; (`.idb.setDate; .rdb.tpDate); {[e] e}];
+    if[not r~1b; :()];
+    .rdb.q.idbStale:0b;
+    if[not .rdb.q.desync; .rdb.q.loadIdb[.rdb.tpDate; .rdb.q.shed]];
+    .log.info[("The IDB was told the day (%s) and what is flushed (index %d) again"; string .rdb.tpDate; .rdb.q.shed)];
+ };
+.timer.funcs[`rdbIdb]:.rdb.q.idbTick;
+// The IDB's connection closing: a load it had not confirmed is asked again when it is back.
+.hooks.pc[`rdbIdb]:{[h]
+    if[not h~.rdb.q.idbH; :()];
+    .rdb.q.idbH:0Ni;
+    if[count .rdb.q.idbWait; .rdb.q.idbWait:(); .rdb.q.i.idbMissed[]];
  };
 
 // After every connect + replay: release the held days the WDB has closed meanwhile, tell the
-// IDB the day, and make sure it serves what this RDB did not take into memory.
+// IDB the day, and make sure it serves what this RDB did not take into memory. Neither is
+// waited for.
 .rdb.hooks.afterReplay[`query]:{[]
     closed:`date$(),.rdb.q.info[]`closed;
     .rdb.eodConfirmed each asc key[.rdb.held] inter closed;
+    .rdb.q.idbWait:();
     .rdb.q.tellIdb .rdb.tpDate;
     .rdb.q.loadIdb[.rdb.tpDate; .rdb.q.shed];
  };
@@ -313,7 +449,8 @@ if[not `holdCore in key `.rdb.q; .rdb.q.holdCore:.rdb.eodHold];
 // older date (a hold saved or released by hand) leaves the current day's cuts alone.
 .rdb.hooks.eod[`query]:{[x]
     if[.rdb.tpDate=x+1;
-        .rdb.q.cuts:(`long$())!(); .rdb.q.shed:0; .rdb.q.desync:0b];
+        .rdb.q.cuts:(`long$())!(); .rdb.q.shed:0; .rdb.q.desync:0b;
+        .rdb.q.idbWait:()];                       / a load of the closed day is not waited for any more
     .rdb.q.tellIdb .rdb.tpDate;
  };
 
@@ -325,6 +462,8 @@ if[not `holdCore in key `.rdb.q; .rdb.q.holdCore:.rdb.eodHold];
         .metrics.g[`rdb_cut_pending;         "Cuts recorded and not yet confirmed by the WDB.";count .rdb.q.cuts];
         .metrics.g[`rdb_shed_index;          "Message index below which this RDB holds nothing of the current day.";.rdb.q.shed];
         .metrics.c[`rdb_unknown_cuts_total;  "Sheds for a cut this RDB never recorded, above its shed point.";.rdb.q.unknown];
+        .metrics.c[`rdb_idb_load_late_total; "Loads this RDB asked of the IDB that were not confirmed in time.";.rdb.q.idbLate];
+        .metrics.g[`rdb_idb_stale;           "1 while the IDB missed a message from this RDB and is to be told again.";.rdb.q.idbStale];
         .metrics.g[`rdb_cut_desync;          "1 if the flush point was beyond the tickerplant log at the last replay (nothing is shed).";.rdb.q.desync]
     )
  };

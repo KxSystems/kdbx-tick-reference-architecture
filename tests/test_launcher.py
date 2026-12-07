@@ -1,6 +1,6 @@
 """Launcher contract: core/scripts/lib/launch.sh and the lifecycle scripts, without starting q.
 
-Covers the fixes of reports/2026-11-04-fix-launcher.md:
+Covers these launcher rules (the labels name the tests):
   * B5   a fresh start sizes itself from -m (or the default), never from the previous run's
          .topology; the record is read only by the scripts that act on a running stack
   * B7   -c deploy and -c _template (any _*) are refused with a clear message
@@ -14,12 +14,13 @@ Covers the fixes of reports/2026-11-04-fix-launcher.md:
 
 Runs under /bin/bash (3.2 on macOS) when it exists, else bash. The library is exercised in a
 throwaway RA_HOME tree (a symlink to the real core, copies of the sample env, throwaway
-component manifests); processes are faked with pgrep/ps/q shims on PATH as tests/test_lifecycle.py
-does, so no q is ever started and no real process is ever killed.
+component manifests); processes are faked with pgrep/ps/q shims on PATH,
+so no q is ever started and no real process is ever killed.
 """
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -574,6 +575,265 @@ class WritedownStartOrderWithoutALog(unittest.TestCase):
     def test_the_idb_is_given_the_tickerplant_port(self):
         r = self.hooks('comp_intraday_writedown_start_one IDB')
         self.assertIn('-tpPort 1', [ln for ln in r.stdout.splitlines() if ln.startswith('LAUNCH IDB')][0])
+
+
+class FeedStartsAfterTheRdbSubscribesWithoutALog(unittest.TestCase):
+    """REALTIME_PERSIST=0: there is no TP log to replay, so a message published before the RDB has
+    subscribed never reaches it. Live finding (Linux, 2026-12-03, 3 of 3): startup.sh launched the
+    FH and the RTE right after forking the RDB, the RDB subscribed about a second later, the rows
+    published in between were never on the rdb tier and the gateway's rdb+idb count grew at the
+    first flush. startup.sh now waits for the RDB's registration on the TP (ra_wait_subscribed,
+    lib/wait-sub.q) before it starts a publisher.
+
+    startup.sh is run to the end against shims: `q` records every launch with whether the "RDB"
+    had subscribed by then (a marker file it writes after RDB_SUB_AFTER seconds) and stands in for
+    the probe, which polls for that marker as the real one polls the TP's registry; pgrep/ps show
+    the stack as up once something was launched, so the verification passes."""
+
+    NAMES = ('TP', 'RDB', 'HDB', 'FH', 'RTE', 'GW')
+    SRC = {'TP': 'tick', 'RDB': 'rdb', 'HDB': 'hdb', 'FH': 'fh', 'RTE': 'rte', 'GW': 'gw'}
+    PORT = {'TP': 'TICK_PORT', 'RDB': 'RDB_PORT', 'HDB': 'HDB_PORT', 'FH': 'FH_PORT', 'RTE': 'RTE_PORT', 'GW': 'GW_PORT'}
+    FAKE_Q = textwrap.dedent(r"""        #!/bin/sh
+        S="$FAKE_STATE"
+        sub() { if [ -f "$S/rdb.subscribed" ]; then echo 1; else echo 0; fi; }
+        name=""; timeout=30; prev=""
+        for a in "$@"; do
+          case "$prev" in -procName|-name) name=$a ;; -timeout) timeout=$a ;; esac
+          prev=$a
+        done
+        case "$*" in
+          *wait-sub.q*)                      # the probe: poll for the registration, as wait-sub.q does on the TP
+            echo "PROBE $name" >> "$S/q.log"
+            i=0
+            while [ "$i" -lt "$((timeout*10))" ]; do
+              [ -f "$S/rdb.subscribed" ] && exit 0
+              sleep 0.1; i=$((i+1))
+            done
+            exit 1 ;;
+        esac
+        echo "LAUNCH $name rdb_subscribed=$(sub)" >> "$S/q.log"
+        : > "$S/up"
+        if [ "$name" = RDB ]; then
+          echo $$ >> "$FAKE_PIDS"          # it outlives startup.sh: the test stops it (tearDown)
+          if [ -n "${RDB_SUB_AFTER:-}" ]; then sleep "$RDB_SUB_AFTER"; : > "$S/rdb.subscribed"; fi
+          sleep "${RDB_LIVES:-4}"
+        fi
+        exit 0
+        """)
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='launcher-feed-order-')).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.state = self.tmp / 'state'
+        self.state.mkdir()
+        self.pids = self.tmp / 'rdb.pids'           # outside state/: a test empties that between starts
+        self.addCleanup(self.stop_shims)            # LIFO: runs before the rmtree above
+        self.log = self.state / 'q.log'
+        b = self.tmp / 'bin'
+        b.mkdir()
+        (b / 'q').write_text(self.FAKE_Q)
+        pids = {n: 91001 + i for i, n in enumerate(self.NAMES)}
+        (b / 'pgrep').write_text('#!/bin/sh\n[ -f "$FAKE_STATE/up" ] || exit 1\n'
+                                 + ''.join(f'echo {pid}\n' for pid in pids.values()) + 'exit 0\n')
+        cases = ''.join(f'  {pids[n]}) echo "q {ROOT}/core/src/{self.SRC[n]}.q -p {PORTS[self.PORT[n]]} -procName {n}" ;;\n'
+                        for n in self.NAMES)
+        (b / 'ps').write_text('#!/bin/sh\nfmt=""; pid=""\nwhile [ $# -gt 0 ]; do\n'
+                              '  case "$1" in -o) fmt=$2; shift 2 ;; -p) pid=$2; shift 2 ;; *) shift ;; esac\ndone\n'
+                              'case "$fmt" in comm=) echo q; exit 0 ;; esac\ncase "$pid" in\n' + cases + '  *) exit 1 ;;\nesac\n')
+        for n in ('q', 'pgrep', 'ps'):
+            (b / n).chmod(0o755)
+        self.bin = b
+
+    def shim_alive(self, pid):
+        """Is `pid` still one of this test's stand-in q processes? Judged by its command line (the
+        shim under this test's own temp directory), so a pid the system has reused is never touched."""
+        cmd = self.command_of(pid)
+        if cmd is None:                               # no /proc and no ps: existence is all there is
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return False
+            except PermissionError:
+                pass
+            return True
+        return str(self.bin / 'q') in cmd
+
+    @staticmethod
+    def command_of(pid):
+        """The command line of `pid`, '' when there is no such process (or only a zombie of it),
+        None when this host offers no way to read it. Read from /proc where the system has one, so
+        the class needs no procps (the CI image python:3.12-slim has no `ps`), else from the real ps."""
+        if os.path.exists('/proc/self/cmdline'):
+            try:
+                return Path(f'/proc/{pid}/cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace')
+            except OSError:
+                return ''
+        ps = shutil.which('ps')
+        if ps is None:
+            return None
+        return subprocess.run([ps, '-p', str(pid), '-o', 'command='], capture_output=True, text=True).stdout
+
+    def stop_shims(self):
+        """The stand-in RDB sleeps on after startup.sh has returned (RDB_SUB_AFTER + RDB_LIVES, 4 s by
+        default), under the REAL command line of this checkout's RDB on the test port:
+        `/bin/sh <tmp>/bin/q <ROOT>/core/src/rdb.q -p 31111 ... -procName RDB`. Left alone it was found
+        by the real shutdown.sh / monitor.sh of whichever test ran next (OtherScripts: "Killing
+        processes: RDB [pid]" where "(none running)" was expected; 2 of 2 on Linux, 2026-12-03). Each
+        test stops the ones it started, by the pids they recorded, and waits until they are gone."""
+        pids = [int(p) for p in (self.pids.read_text().split() if self.pids.exists() else []) if p.isdigit()]
+        # A pid is signalled only when its command line shows it is this test's shim. On a host
+        # with neither /proc nor ps nothing is signalled: the shims exit by themselves within
+        # RDB_SUB_AFTER + RDB_LIVES seconds, and the wait below covers that.
+        sure = self.command_of(os.getpid()) is not None
+        for pid in pids:
+            if sure and self.shim_alive(pid):
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+        deadline = time.time() + 10
+        left = pids
+        while left and time.time() < deadline:
+            left = [p for p in left if self.shim_alive(p)]
+            if left:
+                time.sleep(0.05)
+        for pid in left:                              # a shim that ignored TERM
+            if sure and self.shim_alive(pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        self.assertEqual([p for p in pids if self.shim_alive(p)], [], 'a stand-in RDB of this test is still running')
+
+    def start(self, persist=None, **env):
+        over = {} if persist is None else {'REALTIME_PERSIST': persist}
+        envfile = write_env(self.tmp, **over)
+        e = clean_env(PATH=f'{self.bin}:{os.environ["PATH"]}', FAKE_STATE=str(self.state), FAKE_PIDS=str(self.pids), **env)
+        t0 = time.time()
+        r = sh([ROOT / 'core/scripts/startup.sh', '-e', envfile], env=e)
+        return r, time.time() - t0, (self.log.read_text().splitlines() if self.log.exists() else [])
+
+    def test_without_a_log_the_feed_and_the_rte_start_only_after_the_rdb_subscribed(self):
+        r, _, log = self.start(persist='0', RDB_SUB_AFTER='0.7')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # the launches are forked, so the shims log in any order; what each one saw is what counts
+        self.assertEqual(sorted(log), sorted(['LAUNCH TP rdb_subscribed=0', 'LAUNCH RDB rdb_subscribed=0', 'LAUNCH HDB rdb_subscribed=0',
+                                              'PROBE RDB',
+                                              # the old order launched these while the RDB was still starting: rdb_subscribed=0
+                                              'LAUNCH FH rdb_subscribed=1', 'LAUNCH RTE rdb_subscribed=1', 'LAUNCH GW rdb_subscribed=1']), log)
+        self.assertLess(log.index('PROBE RDB'), min(log.index('LAUNCH FH rdb_subscribed=1'), log.index('LAUNCH RTE rdb_subscribed=1')))
+        out = r.stdout.splitlines()
+        started = [ln.split()[1] for ln in out if ln.startswith('  Started ')]
+        self.assertEqual(started, list(self.NAMES), 'the launch order itself is unchanged')
+        sub = out.index('  RDB is subscribed to the TP')
+        self.assertTrue(max(i for i, ln in enumerate(out) if ln.startswith('  Started HDB')) < sub
+                        < min(i for i, ln in enumerate(out) if ln.startswith('  Started FH')), r.stdout)
+        self.assertIn('Stack started', r.stdout)
+
+    def test_with_a_log_nothing_is_waited_for_and_the_order_is_unchanged(self):
+        for persist in (None, '1'):
+            with self.subTest(REALTIME_PERSIST=persist):
+                for f in self.state.iterdir():
+                    f.unlink()
+                r, _, log = self.start(persist=persist, RDB_LIVES='0')      # an RDB that never subscribes
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(sorted(log), sorted(f'LAUNCH {n} rdb_subscribed=0' for n in self.NAMES), log)   # no probe
+                self.assertEqual([ln.split()[1] for ln in r.stdout.splitlines() if ln.startswith('  Started ')], list(self.NAMES))
+                self.assertNotIn('subscribe', r.stdout + r.stderr)
+
+    def test_an_rdb_that_dies_before_subscribing_does_not_hold_the_start_up(self):
+        r, took, log = self.start(persist='0', RDB_LIVES='0.3', RDB_START_WAIT_S='60')
+        self.assertIn('RDB exited before it subscribed to the TP', r.stderr)
+        self.assertIn('LAUNCH FH rdb_subscribed=0', log)          # the start carries on, as it did before
+        self.assertLess(took, 30, 'the death of the RDB ends the wait, not the 60 s limit')
+
+    def test_an_rdb_that_never_subscribes_is_waited_for_no_longer_than_the_limit(self):
+        r, took, log = self.start(persist='0', RDB_START_WAIT_S='1')
+        self.assertIn('RDB did not subscribe to the TP within 1s', r.stderr)
+        self.assertIn('LAUNCH FH rdb_subscribed=0', log)
+        self.assertIn('PROBE RDB', log)
+        self.assertLess(took, 30)
+
+    def test_the_wait_sits_between_the_rdb_and_the_publishers_in_startup_sh(self):
+        lines = [ln.strip() for ln in (ROOT / 'core/scripts/startup.sh').read_text().splitlines()]
+        wait = [i for i, ln in enumerate(lines) if ln.startswith('if [ "${REALTIME_PERSIST:-1}" = "0" ]; then ra_wait_subscribed RDB ')]
+        self.assertEqual(len(wait), 1, 'one wait for the RDB, only when there is no TP log')
+        rdb, fh, rte = (lines.index(x) for x in ('core_launch RDB', 'core_launch FH', 'core_launch RTE'))
+        self.assertTrue(rdb < wait[0] < fh < rte, (rdb, wait, fh, rte))
+
+
+@unittest.skipUnless(shutil.which('q'), 'q is not on PATH')
+class WaitSubProbe(unittest.TestCase):
+    """core/scripts/lib/wait-sub.q against a real q process standing in for the tickerplant: only
+    a LIVE registry row under the asked process name counts (not the row a dead instance left, not
+    another RDB's), and the probe returns as soon as the row appears."""
+
+    PROBE = ROOT / 'core/scripts/lib/wait-sub.q'
+    # the registry as core/src/u.q defines it: a dead RDB row and a live RDB_0 row from the start;
+    # the live RDB row is added when the file GO appears
+    STUB = textwrap.dedent('''\
+        .u.RDB_CONNECTIONS:([handle:`int$()];procName:`$();alive:`boolean$();leader:`boolean$();role:`$();priority:`long$();ready:`boolean$());
+        `.u.RDB_CONNECTIONS upsert (5i;`RDB;0b;0b;`query;0Nj;0b);
+        `.u.RDB_CONNECTIONS upsert (6i;`RDB_0;1b;0b;`follower;100;0b);
+        .z.ts:{if[not ()~key `$":GO"; `.u.RDB_CONNECTIONS upsert (7i;`RDB;1b;0b;`query;0Nj;0b); system"t 0"]};
+        system"t 50";
+        ''')
+
+    @staticmethod
+    def free_port():
+        with socket.socket() as s:
+            s.bind(('127.0.0.1', 0))
+            return s.getsockname()[1]
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='launcher-wait-sub-')).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.port = self.free_port()
+        stub = self.tmp / 'tp-stub.q'
+        stub.write_text(self.STUB.replace('GO', str(self.tmp / 'go')))
+        self.env = clean_env()
+        self.env.pop('TLS_MODE', None)
+        self.tp = subprocess.Popen(['q', str(stub), '-p', str(self.port)], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env)
+        self.addCleanup(self.tp.wait)
+        self.addCleanup(self.tp.kill)
+        for _ in range(100):
+            with socket.socket() as c:
+                if c.connect_ex(('127.0.0.1', self.port)) == 0:
+                    break
+            time.sleep(0.1)
+        else:
+            self.fail('the stub tickerplant did not start')
+
+    def probe(self, name, timeout, port=None):
+        return subprocess.Popen(['q', str(self.PROBE), '-port', str(port or self.port), '-name', name, '-timeout', str(timeout)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env)
+
+    def test_only_a_live_row_of_that_name_counts_and_the_probe_returns_when_it_appears(self):
+        p = self.probe('RDB', 0.5)
+        out, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 1, out + err)            # the dead RDB row and the live RDB_0 row do not count
+        self.assertIn('no live registration for RDB', err)
+        p = self.probe('RDB_0', 5)
+        out, err = p.communicate(timeout=60)
+        self.assertEqual((p.returncode, out.strip()), (0, 'READY'), err)
+        t0 = time.time()
+        p = self.probe('RDB', 30)
+        time.sleep(0.5)
+        self.assertIsNone(p.poll(), 'the probe must still be waiting: the RDB has not registered')
+        (self.tmp / 'go').write_text('')
+        out, err = p.communicate(timeout=60)
+        self.assertEqual((p.returncode, out.strip()), (0, 'READY'), err)
+        self.assertLess(time.time() - t0, 20, 'returns when the row appears, not at the limit')
+
+    def test_an_unreachable_tickerplant_is_a_timeout_and_bad_usage_is_refused(self):
+        p = self.probe('RDB', 0.3, port=self.free_port())
+        out, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 1, out + err)
+        r = subprocess.run(['q', str(self.PROBE), '-port', str(self.port)], stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, env=self.env)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('usage', r.stderr)
 
 
 class RotateLogsClosureGuard(unittest.TestCase):

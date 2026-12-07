@@ -1,6 +1,6 @@
 // REST endpoints for the weather table.
 //   /weather/rdb   - query realtime weather
-//   /weather/idb   - query intraday-flushed weather (tick-x/ only)
+//   /weather/idb   - query intraday-flushed weather (needs the intraday-writedown component)
 //   /weather/hdb   - query historical weather
 //   /weather/meta  - return meta (schema) for weather
 //
@@ -21,7 +21,7 @@ weatherRdbREST:{weatherRdbQuery . value x[`arg]};
 
 // ── IDB query ───────────────────────────────────────────────────────────
 // Same shape as the RDB query — no `date` filter since IDB only holds today's
-// flushed int-partitions. Returns an error dict on tick/ (no `idb` tier).
+// flushed int-partitions. Returns an error dict on the core alone (no `idb` tier).
 
 weatherIdbQuery:{[t1;t2;s]
     w:enlist (within;`time;(.restgw.require[`t1;-16h;t1];.restgw.require[`t2;-16h;t2]));

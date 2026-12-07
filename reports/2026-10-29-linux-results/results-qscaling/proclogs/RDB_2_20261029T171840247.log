@@ -1,6 +1,0 @@
-2026.10.29D17:18:40.252301277 info PID[26682] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
-2026.10.29D17:18:40.252786778 info PID[26682] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
-2026.10.29D17:18:40.252832170 info PID[26682] HOST[ip-10-216-208-153] Initializing RDB
-2026.10.29D17:18:40.252879191 info PID[26682] HOST[ip-10-216-208-153] RDB role [follower]
-2026.10.29D17:18:40.254722184 info PID[26682] HOST[ip-10-216-208-153] Connected to TP at port [45671]
-2026.10.29D17:18:40.255429851 info PID[26682] HOST[ip-10-216-208-153] RDB successfully initialized on port [44171] HDB location [/home/nsansone/tick-ref-test/tmp/core-e2e-5bi4dl9f/hdb]

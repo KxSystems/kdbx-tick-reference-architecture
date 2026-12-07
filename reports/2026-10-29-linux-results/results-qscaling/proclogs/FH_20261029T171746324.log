@@ -1,9 +1,0 @@
-2026.10.29D17:17:46.334173144 info PID[25328] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
-2026.10.29D17:17:46.334975923 info PID[25328] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
-2026.10.29D17:17:46.335051214 info PID[25328] HOST[ip-10-216-208-153] Initializing FH
-2026.10.29D17:17:46.335398543 info PID[25328] HOST[ip-10-216-208-153] Connected to TP at port [45671]
-2026.10.29D17:17:46.335605488 info PID[25328] HOST[ip-10-216-208-153] Loading FH publishers from [/home/nsansone/tick-ref-test/samples/data/fh-analytics]: ,`publish-synthetic.q
-2026.10.29D17:17:46.335885504 info PID[25328] HOST[ip-10-216-208-153] Publishers: `energySynthetic`weatherSynthetic
-2026.10.29D17:17:46.336120860 info PID[25328] HOST[ip-10-216-208-153] Timer interval set to every [1000] ms
-2026.10.29D17:17:46.338036775 info PID[25328] HOST[ip-10-216-208-153] Successfully initialized FH
-2026.10.29D17:18:52.767342710 warn PID[25328] HOST[ip-10-216-208-153] Lost connection to TP

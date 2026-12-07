@@ -22,7 +22,7 @@ LOGS:(); .log.warn:{[x] LOGS,:enlist x};
 .ut.match["Unknown target (a worker's answer for a target with no executor) -> BAD_REQUEST"; {.restgw.tag "Unknown target: searchVecGpu"}; "BAD_REQUEST: Unknown target: searchVecGpu"];
 .ut.match["anything else -> QUERY"; {.restgw.tag "type"}; "QUERY: type"];
 .ut.match["a symbol reason is stringified"; {.restgw.tag `nyi}; "QUERY: nyi"];
-// R3 (reports/2026-10-30-contract-unit.md) fixed: a one-char reason is a char atom; it is now
+// R3 fixed: a one-char reason is a char atom; it is now
 // made a string before `like` sees it
 .ut.match["(R3 fixed) a char-atom reason is tagged QUERY, not a 'type"; {.restgw.tag "x"}; "QUERY: x"];
 .ut.match["a non-text reason is rendered with .Q.s1"; {.restgw.tag `error`msg!("HDB query failed";"length")}; "QUERY: `error`msg!(\"HDB query failed\";\"length\")"];

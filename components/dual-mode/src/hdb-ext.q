@@ -30,7 +30,7 @@ VECTOR_WRITER:BUILD_INDEX and (`vectorWriter in key CLI_ARGS) and 1=first "J"$CL
 // ── Index rebuild policy (pure; components/dual-mode/tests/unit/index-rebuild-test.q) ───────
 // A persisted index is only ever replaced by a rebuild over a live row set that could be READ,
 // and a non-empty persisted index is never replaced by an empty one unless the vectors role is
-// verifiably empty. The failure this closes (B2, reports/2026-11-04-deployment-combos.md): a
+// verifiably empty. The failure this closes (B2): a
 // date partition lacking the vectors table (B1) made the live count error or read 0 off the
 // in-memory schema stub, and the "stale, rebuilding" path persisted an EMPTY index over the
 // good one. Now that HDB keeps serving the persisted copy, flagged degraded, until the

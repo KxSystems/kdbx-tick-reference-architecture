@@ -5,7 +5,8 @@ with an underscore, excluding deploy):
   * component.q exists and declares every manifest field as a single-line symbol list
   * requires names existing components and the dependency graph is acyclic
   * every variable exported by component.env is declared in .comp.env
-  * no file under the component references tick/, tick-x/ or dual-mode/ load paths
+  * no file under the component loads from a tree outside core/ and components/ (the retired
+    root-level tick/, tick-x/ and dual-mode/ layouts are the forbidden load paths)
   * README.md exists, starts with a `# ` title, has the required sections, and is picked up
     by the generated docs nav (scripts/mkdocs_hooks.py; mkdocs.yml is never edited by hand)
   * scripts/hooks.sh, if present, parses (bash -n) and defines only comp_<name>_* functions
@@ -177,7 +178,7 @@ class ComponentContract(unittest.TestCase):
                     continue
                 with self.subTest(file=str(f.relative_to(ROOT))):
                     self.assertIsNone(FORBIDDEN_PATHS.search(f.read_text(errors='replace')),
-                                      'references a tick/, tick-x/ or dual-mode/ load path')
+                                      'references a root-level tick/, tick-x/ or dual-mode/ load path (use core/ or components/)')
 
     def test_readme_sections(self):
         for comp in components():

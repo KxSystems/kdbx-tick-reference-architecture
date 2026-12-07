@@ -163,7 +163,7 @@ R:.rag.search["docs"; 0 1 0e; 2; ()];
 .ut.match["a result that is not a table"; {SEARCH::`success`result`error!(0b; (); "no index"); .rag.search["docs"; 0 1 0e; 2; ()]}; .rag.emptyHit];
 .ut.match["no hits"; {SEARCH::`success`result`error!(1b; ([] vectorID:(); date:`date$(); distance:`real$()); ""); .rag.search["docs"; 0 1 0e; 2; ()]}; .rag.emptyHit];
 SEARCH:`success`result`error!(1b; ([] vectorID:("c2";"c1"); date:2#dt; distance:0.9 0.5e); "");
-// D4 / D5 (fixed, reports/2026-11-17-coverage-defects-fix.md): a content join that fails — the
+// D4 / D5 (fixed): a content join that fails — the
 // call signals, or the GW returns its `error`msg!(text;detail) dict — keeps EVERY hit, with empty
 // text and empty provenance (D4: the hits used to be filtered against the empty join and all
 // dropped), and the one warning carries the GW's `error text, not its usually empty `msg (D5)

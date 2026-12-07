@@ -1,6 +1,0 @@
-2026.10.28D20:18:19.048064849 info PID[85605] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
-2026.10.28D20:18:19.048534857 info PID[85605] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
-2026.10.28D20:18:19.048782832 info PID[85605] HOST[ip-10-216-208-153] Initialising batch loader
-2026.10.28D20:18:19.049044197 info PID[85605] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
-2026.10.28D20:18:19.049177939 error PID[85605] HOST[ip-10-216-208-153] Table 'nosuch' not found in schemas. Available: energy, energyRaw, weather, weatherHeatIndex
-2026.10.28D20:18:19.049229100 info PID[85605] HOST[ip-10-216-208-153] BATCH process ended with exit code: 1i

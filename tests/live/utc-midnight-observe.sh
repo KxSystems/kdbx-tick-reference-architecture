@@ -28,11 +28,16 @@
 #   tests/live/utc-midnight-observe.sh --start 18:50 --end 19:10
 #   tests/live/utc-midnight-observe.sh --window 7      # dry run now: 7 min (>= 7), synthetic event at
 #                                                      # the midpoint (proves the script only)
+#   tests/live/utc-midnight-observe.sh --plan          # print the schedule it would use and exit
+#                                                      # (no stack); UTCM_NOW=<epoch> pretends it is then
 #   options: --port-base N (default 42100; uses N..N+9)  --flush-min M (default 1)
-#            --work DIR (default /private/tmp/utc-midnight-<stamp>)  --keep (leave stack up)
+#            --plan (print the schedule and exit)  --work DIR (default /private/tmp/utc-midnight-<stamp>)  --keep (leave stack up)
 # Run from the repository root (or anywhere: the root is found from this file). Needs q on PATH.
 # The event is the local time of the next UTC midnight (computed from the real clock) unless
-# --window is given. Waits (sleeps) until --start when that is in the future.
+# --window is given. Waits (sleeps) until --start when that is in the future. When the default
+# window of today has already passed or ends before the next UTC midnight (say it is 20:00 local),
+# the window moves to the day of that next UTC midnight, so the script can be started at any
+# time of day and observes the next event.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 ROOT=$(cd "$HERE/../.." && pwd -P)
@@ -40,7 +45,7 @@ if [ -z "${UTCM_CAFF:-}" ] && command -v caffeinate >/dev/null 2>&1; then
   UTCM_CAFF=1 exec caffeinate -i -s "$0" "$@"
 fi
 
-START=18:50; END=19:10; WINDOW=""; PB=42100; FLUSH=1; WORK=""; KEEP=0
+START=18:50; END=19:10; WINDOW=""; PB=42100; FLUSH=1; WORK=""; KEEP=0; PLAN=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --start) START=$2; shift 2;;
@@ -50,6 +55,7 @@ while [ $# -gt 0 ]; do
     --flush-min) FLUSH=$2; shift 2;;
     --work) WORK=$2; shift 2;;
     --keep) KEEP=1; shift;;
+    --plan) PLAN=1; shift;;
     *) echo "unknown option $1"; exit 2;;
   esac
 done
@@ -57,26 +63,33 @@ WORK=${WORK:-/private/tmp/utc-midnight-$(date +%Y%m%dT%H%M%S)}
 mkdir -p "$WORK/ev" || exit 2
 log() { echo "[$(date '+%H:%M:%S %Z')] $*" | tee -a "$WORK/ev/run.log"; }
 
-epoch_of() { date -j -f '%Y-%m-%d %H:%M:%S' "$(date +%Y-%m-%d) $1:00" +%s 2>/dev/null || date -d "$(date +%F) $1" +%s; }
-NOW=$(date +%s)
+NOW=${UTCM_NOW:-$(date +%s)}
+fmt() { date -r "$1" "$2" 2>/dev/null || date -d "@$1" "$2"; }       # BSD date -r / GNU date -d @
+epoch_of() {   # local HH:MM on the day of $NOW + $2 days
+  local day; day=$(fmt "$NOW" +%Y-%m-%d)
+  date -j -f '%Y-%m-%d %H:%M:%S' "$day $1:00" +%s 2>/dev/null || date -d "$day $1" +%s
+}
 if [ -n "$WINDOW" ]; then
   MODE=dry; T_START=$NOW; T_END=$((NOW + WINDOW*60)); T_EVENT=$((NOW + WINDOW*30))
 else
   MODE=real; T_START=$(epoch_of "$START"); T_END=$(epoch_of "$END")
   T_EVENT=$(( (NOW/86400 + 1) * 86400 ))                     # next UTC midnight
+  # the window is today's unless the event is not inside it: then it is the event's local day
+  while [ "$T_END" -le "$T_EVENT" ]; do T_START=$((T_START + 86400)); T_END=$((T_END + 86400)); done
   [ "$T_START" -lt "$NOW" ] && T_START=$NOW
   if [ "$T_EVENT" -le "$T_START" ] || [ "$T_EVENT" -ge "$T_END" ]; then
-    log "FAIL next UTC midnight ($(date -r $T_EVENT '+%H:%M:%S %Z')) is not inside --start..--end"; exit 1
+    log "FAIL next UTC midnight ($(fmt $T_EVENT '+%H:%M:%S %Z')) is not inside --start..--end"; exit 1
   fi
   if [ $((T_EVENT - T_START)) -lt $((2*FLUSH*60 + 60)) ] || [ $((T_END - T_EVENT)) -lt $((3*FLUSH*60)) ]; then
     log "FAIL window too tight around the event for FLUSH_INTV_MIN=$FLUSH"; exit 1
   fi
 fi
-if [ "$(date -r $T_START +%F)" != "$(date -r $T_END +%F)" ]; then
+if [ "$(fmt $T_START +%F)" != "$(fmt $T_END +%F)" ]; then
   log "FAIL the window crosses LOCAL midnight; this script observes UTC midnight only"; exit 1
 fi
-EVENT_TOD=$(date -r $T_EVENT +%H:%M:%S)
-log "mode=$MODE TZ=${TZ:-(system $(date +%Z))} start=$(date -r $T_START +%T) event=$EVENT_TOD end=$(date -r $T_END +%T) work=$WORK ports=$PB..$((PB+9)) flush=${FLUSH}min"
+EVENT_TOD=$(fmt $T_EVENT +%H:%M:%S)
+log "mode=$MODE TZ=${TZ:-(system $(date +%Z))} start=$(fmt $T_START +%T) event=$EVENT_TOD end=$(fmt $T_END +%T) work=$WORK ports=$PB..$((PB+9)) flush=${FLUSH}min"
+[ "$PLAN" = 1 ] && { echo "PLAN mode=$MODE start=$(fmt $T_START +%F\ %T) event=$(fmt $T_EVENT +%F\ %T) end=$(fmt $T_END +%F\ %T)"; exit 0; }
 for p in $(seq $PB $((PB+9))); do
   if nc -z 127.0.0.1 $p 2>/dev/null; then log "FAIL port $p already in use"; exit 1; fi
 done
@@ -215,7 +228,7 @@ export D0=$(date +%Y.%m.%d) UTC0=$(date -u +%Y.%m.%d)
 q "$WORK/obs.q" -p $((PB+9)) > "$WORK/ev/obs.out" 2>&1 < /dev/null &
 OBS=$!
 echo $OBS > "$WORK/obs.pid"
-log "observer pid $OBS; publishing until $(date -r $T_END +%T)"
+log "observer pid $OBS; publishing until $(fmt $T_END +%T)"
 while [ "$(date +%s)" -lt "$T_END" ]; do sleep 15; done
 log "pausing the feed"
 printf 'h:hopen %s; h"system \\"t 0\\""; -1 "FH timer ",string h"system \\"t\\""; exit 0\n' "$FH_PORT" > "$WORK/pause.q"

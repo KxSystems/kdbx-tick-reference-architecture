@@ -1,6 +1,0 @@
-2026.10.28D20:18:19.108732128 info PID[85633] HOST[ip-10-216-208-153] Loading deployment catalog [/home/nsansone/tick-ref-test/config/catalog.q]
-2026.10.28D20:18:19.109224057 info PID[85633] HOST[ip-10-216-208-153] Deployment catalog valid: 4 table(s), tiers rdb hdb, 3 streaming, 3 partitioned, 1 staging
-2026.10.28D20:18:19.109441031 info PID[85633] HOST[ip-10-216-208-153] Initialising batch loader
-2026.10.28D20:18:19.109687736 info PID[85633] HOST[ip-10-216-208-153] Loading Schema from [/home/nsansone/tick-ref-test/samples/schemas]: ,`sample-schemas.q
-2026.10.28D20:18:19.109885119 error PID[85633] HOST[ip-10-216-208-153] Table 'energyRaw' is not a partitioned table in the catalog; the loader only writes date partitions
-2026.10.28D20:18:19.109941220 info PID[85633] HOST[ip-10-216-208-153] BATCH process ended with exit code: 1i

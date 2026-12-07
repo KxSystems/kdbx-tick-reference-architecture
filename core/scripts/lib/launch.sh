@@ -19,6 +19,9 @@
 #   ra_add_ext PROC FILE          append an extension file to RA_EXT_<PROC>
 #   core_args NAME / core_launch NAME / launch_q NAME q-args...
 #   ra_port_of NAME, ra_proc_pids NAME, ra_kill NAME, ra_wait_port PORT [secs]
+#   ra_wait_subscribed NAME [secs] [pid]   wait until the RDB named NAME is registered and
+#                                 subscribed on the TP (lib/wait-sub.q); RA_LAUNCHED_PID is the
+#                                 pid of the last launch_q, to pass as pid
 #   ra_port_in_use PORT           something already listens on PORT
 #   ra_expected_processes         core names + every component's processes
 #   ra_alive_processes NAMES...   the subset of NAMES that is running (this user, checkout, port)
@@ -40,6 +43,8 @@
 #   comp_<n>_post_tp             startup.sh only, right after the TP and before every other core
 #                                process: a subscriber that must be registered before any publisher
 #                                starts (the WDB when there is no TP log)
+#                                A component whose own RDB must be on the TP before the feed starts
+#                                launches it here and calls ra_wait_subscribed (see below)
 #   comp_<n>_core_args PROC      echo extra q args for a core process
 #   comp_<n>_core_env PROC       echo VAR=value words placed in front of that process's q only
 #                                (values must not contain whitespace: the list is word-split)
@@ -122,7 +127,7 @@ ra_ensure_dirs() {
 # file through a temp name every process shares (`sym$`, then rename), so two first writers of a
 # fresh HDB can wipe each other's symbols and leave columns decoding to the wrong values. Once
 # the file exists q extends it under a whole-file lock and concurrent writers are safe
-# (reports/2026-11-30-sym-file-locking*.md). This runs per process and per container, never
+# (tests/unit/sym-init-test.q, tests/test_sym_init.py). This runs per process and per container, never
 # "once before any writer", so it has to be idempotent and safe against itself:
 #   * the content is the 8-byte empty symbol list (ff 01 0b 00 00 00 00 00). A zero-byte file
 #     makes every .Q.en and every `\l` of the HDB fail with 'parse;
@@ -404,6 +409,7 @@ launch_q() {
   # Per-process environment (comp_<n>_core_env): applied to this q only, never exported here
   # shellcheck disable=SC2086
   env $penv q "$@" -s "$S_FLAG" $TLS_FLAG $extra -procName "$name" < /dev/null >> "$PROCESS_LOG_DIR/startup.log" 2>&1 &
+  RA_LAUNCHED_PID=$!     # the process just started, for a readiness wait that must notice its death
 }
 
 core_launch() {
@@ -469,6 +475,40 @@ ra_wait_port() {
     if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then exec 3>&-; return 0; fi
     sleep 0.1; i=$((i+1))
   done
+  return 1
+}
+
+# ra_wait_subscribed NAME [secs] [pid]: wait until the RDB with process name NAME is registered
+# and subscribed on the tickerplant ($TICK_PORT). The RDB's connect handshake does both in one
+# synchronous call on the TP, so its live row in the TP's registry (.u.RDB_CONNECTIONS) is the
+# signal: from then on every message the TP publishes reaches that RDB. lib/wait-sub.q polls the
+# TP for it (every 100 ms, one connection); nothing here sleeps for a guessed interval.
+# Why it exists: "Started" means the fork succeeded, and an RDB subscribes some hundreds of
+# milliseconds later. With a TP log that gap is replayed. Without one (REALTIME_PERSIST=0) a
+# message published in the gap never reaches that RDB, so startup.sh calls this for the core RDB
+# before it starts the feed, and a component that starts an RDB of its own before the feed
+# (post_tp) does the same.
+# Returns 0 once subscribed. Returns 1 with a warning after secs (default 30), or as soon as the
+# process with the given pid is gone (pass RA_LAUNCHED_PID, read right after the launch); the
+# caller carries on either way, as with every other readiness wait of the launcher.
+ra_wait_subscribed() {
+  local name=$1 secs=${2:-30} pid=${3:-} probe rc
+  q "$RA_CORE/scripts/lib/wait-sub.q" -port "$TICK_PORT" -name "$name" -timeout "$secs" </dev/null >/dev/null 2>&1 &
+  probe=$!
+  while kill -0 "$probe" 2>/dev/null; do
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+      kill "$probe" 2>/dev/null; wait "$probe" 2>/dev/null
+      echo "  WARN: $name exited before it subscribed to the TP; see $PROCESS_LOG_DIR/startup.log" >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+  wait "$probe"; rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "  $name is subscribed to the TP"
+    return 0
+  fi
+  echo "  WARN: $name did not subscribe to the TP within ${secs}s; what is published before it does never reaches it when there is no TP log" >&2
   return 1
 }
 

@@ -1,5 +1,5 @@
 // components/query-scaling/tests/unit/tp-state-names-test.q — the tickerplant's reserved state
-// names versus the extensions loaded into it (reports/2026-11-05-e2e-verification.md F1).
+// names versus the extensions loaded into it.
 //
 // core/src/tick.q boots AFTER .ra.extend[] has loaded every TP extension, and the boot assigns
 // the pub/sub state: .u.i .u.j .u.L .u.l .u.d in .u.tick / .u.ld (again in .u.endofday and upd),

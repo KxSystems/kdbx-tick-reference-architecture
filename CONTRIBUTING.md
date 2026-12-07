@@ -1,24 +1,37 @@
 # Contributing
 
-How to add a component or change the core without breaking anything. Every rule below is
-enforced by a script or a test named next to it; the design behind the rules is in
-[ARCHITECTURE.md §5](ARCHITECTURE.md#5-the-component-contract), the operator's view in
-[OPERATIONS.md](OPERATIONS.md). Custom components live inside the checkout, under
-`components/<name>/`, exactly like the shipped ones.
+How to add a component, change the core and prove the change. The system is one core tick
+stack (`core/`, contract version 1.5.0 in `core/VERSION`) and components that attach to it at
+start-up with `-c` (`components/<name>/`). A component never edits a core file: it attaches
+through the hooks in §1.1. Every rule on this page is enforced by a script or a test named
+next to it.
+
+| To | Read |
+| --- | --- |
+| add a component | §2, then §3 (gateway targets), §4 (state and HDB writes), §6 (composition) |
+| run the tests, or see what CI runs | §5 |
+| change the core | §9, with §7 for the version bump |
+| check a change before merging | §10 |
+
+The design behind the rules is in [ARCHITECTURE.md](ARCHITECTURE.md), the operator's view
+(prerequisites, ports, settings, troubleshooting) in [OPERATIONS.md](OPERATIONS.md). Components
+live inside the checkout, under `components/<name>/`: the launcher resolves `-c` names there
+and nowhere else.
 
 The running example is `energy-alerts`: one q process that subscribes to the TP's `energy`
 table, keeps a threshold per meter in memory and answers through a gateway target `alerts`.
-It was built from `components/_template` in about an hour; this page is what that hour had to
-learn by reading `launch.sh`, `rte.q` and `gw.q`.
+It is not shipped; `components/_template` is the skeleton it starts from.
 
 ## 1. Layout and the contract
 
 ```
-core/                       the hardened tick stack: never edited by a component
+core/                       the tick stack: never edited by a component
   src/      tick.q u.q rdb.q hdb.q fh.q rte.q gw.q client.q
-  utils/    main.q hooks.q timer.q logging.q tls.q metrics.q sub.q catalog.q rest.q
-  scripts/  startup.sh shutdown.sh restart.sh monitor.sh ... lib/launch.sh
-  tests/    run_e2e.py e2e-test.q api-test.q rest-test.q fixtures/ (gw-local-target, sub-fixture)
+  utils/    main.q hooks.q timer.q logging.q tls.q metrics.q sub.q catalog.q catalog-gen.q rest.q part.q
+  scripts/  startup.sh shutdown.sh restart.sh monitor.sh rotate-logs.sh fh-timer.sh makeCerts.sh
+            lib/launch.sh (the shared library), lib/wait-sub.q (the launcher's wait for a subscriber)
+  tests/    run_e2e.py e2e-test.q api-test.q rest-test.q run_sub_e2e.py
+            fixtures/ (gw-local-target, sub-fixture)
   VERSION   contract version (semver)
 components/<name>/          one directory per component, same shape as the core
   component.q               manifest (pure data read by sed and Python; not loadable q, see the template comment)
@@ -27,19 +40,21 @@ components/<name>/          one directory per component, same shape as the core
   src/                      the component's q: its own processes and -ext files for core ones
   scripts/hooks.sh          lifecycle hooks, sourced by launch.sh
   tests/run_e2e.py          wrapper over core/tests/run_e2e.py; tests/e2e-test.q its q suite
-  tests/unit/*-test.q       optional pure-function suites for tests/unit/run-unit.q
+  tests/unit/*-test.q       optional suites for tests/unit/run-unit.q
   arch/fragment.drawio      diagram fragment composed by arch/compose.sh
-components/_template/       the skeleton to copy
-config/catalog.q            the deployment catalog for the shipped samples
+components/_template/       the skeleton to copy (manifest, env, hooks, README, src/subscriber.q)
+config/catalog.q            the deployment catalog for the shipped samples (the default CATALOG_FILE)
 samples/                    schemas, analytics, enrichments, data, env/core.env
-tests/                      contract tests, unit runner, oracle
+tests/                      test_*.py (contract), unit/ (q unit runner), oracle/, ci/ (CI wrappers), live/
+arch/                       compose.sh, compose.py, base/core.drawio and the rendered diagrams
 scripts/                    gen-docs-symlinks.sh, mkdocs_hooks.py (docs site)
 ```
 
 A component may create and edit anything under its own directory. It attaches to the core
 through the hooks below and nothing else. `tests/test_components.py` fails a component that
-references `tick/`, `tick-x/` or `dual-mode/` load paths; a core change is a separate kind of
-contribution (§9) with its own version rules.
+references a root-level `tick/`, `tick-x/` or `dual-mode/` load path: sources load from `core/`
+and `components/` only. A core change is a separate kind of contribution (§9) with its own
+version rules.
 
 ### 1.1 Core hooks
 
@@ -50,19 +65,19 @@ contribution (§9) with its own version rules.
 | every process | `.timer.funcs[`name]:{[] ...}` | one entry on the shared `.z.ts`, each protected | `core/utils/timer.q` |
 | every process | `.hooks.pc[`name]:{[h] ...}` | the shared `.z.pc` chain; never assign `.z.pc` | `core/utils/hooks.q` |
 | every process | `.metrics.collectors[`name]:{[] ...}` | Prometheus rows when `METRICS_ENABLED=1` | `core/utils/metrics.q` |
-| every process | `.sub.add[name;opts]`, `.sub.extend[name;table;syms]`, `.sub.remove[name]`, `.sub.status[]`, `.sub.h[name]`, `.sub.connect[name]` / `.sub.reconnect[name]` (core 1.4.0) | the shared TP subscriber (§2.5): connect with retries, subscribe, replay the TP log without gap or duplicate, reconnect on one timer entry, chain `.u.end`; the process supplies a handler, a replay mode and optionally `reset` / `onEnd` | `core/utils/sub.q` |
-| TP | `.u.sub[table;syms]` over IPC; `.u.hooks.sub[`name]`, `.u.broadcast[fn;args;handles]`, `.u.RDB_CONNECTIONS`, `.u.regRDB[pn;spec]` / `.u.rdbReady[pn]` / `.u.eodAck[pn;date;ok]` (wrap or replace to elect and fence), `.u.eodOwner` (core 1.5: `` `rdb `` or `` `saver ``; read it as ``@[value;`.u.eodOwner;`rdb]``), `.u.subInfo[pn;spec]` (core 1.5: define it and every RDB's connect handshake returns its result as `.rdb.tpInfo`) | subscribe; run after every subscription; relay to handles; the RDB registry (role, end-of-day priority, readiness, leader flag) and the three RDB-to-TP messages an electing extension builds on (query-scaling's `tp-ext.q` is the reference); who owns the end-of-day save, and a TP extension's say in the RDB handshake (intraday-writedown's `tp-ext.q` is the reference for a standalone saver) | `core/src/u.q` |
-| RDB | `-role leader\|follower\|query` or a component-defined name (launcher variable `RDB_ROLE`; `query`, core 1.5, is a query-only RDB under a standalone saver), `-eodPriority n` / `.rdb.eodPriority` (set it in the extension when `.rdb.i.priorityPinned` is 0b), `.rdb.eod` (the LEADER action: save and reload the HDBs, leave the tables empty), `.rdb.eodClear[]` (the follower action, call it from a role that only clears), `.rdb.eodPast[date]` (save a day that closed before this RDB connected, from whatever the role keeps on disk; the default refuses), `.rdb.hooks.eod[`name]:{[date] ...}`, `.rdb.hooks.afterReplay[`name]:{[] ...}`, `.rdb.addHdb[host;port]`, `.rdb.fillPartitions[root]`, `.rdb.eodFailed`, `.rdb.tpDate`, `.rdb.tpInfo` and a wrappable `.u.rep` and `.rdb.eodHold` (core 1.5) | role flag and election priority (component roles default to null: never elected — set 0 for a role that owns persistence; a pinned priority on intraday-writedown's query RDBs is fatal, because its saver is not an RDB), the end-of-day actions (since core 1.3.0 `.rdb.eod` runs only on the leader: a replacement must not branch on `MAIN_FLAG` or `NO_PERSIST`, the core does), hooks after EOD and after every connect + replay, runtime HDB peers (accepted on any role, announced to the TP), the partition fill a replacement `.rdb.eod` calls after its writes and before the reload signals (core 1.2.0), the date of the last failed save, the TP's current day (stamp anything you stage by day with it) | `core/src/rdb.q` |
+| every process | `.sub.add[name;opts]`, `.sub.extend[name;table;syms]`, `.sub.remove[name]`, `.sub.status[]`, `.sub.h[name]`, `.sub.connect[name]` / `.sub.reconnect[name]` | the shared TP subscriber (§2.5): connect with retries, subscribe, replay the TP log without gap or duplicate, reconnect on one timer entry, chain `.u.end`; the process supplies a handler, a replay mode and optionally `reset` / `onEnd` | `core/utils/sub.q` |
+| TP | `.u.sub[table;syms]` over IPC; `.u.hooks.sub[`name]`, `.u.broadcast[fn;args;handles]`, `.u.RDB_CONNECTIONS`, `.u.regRDB[pn;spec]` / `.u.rdbReady[pn]` / `.u.eodAck[pn;date;ok]` (wrap or replace to elect and fence), `.u.eodOwner` (`` `rdb `` or `` `saver ``; read it as ``@[value;`.u.eodOwner;`rdb]``), `.u.subInfo[pn;spec]` (define it and every RDB's connect handshake returns its result as `.rdb.tpInfo`) | subscribe; run after every subscription; relay to handles; the RDB registry (role, end-of-day priority, readiness, leader flag) and the three RDB-to-TP messages an electing extension builds on (query-scaling's `tp-ext.q` is the reference); who owns the end-of-day save, and a TP extension's say in the RDB handshake (intraday-writedown's `tp-ext.q` is the reference for a standalone saver) | `core/src/u.q` |
+| RDB | `-role leader\|follower\|query` or a component-defined name (launcher variable `RDB_ROLE`; `query` is a query-only RDB under a standalone saver), `-eodPriority n` / `.rdb.eodPriority` (set it in the extension when `.rdb.i.priorityPinned` is 0b), `.rdb.eod` (the LEADER action: save and reload the HDBs, leave the tables empty), `.rdb.eodClear[]` (the follower action, call it from a role that only clears), `.rdb.eodPast[date]` (save a day that closed before this RDB connected, from whatever the role keeps on disk; the default refuses), `.rdb.hooks.eod[`name]:{[date] ...}`, `.rdb.hooks.afterReplay[`name]:{[] ...}`, `.rdb.addHdb[host;port]`, `.rdb.fillPartitions[root]`, `.rdb.eodFailed`, `.rdb.tpDate`, `.rdb.tpInfo` and a wrappable `.u.rep` and `.rdb.eodHold` | role flag and election priority (component roles default to null: never elected — set 0 for a role that owns persistence; a pinned priority on intraday-writedown's query RDBs is fatal, because its saver is not an RDB), the end-of-day actions (`.rdb.eod` runs only on the leader: a replacement must not branch on `MAIN_FLAG` or `NO_PERSIST`, the core does), hooks after EOD and after every connect + replay, runtime HDB peers (accepted on any role, announced to the TP), the partition fill a replacement `.rdb.eod` calls after its writes and before the reload signals, the date of the last failed save, the TP's current day (stamp anything you stage by day with it) | `core/src/rdb.q` |
 | HDB | `.hdb.hooks.afterLoad[`name]:{[mode] ...}`, `.hdb.capabilities[`name]:{[] boolean}`, `.hdb.indexList`, `.hdb.reload[]` / `.hdb.refresh[]`, `.hdb.tmo.disarm[]` / `.hdb.tmo.restore[]` | reload hooks, capability flags the router reads, index advertisement, long-operation timeout handling | `core/src/hdb.q` |
-| GW | `.kxgw.addTier[tier;label;hosts;ports]`, `.kxgw.addTarget[target;handler]`, `.kxgw.addRoutedTarget[target;handler]`, `.kxgw.queryThen[target;query;cb]`, `.kxgw.addEntryPoint[name]`, `.kxgw.dispatch` / `.kxgw.dispatchThen` | a new query tier (must also be in `.catalog.tiers`); a GW-local target; a worker-executed target (§3); composing on a tier result without blocking the GW (§3, core 1.2.0); declaring a GW function whose return value is the `.kxgw.query` result it ends in, so a deferring strategy may suspend a direct call of it (§3); the replaceable dispatch strategies | `core/src/gw.q` |
-| catalog | `.catalog.addTier[tier]`, `.catalog.placement[table]`, `.catalog.partitioned`, `.catalog.streaming`, `.catalog.roles`, `.catalog.validators[`name]:{[] 1b}`, `.catalog.claim[role;selector;by]`, `.catalog.owner[table]`, `.catalog.owned[role]` (core 1.5) | register tiers, place the component's own tables, declare roles and rules, claim the tables a writer role owns; all from an `ALL` extension | `core/utils/catalog.q` |
-| every writer | `.part.setRole[role]`, `.part.check[root;date;table]`, `.part.begin[root;date]` / `.part.touch[staged]` / `.part.end[root;date;staged;opts]` / `.part.abort[staged]`, `.part.write[root;date;table;data;opts]`, `.part.fill[root;tabs]`, `.part.close[root;date;info]` and the readers `.part.closed` / `.part.complete` / `.part.closure` / `.part.isOpen` / `.part.owner` (core 1.5) | the only way to write an HDB partition (§4.1): state the role, check ownership, build aside, commit by rename, close the day | `core/utils/part.q` |
+| GW | `.kxgw.addTier[tier;label;hosts;ports]`, `.kxgw.addTarget[target;handler]`, `.kxgw.addRoutedTarget[target;handler]`, `.kxgw.queryThen[target;query;cb]`, `.kxgw.addEntryPoint[name]`, `.kxgw.dispatch` / `.kxgw.dispatchThen` | a new query tier (must also be in `.catalog.tiers`); a GW-local target; a worker-executed target (§3); composing on a tier result without blocking the GW (§3); declaring a GW function whose return value is the `.kxgw.query` result it ends in, so a deferring strategy may suspend a direct call of it (§3); the replaceable dispatch strategies | `core/src/gw.q` |
+| catalog | `.catalog.addTier[tier]`, `.catalog.placement[table]`, `.catalog.partitioned`, `.catalog.streaming`, `.catalog.roles`, `.catalog.validators[`name]:{[] 1b}`, `.catalog.claim[role;selector;by]`, `.catalog.owner[table]`, `.catalog.owned[role]` | register tiers, place the component's own tables, declare roles and rules, claim the tables a writer role owns; all from an `ALL` extension | `core/utils/catalog.q` |
+| every writer | `.part.setRole[role]`, `.part.check[root;date;table]`, `.part.begin[root;date]` / `.part.touch[staged]` / `.part.end[root;date;staged;opts]` / `.part.abort[staged]`, `.part.write[root;date;table;data;opts]`, `.part.fill[root;tabs]`, `.part.close[root;date;info]` and the readers `.part.closed` / `.part.complete` / `.part.closure` / `.part.isOpen` / `.part.owner` | the only way to write an HDB partition (§4.1): state the role, check ownership, build aside, commit by rename, close the day | `core/utils/part.q` |
 | scripts | `comp_<name>_<hook>` functions in `scripts/hooks.sh` | §2.6 | `core/scripts/lib/launch.sh` header |
 
 Startup order, from `core/scripts/startup.sh`: resolve `-c` (manifest contract check, dependencies
 added) → compose env (your `-e` file, `samples/env/core.env`, then each attached
 `component.env` in dependency order) → source every `hooks.sh` → `env` hooks → `pre_core` hooks
-→ TP, RDB, HDB, FH, RTE, GW (each asking every component for `core_args` and `core_env`) →
+→ TP → `post_tp` hooks → RDB, HDB, FH, RTE, GW (each asking every component for `core_args` and `core_env`) →
 `start` hooks → liveness check of core + every `processes` hook → `verify` hooks.
 
 ## 2. Add a component
@@ -70,7 +85,7 @@ added) → compose env (your `-e` file, `samples/env/core.env`, then each attach
 ### 2.1 Copy the template
 
 ```bash
-cd ~/Git/reference-architectures/kdbx-tick-reference-architecture
+cd <the checkout>
 cp -R components/_template components/energy-alerts
 mkdir -p components/energy-alerts/src components/energy-alerts/tests components/energy-alerts/arch
 ```
@@ -98,10 +113,10 @@ regular expression.
 .comp.env:`ALERTS_PORT`ALERTS_THRESHOLD;   / every variable component.env exports
 .comp.tiers:`symbol$();             / GW tiers it registers (also appended to .catalog.tiers)
 .comp.version:"0.1.0";              / its own semver; bump when what it declares or exposes changes
-.comp.core:"1.0.0";                 / minimum core/VERSION it was built against; MAJOR must equal the core's
+.comp.core:"1.0.0";                 / minimum core/VERSION it needs (§7); MAJOR must equal the core's
 .comp.modules:`symbol$();           / KDB-X modules its sources `use` beyond kx.log/kx.rest; kx.* names only
-.comp.writers:`symbol$();           / writer roles it brings (processes that write HDB partitions); core 1.5
-.comp.owns:`symbol$();              / the tables those roles own, as <role>.<selector>; core 1.5
+.comp.writers:`symbol$();           / writer roles it brings (processes that write HDB partitions)
+.comp.owns:`symbol$();              / the tables those roles own, as <role>.<selector>
 ```
 
 Rules checked by `tests/test_components.py` and the launcher (`ra_check_component_contract`):
@@ -136,8 +151,8 @@ export ALERTS_THRESHOLD="${ALERTS_THRESHOLD:-1000}"
 Every `export X=` here must appear in `.comp.env`. Paths default under `$RA_HOME`, absolute,
 because processes `cd` into the HDB root. Pick a port nobody ships: the core uses 5010 to 5014
 and 5016, the shipped components 5015, 5017 to 5020, 5040 upward (`PARALLEL_PORT_RANGE_START`,
-three per query worker) and 8000 (MCP); the full table is in
-[OPERATIONS.md](OPERATIONS.md#components-processes-ports-settings). `lsof -nP -i :5021` must
+three per query worker) and 8000 (MCP); the full table of
+processes, ports and settings is in [OPERATIONS.md](OPERATIONS.md). `lsof -nP -i :5021` must
 print nothing on your host.
 
 ### 2.4 Write the q
@@ -179,8 +194,8 @@ Every process validates the catalog against the schema at start, fail-loud.
 
 ### 2.5 Subscribing to the tickerplant
 
-Use the shared subscriber helper, `core/utils/sub.q` (core 1.4.0; loaded by `main.q` in every
-process, inert until used). A stateful process is then its schema, a handler and one call:
+Use the shared subscriber helper, `core/utils/sub.q` (loaded by `main.q` in every process,
+inert until used). A stateful process is then its schema, a handler and one call:
 
 ```q
 .main.loadDir["Schema"; getenv`SCHEMA_DIR];                 / the tables the handler inserts into
@@ -189,8 +204,7 @@ process, inert until used). A stateful process is then its schema, a handler and
 if[not system"t"; system"t 60000"];                          / the helper's reconnect runs on the timer
 ```
 
-What the helper does for you (the spec is `reports/2026-11-04-subscriber-helper-spec.md`, the
-report `reports/2026-11-17-subscriber-helper.md`):
+What the helper does for you:
 
 - connects through `.tls.dial[-tpHost; -tpPort]` with the RDB's backoff-and-jitter retry
   (`maxRetries`, default 10); `required:1b` makes a connect that never succeeds fatal,
@@ -226,22 +240,22 @@ later, the RTE's pattern because its tables are registered while the enrichment 
 `core/tests/fixtures/sub-fixture.q` is the smallest complete subscriber and
 `core/tests/fixtures/sub-fixture-test.q` proves it against the RDB through process kills, a TP
 restart and a forced end of day (`python3 core/tests/run_sub_e2e.py`); `core/src/rte.q` is the
-core process that runs on it. The RDB roles do not: they keep their own connect and `.u.rep`
-(`.rdb.connectTP` in `core/src/rdb.q`) because they carry the end-of-day and shed logic;
-migrating them is a later, separately approved step. Intraday-writedown's WDB also keeps its
-own TP connection (`.wdb.connect`): it registers as the saver, recovers unclosed days before it
-subscribes and replays by message index from a watermark, none of which the helper does.
+core process that runs on it, and `components/_template/src/subscriber.q` is a commented
+starting point. Two kinds of process are not on the helper. The RDB roles keep their own
+connect and `.u.rep` (`.rdb.connectTP` in `core/src/rdb.q`), which carry the end-of-day and
+shed logic. Intraday-writedown's WDB keeps its own TP connection (`.wdb.connect`): it registers
+as the saver, recovers unclosed days before it subscribes and replays by message index from a
+watermark, none of which the helper does.
 
 A TP extension (`src/tp-ext.q`) must not define anything under the tickerplant's own state
 names: `.u.i`, `.u.j`, `.u.L`, `.u.l`, `.u.d`, `.u.t` and `.u.w`. `tick.q` loads extensions
 before `.u.tick` boots, and the boot then assigns those names (`.u.i` and `.u.j` become the
 message counters, `.u.L` and `.u.l` the log file and its handle, `.u.d` the date, `.u.t` the
-table list, `.u.w` the subscription map), which replaces whatever the extension put there.
-query-scaling's `tp-ext.q` had its helpers under `.u.i` and every RDB registration failed with
-`'caller` on a live stack (found 2026-11-05, `reports/2026-11-05-e2e-verification.md` F1); they
-now live under `.u.qs`, which is query-scaling's. Use a sub-namespace the component owns, and
-remember that a unit suite with a stubbed TP does not run the boot, so only a live stack shows
-the collision. The RDB-to-TP protocol names are the core's and are not redefined by an
+table list, `.u.w` the subscription map), which replaces whatever the extension put there, and
+the extension's callers then fail on a live stack. Use a sub-namespace the component owns
+(query-scaling's helpers are under `.u.qs`;
+`components/query-scaling/tests/unit/tp-state-names-test.q` checks the rule). A unit suite with
+a stubbed TP does not run the boot, so only a live stack shows the collision. The RDB-to-TP protocol names are the core's and are not redefined by an
 extension either: `.u.regRDB`, `.u.rdbReady`, `.u.rdbHdbs`, `.u.eodAck` on the TP (wrap them),
 `.u.end`, `.u.endAs`, `.u.eodConfirmed` on the RDB.
 
@@ -256,6 +270,7 @@ rejects anything else.
 | --- | --- | --- |
 | `env` | before anything starts | `ra_add_ext`, launch variables (`RDB_ROLE`, `RDB_HDB_PORTS`, `SCHEMA_DIR`), one summary line |
 | `pre_core` | before TP | processes the core needs first (an IDB the RDB signals) |
+| `post_tp` | `startup.sh` only, right after TP and before every other core process | rarely needed: a subscriber that must be on the TP before any publisher starts (intraday-writedown's WDB when `REALTIME_PERSIST=0`). An RDB of your own started here is waited for with `ra_wait_subscribed NAME [secs] "$RA_LAUNCHED_PID"`. `restart.sh` and the containers do not call it |
 | `core_args PROC` | per core process launch | `echo` extra q arguments for `PROC` (TP, RDB, HDB, FH, RTE, GW, and QP_i, HDB_i when query-scaling is attached) |
 | `core_env PROC` | per core process launch | `echo VAR=value` words placed in front of that q only; no whitespace in values |
 | `start` | after GW | `launch_q NAME script -p "$PORT" ...` for the component's processes |
@@ -366,12 +381,11 @@ If the target needs a worker with a particular capability (an HDB flag from
 (see `components/dual-mode/src/qr-ext.q`). Without query-scaling, a routed target with no
 worker is executed by the core's synchronous dispatch on the tier the component names.
 
-`addRoutedTarget` arrives with core 1.1.0 (`core/src/gw.q`, `.kxgw.routed`). Before it, only
-`addTarget` existed and query-scaling routed every registered target to workers, handler or
-not; that is the defect the split fixes.
+The GW records worker-executed targets in `.kxgw.routed` (`core/src/gw.q`); query-scaling
+sends only those to workers and runs every other registered target in the GW.
 
 **Composing on a tier result.** A GW-local handler that needs a tier result uses
-`.kxgw.queryThen[target;query;{[r] ...}]` (core 1.2.0). The continuation runs in the GW when the
+`.kxgw.queryThen[target;query;{[r] ...}]`. The continuation runs in the GW when the
 result arrives and its return value is the reply; it may return another `.kxgw.queryThen`, which
 makes a chain. With the core alone the continuation runs at once (`.kxgw.dispatchThen` is
 `cb .kxgw.dispatch[...]`). Under query-scaling the client is suspended with `-30!`, the worker
@@ -389,7 +403,7 @@ through as its tail value and never computes on it: under query-scaling it is th
 .kxgw.addTarget[`alertCount; {[p] .kxgw.queryThen[`rdb; "count energy"; {[n] `n`at!(n;.z.p)}]}];
 ```
 
-A plain nested `.kxgw.query` still works as a safety net: `.gw.i.syncReason[]` is non-empty
+A plain nested `.kxgw.query` works as a safety net: `.gw.i.syncReason[]` is non-empty
 (nested in a handler, called from a continuation, no client sync message, already suspended, or
 the message is not a direct call of an entry point), so the GW runs the core's synchronous
 strategy over its own `rdb`/`hdb` connections (the leader RDB and the core HDB), which bypasses
@@ -406,12 +420,11 @@ query-api adds `.api.query .api.qsql .api.meta .api.compareWindows` and dual-mod
 `.kxgw.addEntryPoint[`.my.api]` from its `gw-ext.q`. Any other message, such as a client lambda
 that computes on a `.kxgw.query` result (`1+.kxgw.query[`rdb;"count energy"]`), is evaluated
 synchronously so it keeps its own value (a suspension defers the whole reply of the message, so
-the client would otherwise receive the worker's raw result in place of its own; measured in
-`reports/2026-11-04-gw-routing-fix.md`). Such clients should call a GW-local target built on
+the client would otherwise receive the worker's raw result in place of its own). Such clients should call a GW-local target built on
 `.kxgw.queryThen` or an `.api.*` entry point instead. Console and timer calls run synchronously.
-Covered by `components/query-scaling/tests/unit/routing-test.q` (100 assertions),
-`tests/unit/gw-dispatch-test.q` (46) and `python3 components/query-scaling/tests/run_routing_e2e.py`
-(55 checks core alone, 62 scaled, including "GW not blocked while a slow handler waits").
+Covered by `components/query-scaling/tests/unit/routing-test.q`, `tests/unit/gw-dispatch-test.q`
+and `python3 components/query-scaling/tests/run_routing_e2e.py`, which runs the same checks
+against the core alone and against a scaled stack.
 
 ## 4. Stateful component processes
 
@@ -438,11 +451,14 @@ replay and `.u.end`. The rules:
 
 ### 4.1 A component that writes the HDB
 
-Since core 1.5 every partitioned table has one owning writer role, and nothing writes a
-partition except through `core/utils/part.q` (loaded in every process by `main.q`). The
-design is in [ARCHITECTURE.md §9.6](ARCHITECTURE.md#96-storage-ownership-and-the-standalone-saver-resolved-2026-12-02);
-the operator's view in [OPERATIONS.md](OPERATIONS.md#storage-who-writes-what-and-when-a-day-is-saved).
-For a process of yours that writes:
+Every partitioned table has one owning writer role, and nothing writes a partition except
+through `core/utils/part.q` (loaded in every process by `main.q`). The core RDB owns the
+streamed and partitioned tables by default; with intraday-writedown attached its WDB claims
+them instead. A role writes only tables it owns, with one exception: a batch loader may write
+a table it does not own for a date that is already closed. The design is in
+[ARCHITECTURE.md](ARCHITECTURE.md) (storage ownership), the operator's view in
+[OPERATIONS.md](OPERATIONS.md) (who writes what, and when a day is saved). For a process of
+yours that writes:
 
 1. **State the role once**, at start: `.part.setRole`alerts;`. A process with no role is
    refused at its first write.
@@ -480,28 +496,83 @@ markers, and a kill mid-build that leaves the live partition untouched.
 
 ## 5. Testing
 
-| Suite | Command | What it proves | Needs |
+The layers, from seconds to minutes. Every command runs from the repository root.
+
+| Layer | Command | What it proves | Needs |
 | --- | --- | --- | --- |
-| contract | `python3 -m unittest discover -s tests` | manifest fields and semver, env declared, README title and sections, generated nav, hooks namespaced and parseable, no legacy paths, modules match sources; plus `test_lifecycle.py` (scripts never kill another stack) | Python 3 |
-| unit | `q tests/unit/run-unit.q -q` (`-suite name`, `-timeout s`, `-junit path`) | pure functions in `tests/unit/*-test.q` and `components/*/tests/unit/*-test.q`, one child q per suite; see [tests/unit/README.md](tests/unit/README.md) | q |
-| core e2e | `python3 core/tests/run_e2e.py [--keep] [-c list] [-m N] [--suite path] [--env K=V ...] [--port VAR ...] [--port-range N]` | disposable stack on free ports through the lifecycle scripts: fail-loud configuration, startup, `e2e-test.q` (runs `api-test.q`, `rest-test.q`), shutdown scoping, watchdog flag | q with kx.log, kx.printf, kx.rest; curl |
-| component e2e | `python3 components/<c>/tests/run_e2e.py [--keep]` | the wrapper pattern of §2.8: core + `<c>` + declared dependencies, that component's `e2e-test.q` | as above plus the component's prerequisites (OPERATIONS.md) |
-| oracle | `python3 tests/oracle/run_oracle.py [--with-mcp] [--no-intraday]` | the fully composed stack against the dual-mode reference's recorded baselines ([tests/oracle/README.md](tests/oracle/README.md)); about ten minutes | kx.ai, the dual-mode venv with cached model |
+| contract | `python3 -m unittest discover -s tests` | `test_components.py`: manifest fields and semver, env declared, README title and sections, generated nav, hooks namespaced and parseable, load paths, modules match sources. `test_launcher.py`: component resolution, `-m`, the topology record, the refusals of `startup.sh`, start order. `test_sym_init.py`: creation of the HDB sym file. `test_deploy_chart.py`: the Helm chart's command lines | Python 3 and bash; the tests that need `q` or `helm` skip without them |
+| unit | `q tests/unit/run-unit.q -q` (`-suite name`, `-timeout s`, `-junit path`) | every `tests/unit/*-test.q` and `components/*/tests/unit/*-test.q`, one child q per suite; see [tests/unit/README.md](tests/unit/README.md) | q |
+| core e2e | `python3 core/tests/run_e2e.py [--keep] [-c list] [-m N] [--suite path] [--env K=V ...] [--port VAR ...] [--port-range N]` | a disposable stack on free ports through the lifecycle scripts: fail-loud configuration, startup, `e2e-test.q` (runs `api-test.q`, `rest-test.q`), shutdown scoping, watchdog flag. `python3 core/tests/run_sub_e2e.py` proves the shared subscriber against live stacks | q with kx.log, kx.printf, kx.rest; curl |
+| component e2e | `python3 components/<c>/tests/run_e2e.py [--keep]` | the wrapper pattern of §2.8: core + `<c>` + declared dependencies, that component's `e2e-test.q`. Some wrappers take a composition flag (`--scaled`, `--strict`, `--with-dual-mode`); query-scaling also ships `run_routing_e2e.py`, `run_lifecycle_e2e.py` and `run_composition_e2e.py` | as above plus the component's prerequisites (OPERATIONS.md) |
+| oracle | `python3 tests/oracle/run_oracle.py [--with-mcp] [--no-intraday]` | the fully composed stack against the dual-mode reference's recorded baselines ([tests/oracle/README.md](tests/oracle/README.md)) | kx.ai, the dual-mode venv with cached model; `uv` for `--with-mcp` |
 | docs | `./scripts/gen-docs-symlinks.sh && mkdocs build --strict` | every link resolves, every nav page exists | `pip install -r requirements-docs.txt` |
 
+Two checks sit outside those layers. `q tests/heat-index-test.q` checks the sample enrichment
+`samples/enrichments/enrich-sample.q` numerically and needs no stack. `tests/live/` holds two
+shell drivers that observe a real UTC midnight on a long-running stack; they are run by hand.
+
 `--keep` leaves the temporary stack running for inspection; stop it with `shutdown.sh -e
-<work dir>/env`. Results land in `*/tests/e2e-results/` (gitignored). Each harness allocates
-its own ports, so suites can follow one another; two at once compete for the same q processes
-by `-procName`, so run them serially.
+<work dir>/env`. Results land in `*/tests/e2e-results/` (ignored by Git). Each harness
+allocates its own ports, so suites can follow one another; two at once compete for the same q
+processes by `-procName`, so run them serially.
 
 Before a change is merged: contract and unit green; the component e2e green for the component
 changed and for every component that `requires` it; the core e2e and the oracle green when
 the core changed (§9); the docs build strict-clean; `bash -n` on every shell file touched and
 `git diff --check`. A change to the lifecycle scripts also runs
 `python3 components/query-scaling/tests/run_lifecycle_e2e.py` (the scale rule and the
-double-start guard against real stacks). The shipped components were proven on macOS and on the
-Linux host named in `CLAUDE.md`; run a Linux pass when the change touches scripts or process
-launch.
+double-start guard against real stacks). The scripts support macOS and Linux; run the suites
+on both when the change touches scripts or process launch.
+
+### 5.1 Continuous integration
+
+`.gitlab-ci.yml` runs the whole suite in stage `test` and publishes the documentation site in
+stage `deploy`.
+
+| Job | Runs | When |
+| --- | --- | --- |
+| `contract` | `python3 -m unittest discover -s tests -v` in a `python:3.12-slim` image, no KDB-X | every branch push and merge request |
+| `unit` | `q tests/unit/run-unit.q -q`, JUnit report from `tests/unit/results/junit.xml` | every branch push and merge request |
+| `e2e: [core]` | `core/tests/run_e2e.py`, `core/tests/run_sub_e2e.py` | merge requests and the default branch; manual on other branches |
+| `e2e: [intraday-writedown]` | the component's `run_e2e.py` | same |
+| `e2e: [query-scaling]` | its `run_e2e.py`, `run_routing_e2e.py`, `run_lifecycle_e2e.py` | same |
+| `e2e: [query-api]` | the component's `run_e2e.py` | same |
+| `e2e: [batch-ingest]` | the component's `run_e2e.py` | same |
+| `e2e: [composition]` | `run_composition_e2e.py` (intraday-writedown + query-scaling), query-api `--scaled` | same |
+| `e2e-ai: [dual-mode]` | the component's `run_e2e.py`, then `run_e2e.py --strict` | same |
+| `e2e-ai: [doc-ingest]` | the component's `run_e2e.py` | same |
+| `e2e-ai: [mcp]` | the component's `run_e2e.py` | same |
+| `e2e-ai: [composition-ai]` | dual-mode `--scaled`, doc-ingest `--scaled`, mcp `--with-dual-mode` | same |
+| `oracle` | `tests/oracle/run_oracle.py --with-mcp` | same |
+| `pages` (stage `deploy`) | `gen-docs-symlinks.sh`, `mkdocs build --strict -d public` | the default branch, after `contract` and, where it exists, `unit` |
+
+- **One script per stack job.** Every `e2e`, `e2e-ai` and `oracle` job runs
+  `python3 tests/ci/run_suite.py <suite>`, which calls the harnesses above one after another
+  exactly as a developer does, keeps going after a failed run and writes
+  `ci-results/junit-<suite>.xml`. `python3 tests/ci/run_suite.py --list` prints the suites; run
+  one locally the same way to reproduce a job.
+- **Runner.** Every job except `contract` and `pages` runs on a runner tagged `kdbx` and exists
+  only when the CI/CD variable `KDBX_RUNNER` is `"1"`; without it the pipeline is `contract`
+  (and `pages`) alone. The runner provides bash, `q` on PATH with kx.log, kx.printf and kx.rest,
+  python3 and curl. `e2e-ai` and `oracle` also need kx.ai, `uv` and, the first time, network
+  access to the package index and the model hub; `KDBX_RUNNER_AI` set to `"0"` leaves those
+  jobs out. The licence is installed on the runner or passed as the base64 of `kc.lic` in
+  `KDB_LICENSE_B64`. `tests/ci/setup.sh` checks all of this at the start of each job and says
+  what is missing.
+- **One pipeline per push.** `workflow:rules` drops the branch pipeline of a branch that has an
+  open merge request, so each push runs every job once.
+- **Serial KDB-X jobs.** `unit` and the stack jobs share the resource group `kdbx-stack`, so
+  one runs at a time. `tests/ci/cleanup.sh` stops only stacks the job itself started.
+- **Artifacts.** `unit` keeps `tests/unit/results/`; the stack jobs keep `ci-results/` (results,
+  process logs, JUnit) for two weeks, whether the job passed or not.
+- **Timeouts.** `unit` 15 minutes, every stack job one hour. `run_suite.py` keeps a suite
+  inside that: 25 minutes for each harness run (40 for the oracle) and 45 for the suite
+  (`CI_SUITE_BUDGET`, seconds). A run that is stopped, or that the suite has no time left to
+  start, is reported as failed, and the JUnit report is rewritten after every run. A suite
+  that gains a run keeps the sum of its usual run times under the suite budget.
+- **Not in CI.** The gpu component's e2e (it needs kx.cuvs and an NVIDIA GPU), image builds and
+  cluster installs of the deploy component, and `tests/live`. The gpu and deploy contract and
+  unit suites do run, in `contract` and `unit`.
 
 ## 6. Composing with other components
 
@@ -521,23 +592,38 @@ launch.
   refused at startup rather than registered. A tool sends a direct call of a registered entry
   point (`conn('.api.query', params)`), never a wrapper lambda, so it rides the router under
   query-scaling.
-- Known limits of the shipped set are listed in
-  [OPERATIONS.md](OPERATIONS.md#known-limits): `intraday-writedown` with `query-scaling` is
+- Known limits of the shipped set are listed in [OPERATIONS.md](OPERATIONS.md):
+  `intraday-writedown` with `query-scaling` is
   exact (every RDB sheds on the WDB's cuts and nobody is elected: the WDB is the only saver);
   `gpu` degrades without `kx.cuvs`; `deploy` is not
   attachable; more than one REST adapter is Linux-only behaviour.
-- Test the composition you claim: the component harness takes `-c a,b`, and every row in
-  OPERATIONS.md "Compositions run through this path" was produced that way.
+- Test the composition you claim: the component harness takes `-c a,b`.
 
 ## 7. Versioning
 
 | Field | Bump when |
 | --- | --- |
-| `core/VERSION` | MAJOR: a hook, manifest field or launcher function changes incompatibly. MINOR: one is added (1.1.0 adds `.kxgw.addRoutedTarget`; 1.2.0 adds `.kxgw.queryThen`, `.kxgw.dispatchThen`, `.kxgw.deferred` / `.kxgw.isDeferred`, `.kxgw.addEntryPoint`, `.rdb.fillPartitions`, `.rdb.eodFailed`, `.rdb.addHdb` on any role and the `comp_<name>_scales` / `comp_<name>_topology` hooks; 1.3.0 adds the election and fenced end of day: `.u.regRDB` taking a `role`priority dictionary, `.u.rdbReady`, `.u.eodAck`, `.rdb.eodPriority`, `.rdb.eodClear`, `.rdb.eodPast`, `.rdb.tpDate`, `.rdb.held` / `.rdb.eodConfirmed`, `.u.endAs`; `.rdb.eod` is now called only on the leader, which an existing replacement tolerates; 1.4.0 adds the shared TP subscriber `core/utils/sub.q`: `.sub.add`, `.sub.extend`, `.sub.remove`, `.sub.status`, `.sub.h`, `.sub.connect`, `.sub.reconnect`, the `sub_*` metrics, and the RTE runs on it; 1.5.0 adds per-table storage ownership and the partition primitives: `.catalog.claim` / `.catalog.owner` / `.catalog.owned` / `.catalog.owners`, `core/utils/part.q` (`.part.*`), the manifest fields `.comp.writers` and `.comp.owns`, `.u.eodOwner`, `.u.subInfo` and `.rdb.tpInfo` (the handshake's sixth element), the RDB role `query`, `ra_ensure_sym`, `PART_STAGE_MAX_AGE_HOURS`; the core RDB's save is now built aside and writes a closure record, and `rotate-logs.sh` keeps a TP log whose day is not closed complete). PATCH: behaviour fix, no contract change. Only the major has to match, so a manifest may pin an older core: the components that use `.part.*` or `.catalog.claim` (intraday-writedown, query-scaling, batch-ingest, doc-ingest, dual-mode) pin `"1.5.0"`, the others still pin `"1.0.0"`; a component that starts using `.sub.*` pins `"1.4.0"`. |
+| `core/VERSION` | MAJOR: a hook, manifest field or launcher function changes incompatibly. MINOR: one is added. PATCH: behaviour fix, no contract change |
 | `.comp.version` | anything the component declares or exposes changes (manifest, env variables, targets, tiers, processes) |
-| `.comp.core` | the component starts relying on a newer core hook; set it to that core version. Its MAJOR must equal the core's or the launcher refuses the component |
+| `.comp.core` | the set of core hooks the component uses changes; set it to the highest version the table below gives for any of them. Its MAJOR must equal the core's or the launcher refuses the component |
 
-The core exposes its version to every process as `.ra.coreVersion`.
+Only the major has to match, so a manifest may name a lower core version than the one it runs
+on. `.comp.core` is the lowest core version that has everything the component uses. Each row
+gives the minimum core for a group of hooks; a component that uses hooks from several rows
+names the highest:
+
+| The component uses | Minimum `.comp.core` |
+| --- | --- |
+| the hooks of §1.1 that no other row names | `"1.0.0"` |
+| `.kxgw.addRoutedTarget` | `"1.1.0"` |
+| `.kxgw.queryThen`, `.kxgw.dispatchThen`, `.kxgw.deferred` / `.kxgw.isDeferred`, `.kxgw.addEntryPoint`, `.rdb.fillPartitions`, `.rdb.eodFailed`, `.rdb.addHdb` on any role, the `scales` and `topology` hooks | `"1.2.0"` |
+| the RDB election and the fenced end of day: `.u.regRDB` with a role and priority, `.u.rdbReady`, `.u.eodAck`, `.rdb.eodPriority`, `.rdb.eodClear`, `.rdb.eodPast`, `.rdb.tpDate`, `.rdb.held` / `.rdb.eodConfirmed`, `.u.endAs` | `"1.3.0"` |
+| the shared subscriber `.sub.*` and its `sub_*` metrics | `"1.4.0"` |
+| storage ownership and the partition primitives: `.catalog.claim` / `.catalog.owner` / `.catalog.owned` / `.catalog.owners`, `.part.*`, the manifest fields `.comp.writers` and `.comp.owns`, `.u.eodOwner`, `.u.subInfo`, `.rdb.tpInfo`, the RDB role `query`, `ra_ensure_sym`, `PART_STAGE_MAX_AGE_HOURS` | `"1.5.0"` |
+
+Of the shipped components, intraday-writedown, query-scaling, batch-ingest, doc-ingest and
+dual-mode name `"1.5.0"`; query-api, gpu, mcp and deploy name `"1.0.0"`. The core exposes its
+version to every process as `.ra.coreVersion`.
 
 ## 8. Documentation
 
@@ -573,10 +659,10 @@ file plus a `core_args` hook.
    `python3 core/tests/run_e2e.py`; the e2e of every component whose `extends` or `overrides`
    names the process you changed (a GW change: query-scaling, query-api, dual-mode, mcp at
    least); `python3 tests/oracle/run_oracle.py` for anything in `gw.q`, `rdb.q`, `hdb.q`,
-   `u.q`, `main.q` or `launch.sh`; then the Linux pass.
+   `u.q`, `main.q` or `launch.sh`; then the same on Linux.
 4. Scripts stay Bash 3.2 and BSD/GNU portable (`sed -i.bak`, no `grep -P`, no `readlink -f`).
-   `tests/test_lifecycle.py` guards the process-scoping rules; keep it green.
-5. `tick/` and `tick-x/` are frozen; do not port core changes into them.
+   They act only on processes of their own stack (same checkout, same configured port);
+   `tests/test_launcher.py` and the core e2e's shutdown-scoping checks guard that.
 
 ## 10. Pre-merge checklist
 
@@ -607,6 +693,7 @@ file plus a `core_args` hook.
 - [ ] `arch/fragment.drawio` and the rendered `arch/<name>.drawio.png`
 - [ ] `./scripts/gen-docs-symlinks.sh && mkdocs build --strict` clean
 - [ ] core touched: `core/VERSION` bumped per §7, core e2e and oracle green, docs tables
-      updated, Linux pass done
+      updated, suites run on Linux as well as macOS
 - [ ] `git diff --check` clean; no edits under `core/` from a component change; nothing
-      committed under `docs/`, `site/`, `app/` or `*/e2e-results/`
+      committed under `docs/`, `site/`, `public/`, `app/`, `ci-results/`, `tests/unit/results/`
+      or `*/e2e-results/`

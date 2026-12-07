@@ -54,7 +54,7 @@ system"l ",hdbext;
 .ut.match["no index block: .hdb.aiu holds only the policy functions, no .hdb.bm25"; {(`indexVectors in key `.hdb.aiu; `bm25 in key `.hdb)}; 00b];
 .ut.match["indexList is the empty six-column table"; {.hdb.indexList[]}; ([] table:`$(); index:`$(); kind:`$(); column:`$(); dims:`long$(); metric:`$())];
 .ut.match["no afterLoad hook, no reader retry timer"; {(`dualModeIndex in key .hdb.hooks.afterLoad; `aiuReaderRetry in key .timer.funcs)}; 00b];
-// V1 (fixed, reports/2026-11-17-coverage-defects-fix.md): the capability is checked BEFORE the
+// V1 (fixed): the capability is checked BEFORE the
 // backend is resolved, so a data-only HDB (ai_utilities never loaded) answers the documented
 // envelope instead of signalling '.aiu.search
 .ut.match[".hdb.search answers the no-index envelope on a data-only HDB"; {V 1 0 0e}; `success`result`error!(0b; (); "No vector index resident on this HDB")];
@@ -250,7 +250,7 @@ LOGS:(); .hdb.bm25.addIncremental[];
 .ut.match["the live tokens read fails -> persisted copy served, NOT rebuilding"; {vectors::([] date:`date$(); time:`timespan$(); sym:`symbol$(); vectorID:(); denseVector:()); LOGS::(); .hdb.bm25.loadOrBuild[]; (logged "BM25: live vectors.tokens read failed (*); serving the persisted index as it is, NOT rebuilding"; count .hdb.bm25.vectorIDs)}; (1b; 7)];
 .ut.match["indexVectors over a table without a tokens column is skipped with the re-enrich hint"; {LOGS::(); .hdb.bm25.indexVectors[]; (logged "vectors has no tokens column; skipping BM25 build*enrich.sh --rebuild*"; count .hdb.bm25.vectorIDs)}; (1b; 7)];
 .ut.match["indexVectors with 0 indexable bags keeps the resident index"; {vectors::0#corpus; LOGS::(); .hdb.bm25.indexVectors[]; (logged "No indexable vectors.tokens rows yet — keeping the resident index"; count .hdb.bm25.vectorIDs)}; (1b; 7)];
-// V3 (fixed, reports/2026-11-17-coverage-defects-fix.md): with the vectors role verifiably empty
+// V3 (fixed): with the vectors role verifiably empty
 // the BM25 index is rebuilt EMPTY like the dense one, resident and persisted, so the 7-row index
 // does not outlive its rows. kx.ai refuses an empty build, so the empty index is the `()!()`
 // seed the vendor build starts from; searches answer the empty table without calling it.
@@ -308,7 +308,7 @@ vectors:corpus,([] date:enlist D; time:enlist 0D10:00; sym:enlist `embed; vector
 .ut.match["the reader's own two rows first"; {.hdb.indexList[]}; ([] table:`vectors`vectors; index:`hnsw0`bm25; kind:`hnsw`bm25; column:`vector`tokens; dims:3 0N; metric:`CS`bm25)];
 .ut.match["a source's rows are appended after the built-in ones"; {.hdb.indexSources[`gpu]:{[] enlist (`vectors; `cagra0; `cagra; `vector; 3; `CS)}; r:.hdb.indexList[]; .hdb.indexSources:(`symbol$())!(); (r`index; r`kind)}; (`hnsw0`bm25`cagra0; `hnsw`bm25`cagra)];
 .ut.match["a source that signals is warned about and skipped"; {.hdb.indexSources[`bad]:{[] '"boom"}; LOGS::(); r:.hdb.indexList[]; .hdb.indexSources:(`symbol$())!(); (count r; logged "indexSources?bad? failed: boom")}; (2; 1b)];
-// V2 (fixed, reports/2026-11-17-coverage-defects-fix.md): `(),x[]` wrapped only an atom, so a
+// V2 (fixed): `(),x[]` wrapped only an atom, so a
 // source returning ONE bare row had its six fields spliced in as six malformed rows. A source
 // may now return (), one bare row (list or dict), a list of rows or a table of them.
 one:`table`index`kind`column`dims`metric!(`vectors; `x0; `flat; `vector; 3; `L2);

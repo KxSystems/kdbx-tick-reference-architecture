@@ -102,7 +102,7 @@ timer call, a nested query inside a handler) is answered through the core's sync
 strategy over the GW's own `rdb`/`hdb` connections: correct value, GW blocked for its
 duration, workers bypassed, one warning in the GW log naming `.kxgw.queryThen`. A suspension
 defers the whole reply of the message, so without this rule such a client received the
-worker's raw result in place of its own (`reports/2026-11-04-gw-routing-fix.md`).
+worker's raw result in place of its own.
 
 **Routing.** The QR keeps `WORKERS` (handle, ports, capability names, alive, in-flight) and
 a FIFO `QUEUE`. A request goes to the next idle eligible worker (round-robin), is queued when
@@ -238,6 +238,11 @@ still run.
   the worker stays usable; a worker killed mid-query is reaped by the GW timeout.
 - Replicas do not shard: every RDB_i holds all of today and every HDB_i maps the whole
   history. Scaling adds execution capacity, not dataset capacity.
+- With `REALTIME_PERSIST=0` the replicas miss the feed's first rows. `startup.sh` waits for the
+  core RDB to subscribe before it starts the FH, but the replicas are launched by this
+  component's `start` hook, after the feed, and there is no TP log to replay. With a TP log
+  the replicas replay the gap and hold everything. Closing this means starting the replicas
+  in `post_tp` and waiting with `ra_wait_subscribed`, which is not built.
 
 ## Testing
 
@@ -304,8 +309,7 @@ and client-gone cleanup. `failover-test.q` covers `tp-ext.q`: the election order
 following readiness, the strict-priority preemption rule, stale rows superseded, promotion
 with the union of announced HDB lists, the fenced `.u.end` / `.u.eodAck` / `.u.eodConfirmed`
 protocol, the re-issue of an unconfirmed day to the next leader, the ack timeout, and the
-orders of failure and return of the intraday-writedown composition (F2, F4-F7 of
-`reports/2026-11-16-round-report.md`).
+orders of failure and return of the intraday-writedown composition (cases F2 and F4-F7 in the suite).
 
 ```bash
 python3 components/query-scaling/tests/run_composition_e2e.py

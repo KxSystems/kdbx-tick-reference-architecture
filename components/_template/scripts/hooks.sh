@@ -3,7 +3,8 @@
 #
 # Function names are comp_<name>_<hook> with dashes in <name> replaced by underscores. Every
 # hook is optional; define the ones the component needs. The library's launch_q, ra_kill,
-# ra_add_ext, ra_wait_port, ra_proc_alive and the composed environment are available.
+# ra_add_ext, ra_wait_port, ra_wait_subscribed, ra_proc_alive and the composed environment are
+# available.
 #
 # Order at startup: env -> pre_core -> TP -> post_tp -> (the other core processes; each core
 # process asks core_args) -> start -> verify.
@@ -27,8 +28,14 @@ comp_template_pre_core() {
 # Optional, rarely needed: runs in startup.sh right after the TP is launched and before the RDB,
 # the feed and the rest. For a subscriber that must be on the TP before any publisher starts
 # (intraday-writedown starts its WDB here when there is no TP log and waits for it to register).
+# startup.sh itself waits for the core RDB to subscribe before it starts the FH and the RTE when
+# there is no TP log (REALTIME_PERSIST=0). An RDB of your own that must not miss the feed's first
+# messages in that mode is started here and waited for the same way (RA_LAUNCHED_PID is the pid
+# of the last launch_q; the wait warns and returns 1 on a timeout or when that process is gone):
 # comp_template_post_tp() {
-#   :
+#   [ "${REALTIME_PERSIST:-1}" = "0" ] || return 0
+#   comp_template_start_one EXAMPLE_RDB
+#   ra_wait_subscribed EXAMPLE_RDB "${RDB_START_WAIT_S:-30}" "$RA_LAUNCHED_PID"
 # }
 
 # Extra q arguments for a core process ("$1" is TP|RDB|HDB|FH|RTE|GW); echo them
